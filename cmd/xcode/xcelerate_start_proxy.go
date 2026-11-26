@@ -235,8 +235,10 @@ func StartXcodeCacheProxy(
 
 	bgCtx := context.WithoutCancel(ctx)
 
+	shutdownDone := make(chan struct{})
 	go func() {
 		<-ctx.Done()
+		defer close(shutdownDone)
 		p.GracefulStop()
 		if !wrapperlessPipelineEnabled {
 			bundle.finalEnrichmentSweep(bgCtx, initialLogger)
@@ -251,8 +253,40 @@ func StartXcodeCacheProxy(
 
 	p.FlushCurrentSession(bgCtx)
 
+	if ctx.Err() != nil {
+		awaitProxyShutdown(bgCtx, shutdownDone, bundle.analyzerSidecars, proxyShutdownWait, initialLogger)
+	}
+
 	//nolint:wrapcheck
 	return serveErr
+}
+
+// proxyShutdownWait bounds how long exit waits, once Serve returns, for the
+// final sweep and in-flight analyzer sidecars; stop-proxy sends SIGKILL 5 s
+// after SIGTERM.
+const proxyShutdownWait = 3 * time.Second
+
+//go:generate moq -stub -out xcelerate_start_proxy_shutdown_mock_test.go -pkg xcode . analyzerSidecarWaiter
+
+type analyzerSidecarWaiter interface {
+	Wait(ctx context.Context) bool
+}
+
+func awaitProxyShutdown(ctx context.Context, sweepDone <-chan struct{}, sidecars analyzerSidecarWaiter, budget time.Duration, logger log.Logger) {
+	ctx, cancel := context.WithTimeout(ctx, budget)
+	defer cancel()
+
+	select {
+	case <-sweepDone:
+	case <-ctx.Done():
+		logger.Debugf("Shutdown sweep still running after %s, exiting without it", budget)
+
+		return
+	}
+
+	if !sidecars.Wait(ctx) {
+		logger.Debugf("Analyzer sidecars still running after %s, exiting without them", budget)
+	}
 }
 
 type analyticsBundle struct {
