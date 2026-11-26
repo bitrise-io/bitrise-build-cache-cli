@@ -235,9 +235,11 @@ func StartXcodeCacheProxy(
 
 	bgCtx := context.WithoutCancel(ctx)
 
+	shutdownDeadline := make(chan time.Time, 1)
 	shutdownDone := make(chan struct{})
 	go func() {
 		<-ctx.Done()
+		shutdownDeadline <- time.Now().Add(proxyShutdownWait)
 		defer close(shutdownDone)
 		p.GracefulStop()
 		if !wrapperlessPipelineEnabled {
@@ -254,32 +256,32 @@ func StartXcodeCacheProxy(
 	p.FlushCurrentSession(bgCtx)
 
 	if ctx.Err() != nil {
-		awaitProxyShutdown(bgCtx, shutdownDone, bundle.analyzerSidecars.Wait, proxyShutdownWait, initialLogger)
+		awaitProxyShutdown(bgCtx, <-shutdownDeadline, shutdownDone, bundle.analyzerSidecars.Wait, initialLogger)
 	}
 
 	//nolint:wrapcheck
 	return serveErr
 }
 
-// proxyShutdownWait bounds how long exit waits, once Serve returns, for the
-// final sweep and in-flight analyzer sidecars; stop-proxy sends SIGKILL 5 s
-// after SIGTERM.
+// proxyShutdownWait bounds how long exit waits, counted from the signal, for
+// the final sweep and in-flight analyzer sidecars; stop-proxy sends SIGKILL
+// 5 s after SIGTERM.
 const proxyShutdownWait = 3 * time.Second
 
-func awaitProxyShutdown(ctx context.Context, sweepDone <-chan struct{}, waitSidecars func(context.Context) bool, budget time.Duration, logger log.Logger) {
-	ctx, cancel := context.WithTimeout(ctx, budget)
+func awaitProxyShutdown(ctx context.Context, deadline time.Time, sweepDone <-chan struct{}, waitSidecars func(context.Context) bool, logger log.Logger) {
+	ctx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
 
 	select {
 	case <-sweepDone:
 	case <-ctx.Done():
-		logger.Debugf("Shutdown sweep still running after %s, exiting without it", budget)
+		logger.Debugf("Shutdown sweep still running at the exit deadline, exiting without it")
 
 		return
 	}
 
 	if !waitSidecars(ctx) {
-		logger.Debugf("Analyzer sidecars still running after %s, exiting without them", budget)
+		logger.Debugf("Analyzer sidecars still running at the exit deadline, exiting without them")
 	}
 }
 

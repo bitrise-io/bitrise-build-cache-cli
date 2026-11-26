@@ -32,9 +32,10 @@ func (g *gatedWaiter) wait(ctx context.Context) bool {
 
 func runAwaitProxyShutdown(sweepDone <-chan struct{}, sidecars *gatedWaiter, budget time.Duration) <-chan struct{} {
 	returned := make(chan struct{})
+	deadline := time.Now().Add(budget)
 	go func() {
 		defer close(returned)
-		awaitProxyShutdown(context.Background(), sweepDone, sidecars.wait, budget, log.NewLogger())
+		awaitProxyShutdown(context.Background(), deadline, sweepDone, sidecars.wait, log.NewLogger())
 	}()
 
 	return returned
@@ -96,5 +97,18 @@ func TestAwaitProxyShutdown_SweepOverrunSkipsSidecarWait(t *testing.T) {
 	returned := runAwaitProxyShutdown(make(chan struct{}), sidecars, 100*time.Millisecond)
 
 	assertReturns(t, returned)
+	require.Zero(t, sidecars.calls.Load())
+}
+
+func TestAwaitProxyShutdown_TimeSpentBeforeTheCallCountsAgainstTheBudget(t *testing.T) {
+	sidecars := &gatedWaiter{release: make(chan struct{})}
+
+	returned := runAwaitProxyShutdown(make(chan struct{}), sidecars, -time.Millisecond)
+
+	select {
+	case <-returned:
+	case <-time.After(time.Second):
+		t.Fatal("a deadline already passed must not be extended")
+	}
 	require.Zero(t, sidecars.calls.Load())
 }
