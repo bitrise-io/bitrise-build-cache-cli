@@ -69,7 +69,7 @@ func Run(ctx context.Context, logPath string, opts RunOptions) (Report, []error,
 
 	derivedData := opts.DerivedDataPath
 	if derivedData == "" {
-		derivedData = derivedDataFromLogPath(logPath)
+		derivedData = DerivedDataFromLogPath(logPath)
 	}
 
 	var warnings []error
@@ -231,10 +231,10 @@ func resolveBuildHexForLog(derivedData string) (string, error) {
 	return strings.TrimSuffix(base, ".xcbuilddata"), nil
 }
 
-// derivedDataFromLogPath climbs `<DD>/Logs/Build/UUID.xcactivitylog` down to
+// DerivedDataFromLogPath climbs `<DD>/Logs/Build/UUID.xcactivitylog` down to
 // `<DD>`. Returns "" when the input shape does not match — callers then run
 // log-only with no manifest / DB stages.
-func derivedDataFromLogPath(logPath string) string {
+func DerivedDataFromLogPath(logPath string) string {
 	if logPath == "" {
 		return ""
 	}

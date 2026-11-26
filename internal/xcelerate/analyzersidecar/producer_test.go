@@ -113,6 +113,18 @@ func TestProducer_WritesSidecarForNewestLog(t *testing.T) {
 	assert.Equal(t, "build [MyScheme]", rep.Build.Command)
 }
 
+func TestProducer_SkipsLogSupersededInItsDerivedData(t *testing.T) {
+	run := &fakeRun{}
+	producer, p := newTestProducer(t, run.run)
+	logs := writeLogs(t, t.TempDir(), "build-a.xcactivitylog", "build-b.xcactivitylog")
+
+	spawnAndWait(t, producer, Job{InvocationID: "inv-a", LogPath: logs[0]})
+
+	assert.Empty(t, run.recorded(), "build A must not be joined against build B's manifest and build.db")
+	_, err := os.Stat(p.AnalyzerSidecarFile(testDay, "inv-a"))
+	assert.True(t, os.IsNotExist(err))
+}
+
 func TestProducer_PicksNewestLogUnderDerivedData(t *testing.T) {
 	run := &fakeRun{}
 	producer, _ := newTestProducer(t, run.run)
@@ -134,6 +146,18 @@ func TestProducer_SkipsWhenDerivedDataHasNoLog(t *testing.T) {
 	spawnAndWait(t, producer, Job{InvocationID: "inv-empty", DerivedData: t.TempDir()})
 
 	assert.Empty(t, run.recorded())
+}
+
+func TestProducer_LogOutsideBuildLogsDirRunsWithoutGuard(t *testing.T) {
+	run := &fakeRun{}
+	producer, _ := newTestProducer(t, run.run)
+	logPath := filepath.Join(t.TempDir(), "Logs", "Test", "test.xcactivitylog")
+
+	spawnAndWait(t, producer, Job{InvocationID: "inv-test", LogPath: logPath})
+
+	calls := run.recorded()
+	require.Len(t, calls, 1)
+	assert.Equal(t, logPath, calls[0].logPath)
 }
 
 func TestProducer_RunIsBoundedByJobTimeout(t *testing.T) {

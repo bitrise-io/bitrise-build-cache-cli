@@ -3,6 +3,7 @@ package analyzersidecar
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"sync"
 	"time"
 
@@ -160,19 +161,30 @@ func (p *Producer) run(job Job) {
 	}
 }
 
-// resolveLogPath returns the log to analyze, or a skip reason.
+// resolveLogPath returns the log to analyze, or a skip reason. Run joins the
+// DerivedData's newest manifest and build.db, so a log that is no longer the
+// newest there would be paired with a later build's data.
 func resolveLogPath(job Job) (string, string) {
-	if job.LogPath != "" {
+	derivedData := job.DerivedData
+	if derivedData == "" {
+		derivedData = buildanalyzer.DerivedDataFromLogPath(job.LogPath)
+	}
+
+	if derivedData == "" {
+		if job.LogPath == "" {
+			return "", "no activity log"
+		}
+
 		return job.LogPath, ""
 	}
 
-	if job.DerivedData == "" {
-		return "", "no activity log"
+	newest, err := buildanalyzer.MostRecentActivityLog(derivedData)
+	if err != nil || newest == "" {
+		return "", fmt.Sprintf("no activity log under %s: %v", derivedData, err)
 	}
 
-	newest, err := buildanalyzer.MostRecentActivityLog(job.DerivedData)
-	if err != nil || newest == "" {
-		return "", fmt.Sprintf("no activity log under %s: %v", job.DerivedData, err)
+	if job.LogPath != "" && filepath.Clean(job.LogPath) != filepath.Clean(newest) {
+		return "", "superseded by " + newest
 	}
 
 	return newest, ""
