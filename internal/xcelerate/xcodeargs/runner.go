@@ -182,8 +182,8 @@ func (runner *DefaultRunner) setupOutputPipes(ctx context.Context,
 	}
 }
 
-// handleInterrupt forwards termination signals to cmd until the returned stop
-// is called; stop restores the default signal behaviour.
+// handleInterrupt forwards the first termination signal to cmd until the
+// returned stop is called; stop restores the default signal behaviour.
 func (runner *DefaultRunner) handleInterrupt(ctx context.Context, cmd *exec.Cmd) func() {
 	ctx, cancelForward := context.WithCancel(ctx)
 	sig := make(chan os.Signal, 1)
@@ -198,6 +198,10 @@ func (runner *DefaultRunner) handleInterrupt(ctx context.Context, cmd *exec.Cmd)
 		case <-ctx.Done():
 			return
 		case code = <-sig:
+		}
+
+		if cmd.Process == nil {
+			return
 		}
 
 		// Shutdown signal with grace period of 15 seconds
