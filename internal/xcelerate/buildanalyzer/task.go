@@ -155,6 +155,8 @@ type BuildMeta struct {
 	StartedAt  time.Time     `json:"startedAt"`
 	FinishedAt time.Time     `json:"finishedAt"`
 	Duration   time.Duration `json:"duration"`
+	// BuildDescriptionHash names the `XCBuildData/<hash>.xcbuilddata` the log's build ran with.
+	BuildDescriptionHash string `json:"buildDescriptionHash,omitempty"`
 }
 
 // Dependency is a directed edge in the task graph, derived by v1 from the

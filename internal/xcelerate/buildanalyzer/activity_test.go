@@ -125,7 +125,11 @@ func buildSynthLog(t *testing.T, buildTitle string, buildStart, buildStop float6
 		b.strTok(task.commandDetail)
 		b.strTok(task.uuid)
 		b.nilTok()
-		b.nilTok()
+		if task.xcbuildSignature != "" {
+			b.strTok(task.xcbuildSignature)
+		} else {
+			b.nilTok()
+		}
 		b.listHeader(0)
 		b.intTok(int64(task.exitCode))
 	}
@@ -147,6 +151,21 @@ type synthTask struct {
 	commandDetail string
 	uuid          string
 	exitCode      int
+	// xcbuildSignature is the raw hex-encoded field; empty writes nil.
+	xcbuildSignature string
+}
+
+// createBuildDescriptionTask is the section that names hash as the build's build description.
+func createBuildDescriptionTask(hash string, at float64) synthTask {
+	return synthTask{
+		title:            "Create build description",
+		signature:        "CreateBuildDescription",
+		started:          at,
+		stopped:          at,
+		commandDetail:    "CreateBuildDescription",
+		uuid:             "0D0D0D0D-BBBB-CCCC-DDDD-EEEEEEEEEEEE",
+		xcbuildSignature: hex.EncodeToString(append([]byte{0x01}, hash...)),
+	}
 }
 
 func writeSynthLog(t *testing.T, name string, body []byte) string {
@@ -336,6 +355,55 @@ func TestReadReport_MultipleSections_PicksLongest(t *testing.T) {
 
 			assert.Equal(t, tc.wantTitle, report.Build.Title)
 			assert.InDelta(t, tc.wantDuration, report.Build.Duration, float64(time.Millisecond))
+		})
+	}
+}
+
+func TestReadReport_BuildDescriptionHash(t *testing.T) {
+	const (
+		base = 812533954.0
+		hash = "aa9ccd877f32332a658e475ae8d30b1c"
+	)
+
+	// Other tasks carry the same 0x01+hash xcbuildSignature shape.
+	foreign := synthTask{
+		title:            "Validate CAS contents",
+		signature:        "ValidateCAS /cas",
+		started:          base,
+		stopped:          base + 1,
+		commandDetail:    "ValidateCAS /cas",
+		uuid:             "0E0E0E0E-BBBB-CCCC-DDDD-EEEEEEEEEEEE",
+		xcbuildSignature: hex.EncodeToString(append([]byte{0x01}, "dbb304def2c3664d6daf1ce09553476c"...)),
+	}
+
+	tests := []struct {
+		name  string
+		tasks []synthTask
+		want  string
+	}{
+		{name: "named by CreateBuildDescription", tasks: []synthTask{foreign, createBuildDescriptionTask(hash, base)}, want: hash},
+		{name: "no CreateBuildDescription section", tasks: []synthTask{foreign}},
+		{name: "unsigned CreateBuildDescription does not claim the next section's signature", tasks: []synthTask{func() synthTask {
+			task := createBuildDescriptionTask(hash, base)
+			task.xcbuildSignature = ""
+
+			return task
+		}(), foreign}},
+		{name: "signature not 0x01-prefixed", tasks: []synthTask{func() synthTask {
+			task := createBuildDescriptionTask(hash, base)
+			task.xcbuildSignature = hex.EncodeToString(append([]byte{0x02}, hash...))
+
+			return task
+		}()}},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			path := writeSynthLog(t, "build.xcactivitylog", buildSynthLog(t, "Build App", base, base+2, tc.tasks))
+
+			report, err := buildanalyzer.ReadReport(path)
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, report.Build.BuildDescriptionHash)
 		})
 	}
 }
@@ -697,6 +765,7 @@ func TestReadReport_RealSample(t *testing.T) {
 	assert.Positive(t, report.Build.Duration, "top-level build duration is positive")
 
 	assert.NotEmpty(t, report.Tasks, "a CasProbe build produces at least one executed task")
+	assert.Equal(t, "edd98fcade2eb33aa542593a7cd8b696", report.Build.BuildDescriptionHash)
 
 	// The sample is a cache-hot build — every task should finish with exitCode
 	// 0. v0's "last int wins" heuristic can mis-classify a trailing attachment

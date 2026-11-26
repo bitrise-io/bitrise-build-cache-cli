@@ -3,6 +3,7 @@ package buildanalyzer
 import (
 	"cmp"
 	"compress/gzip"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -511,6 +512,10 @@ const commandInvocationClass = "IDEActivityLogCommandInvocationSection"
 // carries the overall build title + start/stop timestamps.
 const topLevelSectionClass = "IDEActivityLogSection"
 
+// createBuildDescriptionDetail is the commandDetailDesc of the section whose
+// xcbuildSignature names the build description the build ran with.
+const createBuildDescriptionDetail = "CreateBuildDescription"
+
 // parseReport walks the SLF token stream once. Section fields vary in count
 // (attachments and nested messages are variable-length lists), so instead of
 // consuming a fixed window per class, the walker buffers tokens between
@@ -541,7 +546,10 @@ func parseReport(body []byte) (Report, error) {
 	}
 	st.flush()
 
-	return Report{Build: pickPrimaryBuild(st.metas), Tasks: st.tasks}, nil
+	build := pickPrimaryBuild(st.metas)
+	build.BuildDescriptionHash = st.buildDescriptionHash
+
+	return Report{Build: build, Tasks: st.tasks}, nil
 }
 
 // pickPrimaryBuild returns the longest IDEActivityLogSection, nested ones
@@ -565,6 +573,9 @@ type parseState struct {
 	fields    []token
 	isCommand bool
 	haveOpen  bool
+
+	buildDescriptionHash string
+	inBuildDescription   bool
 }
 
 func (s *parseState) consume(tok token) {
@@ -574,10 +585,49 @@ func (s *parseState) consume(tok token) {
 	case tokenClassRef:
 		s.consumeClassRef(tok)
 	case tokenInt, tokenString, tokenDouble, tokenNil, tokenListHeader, tokenJSONAttachment:
+		if tok.kind == tokenString {
+			s.noteBuildDescription(tok.strVal)
+		}
+
 		if s.haveOpen {
 			s.fields = append(s.fields, tok)
 		}
 	}
+}
+
+// noteBuildDescription keeps the first xcbuildSignature that follows a
+// CreateBuildDescription detail within the same section.
+func (s *parseState) noteBuildDescription(str string) {
+	switch {
+	case s.buildDescriptionHash != "":
+	case str == createBuildDescriptionDetail:
+		s.inBuildDescription = true
+	case s.inBuildDescription:
+		s.buildDescriptionHash = decodeBuildDescriptionSignature(str)
+	}
+}
+
+// decodeBuildDescriptionSignature returns the 32-hex hash from an
+// xcbuildSignature that hex-encodes 0x01 followed by that hash, else "".
+func decodeBuildDescriptionSignature(str string) string {
+	const hashLen = 32
+
+	if len(str) != 2*(1+hashLen) {
+		return ""
+	}
+
+	raw, err := hex.DecodeString(str)
+	if err != nil || raw[0] != 0x01 {
+		return ""
+	}
+
+	for _, b := range raw[1:] {
+		if !isHex(b) {
+			return ""
+		}
+	}
+
+	return string(raw[1:])
 }
 
 func (s *parseState) consumeClassRef(tok token) {
@@ -591,6 +641,7 @@ func (s *parseState) consumeClassRef(tok token) {
 		}
 	case s.pool[idx] == commandInvocationClass || s.pool[idx] == topLevelSectionClass:
 		s.flush()
+		s.inBuildDescription = false
 		s.haveOpen = true
 		s.isCommand = s.pool[idx] == commandInvocationClass
 	default:
