@@ -135,15 +135,11 @@ func (p *Producer) run(job Job) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 
-	logPath, partial, skip := resolveLog(job)
+	target, skip := resolveLog(job)
 	if skip != "" {
 		p.debugf("Analyzer sidecar skipped id=%s (%s)", job.InvocationID, skip)
 
 		return
-	}
-
-	if partial != "" {
-		p.debugf("Analyzer sidecar id=%s is log-only (%s)", job.InvocationID, partial)
 	}
 
 	runFn := p.runFn
@@ -151,16 +147,21 @@ func (p *Producer) run(job Job) {
 		runFn = buildanalyzer.Run
 	}
 
-	report, warnings, err := runFn(ctx, logPath, buildanalyzer.RunOptions{
+	report, warnings, err := runFn(ctx, target.path, buildanalyzer.RunOptions{
 		DerivedDataPath: job.DerivedData,
 		Scheme:          job.Scheme,
 		Command:         job.Command,
-		Partial:         partial,
+		Partial:         target.partial,
+		FallbackPartial: target.fallbackPartial,
 	})
 	if err != nil {
 		p.debugf("Analyzer sidecar: analyze failed: %v", err)
 
 		return
+	}
+
+	if report.Partial != "" {
+		p.debugf("Analyzer sidecar id=%s is log-only (%s)", job.InvocationID, report.Partial)
 	}
 
 	for _, w := range warnings {
@@ -172,8 +173,15 @@ func (p *Producer) run(job Job) {
 	}
 }
 
-// resolveLog returns the log to analyze and its partial reason, or a skip reason.
-func resolveLog(job Job) (string, buildanalyzer.PartialReason, string) {
+// logTarget is the log to analyze and the partial reasons for its Run.
+type logTarget struct {
+	path            string
+	partial         buildanalyzer.PartialReason
+	fallbackPartial buildanalyzer.PartialReason
+}
+
+// resolveLog returns the log to analyze, or a skip reason.
+func resolveLog(job Job) (logTarget, string) {
 	derivedData := job.DerivedData
 	if derivedData == "" {
 		derivedData = buildanalyzer.DerivedDataFromLogPath(job.LogPath)
@@ -181,19 +189,19 @@ func resolveLog(job Job) (string, buildanalyzer.PartialReason, string) {
 
 	if derivedData == "" {
 		if job.LogPath == "" {
-			return "", "", "no activity log"
+			return logTarget{}, "no activity log"
 		}
 
-		return job.LogPath, "", ""
+		return logTarget{path: job.LogPath}, ""
 	}
 
 	newest, err := buildanalyzer.MostRecentActivityLog(derivedData)
 	if err != nil {
-		return "", "", fmt.Sprintf("list activity logs: %v", err)
+		return logTarget{}, fmt.Sprintf("list activity logs: %v", err)
 	}
 
 	if newest == "" {
-		return "", "", "no activity log under " + derivedData
+		return logTarget{}, "no activity log under " + derivedData
 	}
 
 	logPath := job.LogPath
@@ -203,29 +211,37 @@ func resolveLog(job Job) (string, buildanalyzer.PartialReason, string) {
 
 	info, err := os.Stat(logPath)
 	if err != nil {
-		return "", "", fmt.Sprintf("stat activity log: %v", err)
+		return logTarget{}, fmt.Sprintf("stat activity log: %v", err)
 	}
 
 	if job.LogPath == "" && info.ModTime().Before(job.NotBefore) {
-		return "", "", "newest activity log predates the run"
+		return logTarget{}, "newest activity log predates the run"
 	}
 
-	if filepath.Clean(logPath) != filepath.Clean(newest) || newerBuildData(derivedData, info.ModTime()) {
-		return logPath, buildanalyzer.PartialNewerBuildData, ""
+	target := logTarget{path: logPath}
+
+	switch {
+	case filepath.Clean(logPath) != filepath.Clean(newest) || newerBuildDB(derivedData, info.ModTime()):
+		target.partial = buildanalyzer.PartialNewerBuildData
+	case newerManifest(derivedData, info.ModTime()):
+		target.fallbackPartial = buildanalyzer.PartialNewerBuildData
 	}
 
-	return logPath, "", ""
+	return target, ""
 }
 
-// newerBuildData reports whether a later build has written the manifest or build.db Run would join.
-func newerBuildData(derivedData string, logModTime time.Time) bool {
-	if manifest, err := buildanalyzer.LocateManifest(derivedData); err == nil && modifiedAfter(manifest, logModTime) {
-		return true
-	}
-
+// newerBuildDB reports whether a later build has written build.db, which every build description shares.
+func newerBuildDB(derivedData string, logModTime time.Time) bool {
 	db, err := buildanalyzer.LocateBuildDB(derivedData)
 
 	return err == nil && modifiedAfter(db, logModTime.Add(buildDBSlack))
+}
+
+// newerManifest reports whether a later build has written the newest manifest.
+func newerManifest(derivedData string, logModTime time.Time) bool {
+	manifest, err := buildanalyzer.LocateManifest(derivedData)
+
+	return err == nil && modifiedAfter(manifest, logModTime)
 }
 
 func modifiedAfter(path string, t time.Time) bool {

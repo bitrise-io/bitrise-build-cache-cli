@@ -76,21 +76,26 @@ func writeLogs(t *testing.T, dd string, names ...string) []string {
 	return out
 }
 
-// writeBuildData writes the manifest and build.db Run would join, stamped with the given mtimes.
+// writeBuildData writes a manifest no log names and build.db, stamped with the given mtimes.
 func writeBuildData(t *testing.T, dd string, manifestMTime, dbMTime time.Time) {
 	t.Helper()
 
-	dir := filepath.Join(dd, "Build", "Intermediates.noindex", "XCBuildData")
-	hexDir := filepath.Join(dir, "abc.xcbuilddata")
-	require.NoError(t, os.MkdirAll(hexDir, 0o755))
+	writePlan(t, dd, "abc", testManifest, manifestMTime)
 
-	manifest := filepath.Join(hexDir, "manifest.json")
-	require.NoError(t, os.WriteFile(manifest, []byte(testManifest), 0o600))
-	require.NoError(t, os.Chtimes(manifest, manifestMTime, manifestMTime))
-
-	db := filepath.Join(dir, "build.db")
+	db := filepath.Join(dd, "Build", "Intermediates.noindex", "XCBuildData", "build.db")
 	require.NoError(t, os.WriteFile(db, []byte("x"), 0o600))
 	require.NoError(t, os.Chtimes(db, dbMTime, dbMTime))
+}
+
+func writePlan(t *testing.T, dd, hash, manifest string, mtime time.Time) {
+	t.Helper()
+
+	dir := filepath.Join(dd, "Build", "Intermediates.noindex", "XCBuildData", hash+".xcbuilddata")
+	require.NoError(t, os.MkdirAll(dir, 0o755))
+
+	path := filepath.Join(dir, "manifest.json")
+	require.NoError(t, os.WriteFile(path, []byte(manifest), 0o600))
+	require.NoError(t, os.Chtimes(path, mtime, mtime))
 }
 
 const testManifest = `{"commands":{
@@ -159,15 +164,16 @@ func TestProducer_SupersededLogIsLogOnly(t *testing.T) {
 
 func TestProducer_NewerBuildDataMakesRunLogOnly(t *testing.T) {
 	tests := []struct {
-		name        string
-		manifestAge time.Duration
-		dbAge       time.Duration
-		want        buildanalyzer.PartialReason
+		name         string
+		manifestAge  time.Duration
+		dbAge        time.Duration
+		want         buildanalyzer.PartialReason
+		wantFallback buildanalyzer.PartialReason
 	}{
 		{name: "both written before the log", manifestAge: -time.Minute, dbAge: -time.Second},
 		{name: "build.db within slack", manifestAge: -time.Minute, dbAge: buildDBSlack / 2},
 		{name: "build.db past slack", manifestAge: -time.Minute, dbAge: 2 * buildDBSlack, want: buildanalyzer.PartialNewerBuildData},
-		{name: "manifest after the log", manifestAge: time.Millisecond, dbAge: -time.Second, want: buildanalyzer.PartialNewerBuildData},
+		{name: "manifest after the log only matters on fallback", manifestAge: time.Millisecond, dbAge: -time.Second, wantFallback: buildanalyzer.PartialNewerBuildData},
 	}
 
 	for _, tc := range tests {
@@ -185,6 +191,7 @@ func TestProducer_NewerBuildDataMakesRunLogOnly(t *testing.T) {
 			require.Len(t, calls, 1)
 			assert.Equal(t, logs[0], calls[0].logPath)
 			assert.Equal(t, tc.want, calls[0].opts.Partial)
+			assert.Equal(t, tc.wantFallback, calls[0].opts.FallbackPartial)
 		})
 	}
 }
@@ -238,6 +245,40 @@ func TestProducer_NewerManifestWritesLogOnlySidecar(t *testing.T) {
 		})
 	}
 }
+
+func TestProducer_LogsOwnManifestIgnoresANewerOne(t *testing.T) {
+	sample, err := os.ReadFile(filepath.Join("..", "..", "xcactivitylog", "testdata", "sample.xcactivitylog"))
+	require.NoError(t, err)
+	t.Setenv(buildanalyzer.EnvSnapshotRoot, t.TempDir())
+
+	producer, p := newTestProducer(t, nil)
+	dd := t.TempDir()
+	logs := writeLogs(t, dd, "build.xcactivitylog")
+	require.NoError(t, os.WriteFile(logs[0], sample, 0o600))
+	logMTime := time.Now().Add(-time.Hour)
+	require.NoError(t, os.Chtimes(logs[0], logMTime, logMTime))
+	writeBuildData(t, dd, logMTime.Add(38*time.Millisecond), logMTime.Add(-time.Second))
+	writePlan(t, dd, sampleBuildDescription, ownManifest, logMTime.Add(-time.Second))
+
+	spawnAndWait(t, producer, Job{InvocationID: "inv", LogPath: logs[0]})
+
+	rep := readSidecar(t, p, "inv")
+	assert.Empty(t, rep.Partial)
+	assert.Equal(t, sampleBuildDescription, rep.Build.BuildDescriptionHash)
+
+	var joined []string
+	for _, task := range rep.Tasks {
+		if task.Planned {
+			joined = append(joined, task.Key)
+		}
+	}
+	assert.Equal(t, []string{"Own"}, joined, "the log's own manifest is joined, not the newer one")
+}
+
+// sampleBuildDescription is the build description sample.xcactivitylog names.
+const sampleBuildDescription = "edd98fcade2eb33aa542593a7cd8b696"
+
+const ownManifest = `{"commands":{"Own":{"tool":"shell","description":"Own task"}}}`
 
 func TestProducer_PicksNewestLogUnderDerivedData(t *testing.T) {
 	run := &fakeRun{}
