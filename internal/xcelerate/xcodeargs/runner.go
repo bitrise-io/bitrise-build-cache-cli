@@ -86,13 +86,12 @@ func (runner *DefaultRunner) Run(ctx context.Context, args []string) RunStats {
 	var wg sync.WaitGroup
 	runner.setupOutputPipes(ctx, innerCmd, &wg, capturer)
 
-	interruptCtx, cancel := context.WithCancel(ctx)
-	runner.handleInterrupt(interruptCtx, innerCmd)
+	stopInterrupt := runner.handleInterrupt(ctx, innerCmd)
 
 	err := innerCmd.Run()
+	stopInterrupt()
 	wg.Wait()
 
-	cancel()
 	duration := time.Since(runStats.StartTime)
 
 	runStats.DurationMS = duration.Milliseconds()
@@ -183,11 +182,23 @@ func (runner *DefaultRunner) setupOutputPipes(ctx context.Context,
 	}
 }
 
-func (runner *DefaultRunner) handleInterrupt(ctx context.Context, cmd *exec.Cmd) {
+// handleInterrupt forwards termination signals to cmd until the returned stop
+// is called; stop restores the default signal behaviour.
+func (runner *DefaultRunner) handleInterrupt(ctx context.Context, cmd *exec.Cmd) func() {
+	ctx, cancelForward := context.WithCancel(ctx)
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, syscall.SIGHUP, syscall.SIGINT, syscall.SIGTERM, syscall.SIGQUIT)
+
+	done := make(chan struct{})
 	go func() {
-		code := <-sig
+		defer close(done)
+
+		var code os.Signal
+		select {
+		case <-ctx.Done():
+			return
+		case code = <-sig:
+		}
 
 		// Shutdown signal with grace period of 15 seconds
 		shutdownCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
@@ -211,10 +222,16 @@ func (runner *DefaultRunner) handleInterrupt(ctx context.Context, cmd *exec.Cmd)
 
 		runner.logger.TInfof("Signalling xcodebuild to terminate with code: %s", code.String())
 		err := cmd.Process.Signal(code)
-		if err != nil {
+		if err != nil && !errors.Is(err, os.ErrProcessDone) {
 			runner.logger.Errorf("Graceful shutdown failed: %+v", err)
 		}
 	}()
+
+	return func() {
+		signal.Stop(sig)
+		cancelForward()
+		<-done
+	}
 }
 
 func (runner *DefaultRunner) determineXcodeVersionAndBuildNumber(ctx context.Context, xcodebuild string, runStats *RunStats) error {
