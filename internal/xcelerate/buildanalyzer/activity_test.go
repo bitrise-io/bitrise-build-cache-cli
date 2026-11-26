@@ -245,11 +245,9 @@ func TestReadReport_Synthesized_NonZeroExitCodeAndErrors(t *testing.T) {
 	assert.Len(t, report.Tasks[0].Errors, 2, "every `error:` line becomes an Errors entry")
 }
 
-// buildSynthLogMultiTopLevel writes a gzipped SLF payload with N top-level
-// IDEActivityLogSections and no command invocations. Each section advertises
-// its own title + CF-absolute-time bracketing timestamps, so the parser can
-// pick the longest-running one as the Report's Build.
-func buildSynthLogMultiTopLevel(t *testing.T, builds []synthBuild) []byte {
+// buildSynthLogMultiSection writes a gzipped SLF payload of consecutive
+// IDEActivityLogSections and no command invocations.
+func buildSynthLogMultiSection(t *testing.T, builds []synthBuild) []byte {
 	t.Helper()
 
 	b := &slfBuilder{}
@@ -282,144 +280,64 @@ type synthBuild struct {
 	stopped float64
 }
 
-// TestReadReport_MultipleTopLevelSections_PicksLongest proves the bug fix for
-// ⌘B / multi-subbuild xcodebuilds: when the .xcactivitylog carries several
-// top-level IDEActivityLogSections (SPM `Prepare packages` sub-build, main
-// compile build, indexer builds), the Report's Build must latch on the
-// longest-running one rather than the first one encountered.
-func TestReadReport_MultipleTopLevelSections_PicksLongest(t *testing.T) {
+func TestReadReport_MultipleSections_PicksLongest(t *testing.T) {
 	const base = 812533954.0
 
-	// SPM "Prepare packages" lands FIRST and runs for 200 µs — the classic
-	// first-seen latch would pick this. The real primary build is the second
-	// section with a 5s duration.
-	body := buildSynthLogMultiTopLevel(t, []synthBuild{
-		{title: "Prepare packages", started: base, stopped: base + 0.0002},
-		{title: "Build Nuke", started: base + 1, stopped: base + 6},
-	})
-	path := writeSynthLog(t, "multitop.xcactivitylog", body)
-
-	report, err := buildanalyzer.ReadReport(path)
-	require.NoError(t, err)
-
-	assert.Equal(t, "Build Nuke", report.Build.Title, "longest-running top-level section wins the Build slot")
-	assert.InDelta(t, 5*time.Second, report.Build.Duration, float64(10*time.Millisecond))
-}
-
-// TestReadReport_MultipleTopLevelSections_OrderIndependent confirms the pick
-// is duration-based, not order-based: swapping the order of the sections
-// still yields "Build Nuke" as the Build, so a future xcodebuild version
-// reshuffling sub-build emission order can't resurrect the latch bug.
-func TestReadReport_MultipleTopLevelSections_OrderIndependent(t *testing.T) {
-	const base = 812533954.0
-
-	body := buildSynthLogMultiTopLevel(t, []synthBuild{
-		{title: "Build Nuke", started: base, stopped: base + 5},
-		{title: "Prepare packages", started: base + 6, stopped: base + 6.0002},
-	})
-	path := writeSynthLog(t, "multitop-rev.xcactivitylog", body)
-
-	report, err := buildanalyzer.ReadReport(path)
-	require.NoError(t, err)
-
-	assert.Equal(t, "Build Nuke", report.Build.Title)
-	assert.InDelta(t, 5*time.Second, report.Build.Duration, float64(10*time.Millisecond))
-}
-
-// buildSynthLogNested writes a gzipped SLF payload with an outer
-// IDEActivityLogSection whose fields are followed by nested inner
-// IDEActivityLogSection openers, then an optional trailing sibling outer
-// section. The walker treats each IDEActivityLogSection classRef as a section
-// boundary: the outer flushes when the first inner opens, the inner flushes
-// when the next opener arrives, and the trailing sibling flushes at EOF.
-func buildSynthLogNested(t *testing.T, outer synthBuild, inners []synthBuild, siblings []synthBuild) []byte {
-	t.Helper()
-
-	b := &slfBuilder{}
-	b.magic()
-	b.intTok(13)
-	b.classNameTok("IDEActivityLogSection") // pool[1]
-
-	writeSection := func(build synthBuild) {
-		b.classRefTok(1)
-		b.intTok(0)
-		b.strTok("Xcode.IDEActivityLogDomainType.BuildLog")
-		b.strTok(build.title)
-		b.strTok(build.title) // signature mirrors title
-		b.doubleTok(build.started)
-		b.doubleTok(build.stopped)
+	tests := []struct {
+		name         string
+		sections     []synthBuild
+		wantTitle    string
+		wantDuration time.Duration
+	}{
+		{
+			name: "microsecond section first",
+			sections: []synthBuild{
+				{title: "Prepare packages", started: base, stopped: base + 0.0002},
+				{title: "Build Nuke", started: base + 1, stopped: base + 6},
+			},
+			wantTitle:    "Build Nuke",
+			wantDuration: 5 * time.Second,
+		},
+		{
+			name: "longest section first",
+			sections: []synthBuild{
+				{title: "Build Nuke", started: base, stopped: base + 5},
+				{title: "Prepare packages", started: base + 6, stopped: base + 6.0002},
+			},
+			wantTitle:    "Build Nuke",
+			wantDuration: 5 * time.Second,
+		},
+		{
+			name: "later section starts inside the earlier one and outlasts it",
+			sections: []synthBuild{
+				{title: "Prepare packages", started: base, stopped: base + 0.000113},
+				{title: "Build Nuke", started: base + 0.0001, stopped: base + 21.9301},
+			},
+			wantTitle:    "Build Nuke",
+			wantDuration: 21930 * time.Millisecond,
+		},
+		{
+			name: "equal durations keep the first",
+			sections: []synthBuild{
+				{title: "Build A", started: base, stopped: base + 2},
+				{title: "Build B", started: base + 3, stopped: base + 5},
+			},
+			wantTitle:    "Build A",
+			wantDuration: 2 * time.Second,
+		},
 	}
 
-	writeSection(outer)
-	for _, inner := range inners {
-		writeSection(inner)
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			path := writeSynthLog(t, "multi.xcactivitylog", buildSynthLogMultiSection(t, tc.sections))
+
+			report, err := buildanalyzer.ReadReport(path)
+			require.NoError(t, err)
+
+			assert.Equal(t, tc.wantTitle, report.Build.Title)
+			assert.InDelta(t, tc.wantDuration, report.Build.Duration, float64(time.Millisecond))
+		})
 	}
-
-	for _, sibling := range siblings {
-		writeSection(sibling)
-	}
-
-	var gz bytes.Buffer
-	gw := gzip.NewWriter(&gz)
-	_, err := gw.Write(b.bytes())
-	require.NoError(t, err)
-	require.NoError(t, gw.Close())
-
-	return gz.Bytes()
-}
-
-// TestReadReport_NestedSections_PicksLongest mirrors the shape of a real
-// Xcode.app build log from the title-latch investigation: outer
-// `IDEActivityLogSection "Build Nuke"` (21.93s) contains nested
-// `"Prepare build"` (21.8s) which contains `"Prepare packages"` (113µs), plus
-// a sibling outer `"Build target Nuke"` (8.6s). The walker must still pick
-// the 21.93s outer regardless of the nesting depth.
-func TestReadReport_NestedSections_PicksLongest(t *testing.T) {
-	const base = 812533954.0
-
-	body := buildSynthLogNested(t,
-		synthBuild{title: "Build Nuke", started: base, stopped: base + 21.93},
-		[]synthBuild{
-			{title: "Prepare build", started: base + 0.05, stopped: base + 21.85},
-			{title: "Prepare packages", started: base + 0.06, stopped: base + 0.060113},
-		},
-		[]synthBuild{
-			{title: "Build target Nuke", started: base + 22, stopped: base + 30.6},
-		},
-	)
-	path := writeSynthLog(t, "nested.xcactivitylog", body)
-
-	report, err := buildanalyzer.ReadReport(path)
-	require.NoError(t, err)
-
-	assert.Equal(t, "Build Nuke", report.Build.Title, "longest-running section wins regardless of nesting")
-	assert.InDelta(t, 21930*time.Millisecond, report.Build.Duration, float64(time.Microsecond))
-}
-
-// TestReadReport_NestedSections_InnerLongerThanOuter is the inverted case:
-// an orchestration-style outer (113µs "Prepare packages") contains a nested
-// inner `"Build Nuke"` (21.93s) which is the real build. If the walker's
-// flush-ordering strands the outer's timestamps onto the inner's buffer (or
-// vice versa) the pick collapses to the microsecond outer. The guard is that
-// pickPrimaryBuild selects by duration, so the longest inner should still
-// win the Build slot.
-func TestReadReport_NestedSections_InnerLongerThanOuter(t *testing.T) {
-	const base = 812533954.0
-
-	body := buildSynthLogNested(t,
-		synthBuild{title: "Prepare packages", started: base, stopped: base + 0.000113},
-		[]synthBuild{
-			{title: "Build Nuke", started: base + 0.0001, stopped: base + 21.9301},
-		},
-		nil,
-	)
-	path := writeSynthLog(t, "nested-inner-longer.xcactivitylog", body)
-
-	report, err := buildanalyzer.ReadReport(path)
-	require.NoError(t, err)
-
-	assert.Equal(t, "Build Nuke", report.Build.Title, "the longest-duration nested section latches, not the outer")
-	assert.InDelta(t, 21930*time.Millisecond, report.Build.Duration, float64(time.Microsecond))
 }
 
 func TestReadReport_MissingFile(t *testing.T) {

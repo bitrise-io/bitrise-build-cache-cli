@@ -1,6 +1,7 @@
 package buildanalyzer
 
 import (
+	"cmp"
 	"compress/gzip"
 	"errors"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"math"
 	"os"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -542,29 +544,14 @@ func parseReport(body []byte) (Report, error) {
 	return Report{Build: pickPrimaryBuild(st.metas), Tasks: st.tasks}, nil
 }
 
-// pickPrimaryBuild selects the longest-running top-level IDEActivityLogSection
-// as the Report's single Build. ⌘B / multi-subbuild xcodebuilds emit several
-// top-level sections in one log — SPM `Prepare packages` sub-build, main
-// compile build, indexer builds — and the first one seen is often a
-// microsecond-scale orchestration pass that would otherwise latch the title.
-// Ties and zero-duration slices fall back to the first entry so a degenerate
-// log still produces a stable BuildMeta.
+// pickPrimaryBuild returns the longest IDEActivityLogSection, nested ones
+// included (the walker is flat); ties keep the first.
 func pickPrimaryBuild(metas []BuildMeta) BuildMeta {
 	if len(metas) == 0 {
 		return BuildMeta{}
 	}
 
-	picked := metas[0]
-	best := picked.Duration
-
-	for _, m := range metas[1:] {
-		if m.Duration > best {
-			best = m.Duration
-			picked = m
-		}
-	}
-
-	return picked
+	return slices.MaxFunc(metas, func(a, b BuildMeta) int { return cmp.Compare(a.Duration, b.Duration) })
 }
 
 // parseState is the walker's working set, factored out to keep parseReport
