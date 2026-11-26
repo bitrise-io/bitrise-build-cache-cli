@@ -4,6 +4,7 @@ package xcode
 
 import (
 	"context"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -12,25 +13,28 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// gatedWaiter blocks Wait until release is closed or ctx ends.
-func gatedWaiter(release <-chan struct{}) *analyzerSidecarWaiterMock {
-	return &analyzerSidecarWaiterMock{
-		WaitFunc: func(ctx context.Context) bool {
-			select {
-			case <-release:
-				return true
-			case <-ctx.Done():
-				return false
-			}
-		},
+// gatedWaiter blocks wait until release is closed or ctx ends.
+type gatedWaiter struct {
+	release <-chan struct{}
+	calls   atomic.Int32
+}
+
+func (g *gatedWaiter) wait(ctx context.Context) bool {
+	g.calls.Add(1)
+
+	select {
+	case <-g.release:
+		return true
+	case <-ctx.Done():
+		return false
 	}
 }
 
-func runAwaitProxyShutdown(sweepDone <-chan struct{}, sidecars analyzerSidecarWaiter, budget time.Duration) <-chan struct{} {
+func runAwaitProxyShutdown(sweepDone <-chan struct{}, sidecars *gatedWaiter, budget time.Duration) <-chan struct{} {
 	returned := make(chan struct{})
 	go func() {
 		defer close(returned)
-		awaitProxyShutdown(context.Background(), sweepDone, sidecars, budget, log.NewLogger())
+		awaitProxyShutdown(context.Background(), sweepDone, sidecars.wait, budget, log.NewLogger())
 	}()
 
 	return returned
@@ -59,7 +63,7 @@ func assertReturns(t *testing.T, returned <-chan struct{}) {
 func TestAwaitProxyShutdown_WaitsForSweepThenInFlightSidecars(t *testing.T) {
 	sweepDone := make(chan struct{})
 	release := make(chan struct{})
-	sidecars := gatedWaiter(release)
+	sidecars := &gatedWaiter{release: release}
 
 	returned := runAwaitProxyShutdown(sweepDone, sidecars, 10*time.Second)
 
@@ -70,7 +74,7 @@ func TestAwaitProxyShutdown_WaitsForSweepThenInFlightSidecars(t *testing.T) {
 
 	close(release)
 	assertReturns(t, returned)
-	assert.Len(t, sidecars.WaitCalls(), 1)
+	assert.EqualValues(t, 1, sidecars.calls.Load())
 }
 
 func TestAwaitProxyShutdown_SidecarWaitIsCapped(t *testing.T) {
@@ -80,17 +84,17 @@ func TestAwaitProxyShutdown_SidecarWaitIsCapped(t *testing.T) {
 	t.Cleanup(func() { close(release) })
 
 	start := time.Now()
-	returned := runAwaitProxyShutdown(sweepDone, gatedWaiter(release), 100*time.Millisecond)
+	returned := runAwaitProxyShutdown(sweepDone, &gatedWaiter{release: release}, 100*time.Millisecond)
 
 	assertReturns(t, returned)
 	assert.GreaterOrEqual(t, time.Since(start), 100*time.Millisecond)
 }
 
 func TestAwaitProxyShutdown_SweepOverrunSkipsSidecarWait(t *testing.T) {
-	sidecars := gatedWaiter(make(chan struct{}))
+	sidecars := &gatedWaiter{release: make(chan struct{})}
 
 	returned := runAwaitProxyShutdown(make(chan struct{}), sidecars, 100*time.Millisecond)
 
 	assertReturns(t, returned)
-	require.Empty(t, sidecars.WaitCalls())
+	require.Zero(t, sidecars.calls.Load())
 }

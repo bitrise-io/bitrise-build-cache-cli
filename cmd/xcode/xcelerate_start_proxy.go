@@ -254,7 +254,7 @@ func StartXcodeCacheProxy(
 	p.FlushCurrentSession(bgCtx)
 
 	if ctx.Err() != nil {
-		awaitProxyShutdown(bgCtx, shutdownDone, bundle.analyzerSidecars, proxyShutdownWait, initialLogger)
+		awaitProxyShutdown(bgCtx, shutdownDone, bundle.analyzerSidecars.Wait, proxyShutdownWait, initialLogger)
 	}
 
 	//nolint:wrapcheck
@@ -266,13 +266,7 @@ func StartXcodeCacheProxy(
 // after SIGTERM.
 const proxyShutdownWait = 3 * time.Second
 
-//go:generate moq -stub -out xcelerate_start_proxy_shutdown_mock_test.go -pkg xcode . analyzerSidecarWaiter
-
-type analyzerSidecarWaiter interface {
-	Wait(ctx context.Context) bool
-}
-
-func awaitProxyShutdown(ctx context.Context, sweepDone <-chan struct{}, sidecars analyzerSidecarWaiter, budget time.Duration, logger log.Logger) {
+func awaitProxyShutdown(ctx context.Context, sweepDone <-chan struct{}, waitSidecars func(context.Context) bool, budget time.Duration, logger log.Logger) {
 	ctx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
 
@@ -284,7 +278,7 @@ func awaitProxyShutdown(ctx context.Context, sweepDone <-chan struct{}, sidecars
 		return
 	}
 
-	if !sidecars.Wait(ctx) {
+	if !waitSidecars(ctx) {
 		logger.Debugf("Analyzer sidecars still running after %s, exiting without them", budget)
 	}
 }
