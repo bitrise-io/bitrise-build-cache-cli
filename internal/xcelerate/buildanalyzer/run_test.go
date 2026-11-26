@@ -4,6 +4,7 @@ package buildanalyzer_test
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -183,4 +184,60 @@ func TestRun_ClassifierBailIsWarning_NotFatal(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, report.Tasks, 1)
 	require.NotEmpty(t, warnings, "garbled build.db must warn, not fatal")
+}
+
+func TestRun_PartialSkipsManifestAndBuildDB(t *testing.T) {
+	const base = 812533954.0
+
+	body := buildSynthLog(t, "Build Partial", base, base+2, []synthTask{{
+		title:         "Link App",
+		signature:     "Ld /App normal arm64 (in target 'App' from project 'App')",
+		started:       base,
+		stopped:       base + 1,
+		commandDetail: "ld -o /App A.o",
+		uuid:          "FFFFFFFF-BBBB-CCCC-DDDD-EEEEEEEEEEEE",
+		exitCode:      0,
+	}})
+	path := writeSynthLog(t, "partial.xcactivitylog", body)
+
+	dd := t.TempDir()
+	hexDir := filepath.Join(dd, "Build", "Intermediates.noindex", "XCBuildData", "abc.xcbuilddata")
+	require.NoError(t, os.MkdirAll(hexDir, 0o755))
+	manifest := `{"commands":{
+		"CompileA":{"tool":"swift-driver-compilation","description":"Compile A.swift","outputs":["A.o"]},
+		"Ld":{"tool":"linker","description":"Ld /App normal arm64","inputs":["A.o"],"outputs":["/App"]}}}`
+	require.NoError(t, os.WriteFile(filepath.Join(hexDir, "manifest.json"), []byte(manifest), 0o644))
+	bogusDB := filepath.Join(t.TempDir(), "bogus.db")
+	require.NoError(t, os.WriteFile(bogusDB, []byte("not a sqlite file"), 0o644))
+
+	opts := buildanalyzer.RunOptions{DerivedDataPath: dd, ExplicitBuildDB: bogusDB, DiagMode: buildanalyzer.DiagModeOff}
+
+	full, fullWarnings, err := buildanalyzer.Run(context.Background(), path, opts)
+	require.NoError(t, err)
+	require.NotEmpty(t, full.Dependencies, "the full run joins the manifest")
+	require.NotEmpty(t, fullWarnings, "the full run reads build.db")
+	assert.Empty(t, full.Partial)
+
+	opts.Partial = buildanalyzer.PartialNewerBuildData
+	partial, partialWarnings, err := buildanalyzer.Run(context.Background(), path, opts)
+	require.NoError(t, err)
+	assert.Equal(t, buildanalyzer.PartialNewerBuildData, partial.Partial)
+	assert.Empty(t, partialWarnings, "build.db must not be read")
+	assert.Empty(t, partial.Dependencies)
+	require.Len(t, partial.Tasks, 1, "no planned-only tasks from the manifest")
+	assert.False(t, partial.Tasks[0].Planned)
+	assert.Empty(t, partial.Tasks[0].ExecutionReason)
+}
+
+func TestReport_PartialIsOmittedFromFullJSON(t *testing.T) {
+	report := buildanalyzer.Report{Tasks: []buildanalyzer.Task{{Key: "k"}}}
+
+	full, err := json.Marshal(report)
+	require.NoError(t, err)
+	assert.NotContains(t, string(full), `"partial"`)
+
+	report.Partial = buildanalyzer.PartialNewerBuildData
+	partial, err := json.Marshal(report)
+	require.NoError(t, err)
+	assert.Contains(t, string(partial), `"partial":"newer-build-data"`)
 }

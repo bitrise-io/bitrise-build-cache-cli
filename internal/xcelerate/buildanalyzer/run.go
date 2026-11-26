@@ -32,6 +32,8 @@ type RunOptions struct {
 	Scheme string
 	// Command is copied onto Report.Build.Command.
 	Command string
+	// Partial skips the manifest and build.db stages and is copied onto Report.Partial.
+	Partial PartialReason
 }
 
 // Run composes ReadReport → JoinManifest (best-effort) → Classify (best-effort)
@@ -57,6 +59,7 @@ func Run(ctx context.Context, logPath string, opts RunOptions) (Report, []error,
 
 	report.Build.Scheme = opts.Scheme
 	report.Build.Command = opts.Command
+	report.Partial = opts.Partial
 
 	derivedData := opts.DerivedDataPath
 	if derivedData == "" {
@@ -65,20 +68,11 @@ func Run(ctx context.Context, logPath string, opts RunOptions) (Report, []error,
 
 	var warnings []error
 
-	if err := ctx.Err(); err != nil {
-		return report, warnings, fmt.Errorf("buildanalyzer.Run: %w", err)
-	}
-
-	if warn := joinManifestStage(&report, derivedData, opts.ExplicitManifest); warn != nil {
-		warnings = append(warnings, warn)
-	}
-
-	if err := ctx.Err(); err != nil {
-		return report, warnings, fmt.Errorf("buildanalyzer.Run: %w", err)
-	}
-
-	if warn := classifyStage(&report, derivedData, opts); warn != nil { //nolint:contextcheck // ReadBuildDB owns its own 30s timeout
-		warnings = append(warnings, warn)
+	if opts.Partial == "" {
+		warnings, err = joinBuildData(ctx, &report, derivedData, opts)
+		if err != nil {
+			return report, warnings, err
+		}
 	}
 
 	if err := ctx.Err(); err != nil {
@@ -98,6 +92,28 @@ func Run(ctx context.Context, logPath string, opts RunOptions) (Report, []error,
 // Private — stage wrappers that mirror the CLI's soft-fail semantics without
 // taking a stderr writer. Both return nil on happy-path or no-source-available;
 // errors flow back as warnings the caller can log or format.
+
+func joinBuildData(ctx context.Context, report *Report, derivedData string, opts RunOptions) ([]error, error) {
+	var warnings []error
+
+	if err := ctx.Err(); err != nil {
+		return warnings, fmt.Errorf("buildanalyzer.Run: %w", err)
+	}
+
+	if warn := joinManifestStage(report, derivedData, opts.ExplicitManifest); warn != nil {
+		warnings = append(warnings, warn)
+	}
+
+	if err := ctx.Err(); err != nil {
+		return warnings, fmt.Errorf("buildanalyzer.Run: %w", err)
+	}
+
+	if warn := classifyStage(report, derivedData, opts); warn != nil { //nolint:contextcheck // ReadBuildDB owns its own 30s timeout
+		warnings = append(warnings, warn)
+	}
+
+	return warnings, nil
+}
 
 func joinManifestStage(report *Report, derivedData, explicit string) error {
 	path, err := resolveManifestPath(explicit, derivedData)
