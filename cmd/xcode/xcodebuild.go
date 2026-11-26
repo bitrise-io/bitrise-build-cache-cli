@@ -77,6 +77,7 @@ const (
 	MsgInvocationFailed         = "Invocation failed ❌ after %s: %s"
 	MsgInvocationSaved          = "Invocation saved. Visit 👉 https://app.bitrise.io/build-cache/invocations/xcode/%s"
 	MsgProjectModeOptedOut      = "[project-mode] opt-in active, no marker; skipping invocation analytics"
+	MsgFinishingBuildAnalysis   = "Finishing build analysis…"
 
 	ErrExecutingXcode = "Error executing xcodebuild: %v"
 	ErrReadConfig     = "Error reading config: %v"
@@ -580,6 +581,9 @@ func (c *XcodebuildRunner) resolveLocalLogger() localInvocationLogger {
 // sidecar; the run's own timeout matches so it is cancelled before exit cuts it off.
 const analyzerSidecarWaitCap = 30 * time.Second
 
+// analyzerSidecarNoticeAfter is how long the wait stays silent.
+const analyzerSidecarNoticeAfter = time.Second
+
 // spawnAnalyzerSidecar returns the producer it spawned on, or nil when it
 // skipped. The analyzer picks the newest xcactivitylog under the build's
 // DerivedData.
@@ -615,6 +619,15 @@ func (c *XcodebuildRunner) awaitAnalyzerSidecar(ctx context.Context, sidecar ana
 
 	capCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), analyzerSidecarWaitCap)
 	defer cancel()
+
+	noticeCtx, cancelNotice := context.WithTimeout(capCtx, analyzerSidecarNoticeAfter)
+	defer cancelNotice()
+
+	if sidecar.Wait(noticeCtx) {
+		return
+	}
+
+	c.Logger.TInfof(MsgFinishingBuildAnalysis)
 
 	if !sidecar.Wait(capCtx) {
 		c.Logger.Debugf("Analyzer sidecar still running after %s, exiting without it", analyzerSidecarWaitCap)

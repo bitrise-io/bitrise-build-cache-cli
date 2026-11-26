@@ -166,26 +166,48 @@ func TestXcodebuildRunner_spawnAnalyzerSidecar_noDerivedData_skipsSpawn(t *testi
 	assert.Empty(t, sidecar.WaitCalls(), "nothing spawned → nothing to wait for")
 }
 
-func TestXcodebuildRunner_Run_waitIsCappedAndIgnoresCancellation(t *testing.T) {
+func TestXcodebuildRunner_Run_waitsForAnalyzerSidecar(t *testing.T) {
 	sut, sidecar, _ := runnerWithAnalyzerSidecar(t)
 
-	var remaining []time.Duration
+	var deadlines []time.Duration
 	sidecar.WaitFunc = func(ctx context.Context) bool {
 		deadline, ok := ctx.Deadline()
 		require.True(t, ok, "the wait must be bounded")
-		remaining = append(remaining, time.Until(deadline))
+		deadlines = append(deadlines, time.Until(deadline))
+
+		return true
+	}
+
+	_ = sut.Run(context.Background())
+
+	require.Len(t, deadlines, 1, "a finished sidecar ends the wait at the first check")
+	assert.LessOrEqual(t, deadlines[0], analyzerSidecarNoticeAfter)
+	sut.Logger.(*utilsMocks.Logger).AssertNotCalled(t, "TInfof", MsgFinishingBuildAnalysis)
+}
+
+func TestXcodebuildRunner_Run_slowAnalyzerSidecarIsAnnouncedAndCapped(t *testing.T) {
+	sut, sidecar, _ := runnerWithAnalyzerSidecar(t)
+
+	var deadlines []time.Duration
+	sidecar.WaitFunc = func(ctx context.Context) bool {
+		deadline, ok := ctx.Deadline()
+		require.True(t, ok, "the wait must be bounded")
+		deadlines = append(deadlines, time.Until(deadline))
 
 		return false
 	}
 
+	// A cancelled build ctx must not cut the wait short.
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
 	_ = sut.Run(ctx)
 
-	require.Len(t, remaining, 1)
-	assert.Greater(t, remaining[0], time.Duration(0), "a cancelled build ctx must not cut the wait short")
-	assert.LessOrEqual(t, remaining[0], analyzerSidecarWaitCap)
+	require.Len(t, deadlines, 2)
+	assert.LessOrEqual(t, deadlines[0], analyzerSidecarNoticeAfter)
+	assert.Greater(t, deadlines[1], analyzerSidecarNoticeAfter)
+	assert.LessOrEqual(t, deadlines[1], analyzerSidecarWaitCap)
+	sut.Logger.(*utilsMocks.Logger).AssertCalled(t, "TInfof", MsgFinishingBuildAnalysis)
 }
 
 func TestXcodebuildRunner_spawnAnalyzerSidecar_afterInvocationSave(t *testing.T) {
