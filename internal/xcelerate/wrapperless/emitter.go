@@ -268,10 +268,11 @@ func (e *Emitter) Start(ctx context.Context) {
 	}
 
 	ctx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
 	e.drainCancel = cancel
-	e.drainDone = make(chan struct{})
+	e.drainDone = done
 
-	go e.drainLoop(ctx, e.drainDone)
+	go e.drainLoop(ctx, done)
 }
 
 func (e *Emitter) Stop() {
@@ -293,7 +294,7 @@ func (e *Emitter) Stop() {
 	e.waitRelations()
 }
 
-func (e *Emitter) drainLoop(ctx context.Context, done chan struct{}) {
+func (e *Emitter) drainLoop(ctx context.Context, done chan<- struct{}) {
 	defer close(done)
 
 	interval := e.DrainInterval
