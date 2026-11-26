@@ -195,12 +195,12 @@ func TestXcodebuildRunner_Run_slowAnalyzerSidecarIsAnnouncedAndCapped(t *testing
 	sidecar.WaitFunc = func(ctx context.Context) bool {
 		deadline, ok := ctx.Deadline()
 		require.True(t, ok, "the wait must be bounded")
+		require.NoError(t, ctx.Err(), "a cancelled build ctx must not cut the wait short")
 		deadlines = append(deadlines, time.Until(deadline))
 
 		return false
 	}
 
-	// A cancelled build ctx must not cut the wait short.
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
