@@ -76,6 +76,36 @@ func writeLogs(t *testing.T, dd string, names ...string) []string {
 	return out
 }
 
+// writeBuildData writes the manifest and build.db Run would join, stamped with the given mtimes.
+func writeBuildData(t *testing.T, dd string, manifestMTime, dbMTime time.Time) {
+	t.Helper()
+
+	dir := filepath.Join(dd, "Build", "Intermediates.noindex", "XCBuildData")
+	hexDir := filepath.Join(dir, "abc.xcbuilddata")
+	require.NoError(t, os.MkdirAll(hexDir, 0o755))
+
+	manifest := filepath.Join(hexDir, "manifest.json")
+	require.NoError(t, os.WriteFile(manifest, []byte(testManifest), 0o600))
+	require.NoError(t, os.Chtimes(manifest, manifestMTime, manifestMTime))
+
+	db := filepath.Join(dir, "build.db")
+	require.NoError(t, os.WriteFile(db, []byte("x"), 0o600))
+	require.NoError(t, os.Chtimes(db, dbMTime, dbMTime))
+}
+
+const testManifest = `{"commands":{
+	"CompileA":{"tool":"swift-driver-compilation","description":"Compile A.swift","outputs":["A.o"]},
+	"Ld":{"tool":"linker","description":"Ld /App","inputs":["A.o"],"outputs":["/App"]}}}`
+
+func modTime(t *testing.T, path string) time.Time {
+	t.Helper()
+
+	info, err := os.Stat(path)
+	require.NoError(t, err)
+
+	return info.ModTime()
+}
+
 func spawnAndWait(t *testing.T, p *Producer, job Job) {
 	t.Helper()
 
@@ -107,22 +137,106 @@ func TestProducer_WritesSidecarForNewestLog(t *testing.T) {
 	assert.Equal(t, logs[1], calls[0].logPath)
 	assert.Equal(t, "MyScheme", calls[0].opts.Scheme)
 	assert.Equal(t, "build [MyScheme]", calls[0].opts.Command)
+	assert.Empty(t, calls[0].opts.Partial)
 
 	rep := readSidecar(t, p, "inv-1")
 	assert.Equal(t, "MyScheme", rep.Build.Scheme)
 	assert.Equal(t, "build [MyScheme]", rep.Build.Command)
 }
 
-func TestProducer_SkipsLogSupersededInItsDerivedData(t *testing.T) {
+func TestProducer_SupersededLogIsLogOnly(t *testing.T) {
 	run := &fakeRun{}
-	producer, p := newTestProducer(t, run.run)
+	producer, _ := newTestProducer(t, run.run)
 	logs := writeLogs(t, t.TempDir(), "build-a.xcactivitylog", "build-b.xcactivitylog")
 
 	spawnAndWait(t, producer, Job{InvocationID: "inv-a", LogPath: logs[0]})
 
-	assert.Empty(t, run.recorded(), "build A must not be joined against build B's manifest and build.db")
-	_, err := os.Stat(p.AnalyzerSidecarFile(testDay, "inv-a"))
-	assert.True(t, os.IsNotExist(err))
+	calls := run.recorded()
+	require.Len(t, calls, 1)
+	assert.Equal(t, logs[0], calls[0].logPath, "build A keeps its own log")
+	assert.Equal(t, buildanalyzer.PartialNewerBuildData, calls[0].opts.Partial, "build B's manifest and build.db must not be joined")
+}
+
+func TestProducer_NewerBuildDataMakesRunLogOnly(t *testing.T) {
+	tests := []struct {
+		name        string
+		manifestAge time.Duration
+		dbAge       time.Duration
+		want        buildanalyzer.PartialReason
+	}{
+		{name: "both written before the log", manifestAge: -time.Minute, dbAge: -time.Second},
+		{name: "build.db within slack", manifestAge: -time.Minute, dbAge: buildDBSlack / 2},
+		{name: "build.db past slack", manifestAge: -time.Minute, dbAge: 2 * buildDBSlack, want: buildanalyzer.PartialNewerBuildData},
+		{name: "manifest after the log", manifestAge: time.Millisecond, dbAge: -time.Second, want: buildanalyzer.PartialNewerBuildData},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			run := &fakeRun{}
+			producer, _ := newTestProducer(t, run.run)
+			dd := t.TempDir()
+			logs := writeLogs(t, dd, "only.xcactivitylog")
+			logMTime := modTime(t, logs[0])
+			writeBuildData(t, dd, logMTime.Add(tc.manifestAge), logMTime.Add(tc.dbAge))
+
+			spawnAndWait(t, producer, Job{InvocationID: "inv", LogPath: logs[0]})
+
+			calls := run.recorded()
+			require.Len(t, calls, 1)
+			assert.Equal(t, logs[0], calls[0].logPath)
+			assert.Equal(t, tc.want, calls[0].opts.Partial)
+		})
+	}
+}
+
+func TestProducer_NewerManifestWritesLogOnlySidecar(t *testing.T) {
+	sample, err := os.ReadFile(filepath.Join("..", "..", "xcactivitylog", "testdata", "sample.xcactivitylog"))
+	require.NoError(t, err)
+	t.Setenv(buildanalyzer.EnvSnapshotRoot, t.TempDir())
+
+	tests := []struct {
+		name        string
+		manifestAge time.Duration
+		wantPartial bool
+	}{
+		{name: "manifest before the log", manifestAge: -time.Second},
+		{name: "manifest after the log", manifestAge: time.Second, wantPartial: true},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			producer, p := newTestProducer(t, nil)
+			dd := t.TempDir()
+			logs := writeLogs(t, dd, "build.xcactivitylog")
+			require.NoError(t, os.WriteFile(logs[0], sample, 0o600))
+			logMTime := time.Now().Add(-time.Hour)
+			require.NoError(t, os.Chtimes(logs[0], logMTime, logMTime))
+			writeBuildData(t, dd, logMTime.Add(tc.manifestAge), logMTime.Add(-time.Second))
+
+			spawnAndWait(t, producer, Job{InvocationID: "inv", LogPath: logs[0]})
+
+			body, err := os.ReadFile(p.AnalyzerSidecarFile(testDay, "inv")) //nolint:gosec // test file
+			require.NoError(t, err)
+
+			var rep buildanalyzer.Report
+			require.NoError(t, json.Unmarshal(body, &rep))
+			require.NotEmpty(t, rep.Tasks, "the log's tasks are kept either way")
+
+			if !tc.wantPartial {
+				assert.NotContains(t, string(body), `"partial"`)
+				assert.NotEmpty(t, rep.Dependencies, "the full report joins the manifest")
+
+				return
+			}
+
+			assert.Equal(t, buildanalyzer.PartialNewerBuildData, rep.Partial)
+			assert.Empty(t, rep.Dependencies)
+			for _, task := range rep.Tasks {
+				assert.False(t, task.Planned, task.Key)
+				assert.Empty(t, task.ExecutionReason, task.Key)
+			}
+		})
+	}
 }
 
 func TestProducer_PicksNewestLogUnderDerivedData(t *testing.T) {

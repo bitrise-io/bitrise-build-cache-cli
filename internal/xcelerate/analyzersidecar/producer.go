@@ -3,6 +3,7 @@ package analyzersidecar
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 	"sync"
 	"time"
@@ -18,6 +19,9 @@ import (
 const walGraceDelay = 250 * time.Millisecond
 
 const defaultRunTimeout = 60 * time.Second
+
+// buildDBSlack tolerates build.db writes that land just after the log is sealed.
+const buildDBSlack = time.Second
 
 // Job is one analyzer run whose Report lands as InvocationID's sidecar.
 type Job struct {
@@ -129,11 +133,15 @@ func (p *Producer) run(job Job) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 
-	logPath, skip := resolveLogPath(job)
+	logPath, partial, skip := resolveLog(job)
 	if skip != "" {
 		p.debugf("Analyzer sidecar skipped id=%s (%s)", job.InvocationID, skip)
 
 		return
+	}
+
+	if partial != "" {
+		p.debugf("Analyzer sidecar id=%s is log-only (%s)", job.InvocationID, partial)
 	}
 
 	runFn := p.runFn
@@ -145,6 +153,7 @@ func (p *Producer) run(job Job) {
 		DerivedDataPath: job.DerivedData,
 		Scheme:          job.Scheme,
 		Command:         job.Command,
+		Partial:         partial,
 	})
 	if err != nil {
 		p.debugf("Analyzer sidecar: analyze failed: %v", err)
@@ -161,10 +170,8 @@ func (p *Producer) run(job Job) {
 	}
 }
 
-// resolveLogPath returns the log to analyze, or a skip reason. Run joins the
-// DerivedData's newest manifest and build.db, so a log that is no longer the
-// newest there would be paired with a later build's data.
-func resolveLogPath(job Job) (string, string) {
+// resolveLog returns the log to analyze and its partial reason, or a skip reason.
+func resolveLog(job Job) (string, buildanalyzer.PartialReason, string) {
 	derivedData := job.DerivedData
 	if derivedData == "" {
 		derivedData = buildanalyzer.DerivedDataFromLogPath(job.LogPath)
@@ -172,22 +179,57 @@ func resolveLogPath(job Job) (string, string) {
 
 	if derivedData == "" {
 		if job.LogPath == "" {
-			return "", "no activity log"
+			return "", "", "no activity log"
 		}
 
-		return job.LogPath, ""
+		return job.LogPath, "", ""
 	}
 
 	newest, err := buildanalyzer.MostRecentActivityLog(derivedData)
-	if err != nil || newest == "" {
-		return "", fmt.Sprintf("no activity log under %s: %v", derivedData, err)
+	if err != nil {
+		return "", "", fmt.Sprintf("list activity logs: %v", err)
 	}
 
-	if job.LogPath != "" && filepath.Clean(job.LogPath) != filepath.Clean(newest) {
-		return "", "superseded by " + newest
+	if newest == "" {
+		return "", "", "no activity log under " + derivedData
 	}
 
-	return newest, ""
+	logPath := job.LogPath
+	if logPath == "" {
+		logPath = newest
+	}
+
+	info, err := os.Stat(logPath)
+	if err != nil {
+		return "", "", fmt.Sprintf("stat activity log: %v", err)
+	}
+
+	if filepath.Clean(logPath) != filepath.Clean(newest) || newerBuildData(derivedData, info.ModTime()) {
+		return logPath, buildanalyzer.PartialNewerBuildData, ""
+	}
+
+	return logPath, "", ""
+}
+
+// newerBuildData reports whether a later build has written the manifest or build.db Run would join.
+func newerBuildData(derivedData string, logModTime time.Time) bool {
+	if manifest, err := buildanalyzer.LocateManifest(derivedData); err == nil && modifiedAfter(manifest, logModTime) {
+		return true
+	}
+
+	db, err := buildanalyzer.LocateBuildDB(derivedData)
+
+	return err == nil && modifiedAfter(db, logModTime.Add(buildDBSlack))
+}
+
+func modifiedAfter(path string, t time.Time) bool {
+	if path == "" {
+		return false
+	}
+
+	info, err := os.Stat(path)
+
+	return err == nil && info.ModTime().After(t)
 }
 
 func (p *Producer) debugf(format string, args ...any) {

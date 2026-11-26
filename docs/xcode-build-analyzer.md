@@ -38,6 +38,11 @@ first since the prior build" question has a first-class answer. B.3
 EndWatcher) is deferred to the wrapperless-flow integration where the
 proxy already watches DerivedData for other reasons.
 
+The build hooks' sidecar Reports stay log-only and carry
+`"partial": "newer-build-data"` when a later build has already written to the
+DerivedData (a newer activity log, a manifest newer than the log, or a build.db
+more than 1 s newer): tasks and diagnostics only, no manifest or build.db join.
+
 ## Inputs — what Xcode drops on disk for every build
 
 No flags required. Every Xcode build writes these as a side-effect.
