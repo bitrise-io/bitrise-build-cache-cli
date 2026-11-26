@@ -76,6 +76,25 @@ func TestPickSnapshotForLog_SinglePostLog_NoPrior(t *testing.T) {
 	assert.Empty(t, prior.Path)
 }
 
+func TestPickSnapshotForLog_SameSecondSnapshotIsPostLog(t *testing.T) {
+	storeRoot := t.TempDir()
+	hex := "same-second"
+	dir := filepath.Join(storeRoot, hex)
+	require.NoError(t, os.MkdirAll(dir, 0o755))
+
+	// Prior build's capture at 100, this build's at 200 (taken at 200.9, name
+	// truncated), next build's at 300.
+	for i, ts := range []int64{100, 200, 300} {
+		fname := fmt.Sprintf("%010d-%d.db", i+1, ts)
+		require.NoError(t, os.WriteFile(filepath.Join(dir, fname), []byte("x"), 0o600))
+	}
+
+	current, prior, ok := PickSnapshotForLog(storeRoot, hex, time.Unix(200, 700_000_000))
+	require.True(t, ok)
+	assert.Equal(t, int64(2), current.Iteration, "the same-second capture reflects this build")
+	assert.Equal(t, int64(1), prior.Iteration)
+}
+
 // TestPickSnapshotForLog_EmptyStoreReturnsFalse covers the fresh-root case.
 func TestPickSnapshotForLog_EmptyStoreReturnsFalse(t *testing.T) {
 	_, _, ok := PickSnapshotForLog(t.TempDir(), "any-hex", time.Now())

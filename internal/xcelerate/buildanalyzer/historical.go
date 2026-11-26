@@ -8,13 +8,16 @@ import "time"
 // Semantics: snapshots are captured AFTER a build completes to freeze the
 // state that build left behind. For a log that finished at T:
 //
-//   - current  = earliest snapshot with Timestamp > T (the post-build capture
-//                that reflects this log's end state). When none exists, falls
-//                back to the newest snapshot <= T (best effort — happens when
-//                the user forgot to snapshot after the build).
-//   - prior    = newest snapshot with Timestamp <= T (the previous build's
+//   - current  = earliest snapshot taken in T's second or later (the post-build
+//                capture that reflects this log's end state). When none exists,
+//                falls back to the newest earlier snapshot (best effort — happens
+//                when the user forgot to snapshot after the build).
+//   - prior    = newest snapshot taken before T's second (the previous build's
 //                end state — baseline for signature-diff). Empty when no
 //                pre-log snapshot exists.
+//
+// Snapshot names carry whole seconds, so a capture in the same second the build
+// finished counts as post-log.
 //
 // Iteration is intentionally NOT used as the primary tiebreaker: Xcode doesn't
 // embed info.iteration in the xcactivitylog. Timestamp is the monotone signal
@@ -31,7 +34,7 @@ func PickSnapshotForLog(storeRoot, buildHex string, logFinishedAt time.Time) (Sn
 
 	var postLog, preLog []SnapshotMeta
 	for _, meta := range list {
-		if meta.Timestamp.After(logFinishedAt) {
+		if meta.Timestamp.Unix() >= logFinishedAt.Unix() {
 			postLog = append(postLog, meta)
 		} else {
 			preLog = append(preLog, meta)
