@@ -499,7 +499,7 @@ func (c *XcodebuildRunner) Run(ctx context.Context) xcodeargs.RunStats {
 	} else {
 		c.appendLocalInvocationLog(*inv, runStats)
 		c.saveInvocationAndRelation(ctx, *inv, runStats.CacheStats.Hits, runStats.CacheStats.TotalTasks)
-		analyzerSidecar = c.spawnAnalyzerSidecar(*inv, runStats.StartTime) //nolint:contextcheck // detached from parent ctx so a shell ^C does not abort the background sidecar work
+		analyzerSidecar = c.spawnAnalyzerSidecar(*inv, runStats.StartTime) //nolint:contextcheck // the sidecar runs on its own bounded ctx so it outlives the build ctx
 	}
 
 	// Signal build-done AFTER the wrapper's own PUT + marker write so the proxy's slim emit sees the marker and skips.
