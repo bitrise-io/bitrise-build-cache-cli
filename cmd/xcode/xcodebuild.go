@@ -646,7 +646,7 @@ func (c *XcodebuildRunner) resolveAnalyzerSidecar() analyzerSidecarProducer {
 	}
 
 	envs := utils.AllEnvs()
-	uploadEnabled := analyzersidecar.DetailsUploadEnabled(envs)
+	uploadEnabled := xcelerate.ResolveDetailsUpload(c.Config, envs)
 
 	var client *analytics.Client
 	if uploadEnabled {

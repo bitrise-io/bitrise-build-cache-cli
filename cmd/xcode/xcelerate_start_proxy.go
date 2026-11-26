@@ -350,7 +350,7 @@ func newAnalyticsBundle(
 		b.homeDir = pathResolver.Home
 		b.sessionsDir = pathResolver.XcelerateSessionsDir()
 		b.analyzerSidecars = analyzersidecar.NewProducer(pathResolver, logger)
-		b.analyzerSidecars.Writer = analyzersidecar.NewUploadingWriter(pathResolver, logger, client, analyzersidecar.DetailsUploadEnabled(envProvider))
+		b.analyzerSidecars.Writer = analyzersidecar.NewUploadingWriter(pathResolver, logger, client, xcelerate.ResolveDetailsUpload(config, envProvider))
 	}
 
 	return b
