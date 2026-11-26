@@ -18,7 +18,7 @@ import (
 	configcommon "github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/config/common"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/invocations"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/analytics"
-	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/buildanalyzer"
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/analyzersidecar"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/enrichment"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/invocationlog"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/shortcmd"
@@ -26,17 +26,14 @@ import (
 
 //go:generate moq -stub -out invocation_putter_mock_test.go -pkg wrapperless_test . InvocationPutter
 
-//go:generate moq -stub -out analyzer_sidecar_writer_mock_test.go -pkg wrapperless . analyzerSidecarWriter
+//go:generate moq -stub -out analyzer_sidecar_spawner_mock_test.go -pkg wrapperless . analyzerSidecarSpawner
 
 type InvocationPutter interface {
 	PutInvocation(inv analytics.Invocation) error
 }
 
-// analyzerSidecarWriter persists a post-run build analyzer Report alongside
-// the ndjson invocation log. Intentionally unexported — the Pipeline owns the
-// construction; tests use a moq to observe calls.
-type analyzerSidecarWriter interface {
-	Write(ctx context.Context, invocationID string, rep buildanalyzer.Report) error
+type analyzerSidecarSpawner interface {
+	Spawn(job analyzersidecar.Job)
 }
 
 type Phase string
@@ -89,16 +86,7 @@ type Emitter struct {
 	// AnalyzerSidecar persists the post-run analyzer Report on enriched emit.
 	// nil disables. Exported so Pipeline can wire a default without a
 	// public constructor; keep the interface itself unexported.
-	AnalyzerSidecar analyzerSidecarWriter
-
-	// spawnFn runs the sidecar producer. Nil → real `go`. Tests inject a
-	// synchronous spawn so assertions don't race the goroutine.
-	spawnFn func(func())
-
-	// analyzerRunFn runs buildanalyzer.Run. Nil → real buildanalyzer.Run.
-	// Tests inject a fake to observe the scheme/command propagation into
-	// RunOptions without having to synthesize a valid SLF payload.
-	analyzerRunFn func(ctx context.Context, logPath string, opts buildanalyzer.RunOptions) (buildanalyzer.Report, []error, error)
+	AnalyzerSidecar analyzerSidecarSpawner
 
 	mu sync.Mutex
 
@@ -369,17 +357,6 @@ func exitCodeFromBucket(bucket Bucket) int {
 	return 0
 }
 
-// walGraceDelay gives SQLite's write-ahead log a moment to roll into the main
-// DB after Xcode seals the manifest, so build.db reads don't race the final
-// flush. See docs/xcode-build-analyzer.md.
-const walGraceDelay = 250 * time.Millisecond
-
-const analyzerSidecarTimeout = 60 * time.Second
-
-// spawnAnalyzerSidecar fires an off-thread analyzer run + sidecar write for
-// an enriched bucket. Deliberately spawned after appendLocalLog so a slow
-// read never blocks the enricher's main path. Silent no-op when the bucket
-// has no sealed xcactivitylog (CLI-implicit / IDE-background buckets).
 func (e *Emitter) spawnAnalyzerSidecar(bucket Bucket, invocationID, command string) {
 	if e.AnalyzerSidecar == nil {
 		return
@@ -391,60 +368,13 @@ func (e *Emitter) spawnAnalyzerSidecar(bucket Bucket, invocationID, command stri
 		return
 	}
 
-	logPath := bucket.XCActivityLogPath
-	scheme := bucket.Scheme
-	writer := e.AnalyzerSidecar
-	logger := e.Logger
-
-	e.spawn(func() {
-		defer func() {
-			if r := recover(); r != nil && logger != nil {
-				logger.Debugf("Analyzer sidecar panicked, dropping: %v", r)
-			}
-		}()
-
-		time.Sleep(walGraceDelay)
-
-		ctx, cancel := context.WithTimeout(context.Background(), analyzerSidecarTimeout)
-		defer cancel()
-
-		runFn := e.analyzerRunFn
-		if runFn == nil {
-			runFn = buildanalyzer.Run
-		}
-
-		report, warnings, err := runFn(ctx, logPath, buildanalyzer.RunOptions{
-			Scheme:  scheme,
-			Command: command,
-		})
-		if err != nil {
-			if logger != nil {
-				logger.Debugf("Analyzer sidecar: analyze failed: %v", err)
-			}
-
-			return
-		}
-
-		for _, w := range warnings {
-			if logger != nil {
-				logger.Debugf("Analyzer sidecar warning: %v", w)
-			}
-		}
-
-		if err := writer.Write(ctx, invocationID, report); err != nil && logger != nil {
-			logger.Debugf("Analyzer sidecar: write failed: %v", err)
-		}
+	e.AnalyzerSidecar.Spawn(analyzersidecar.Job{
+		InvocationID: invocationID,
+		LogPath:      bucket.XCActivityLogPath,
+		Scheme:       bucket.Scheme,
+		Command:      command,
+		WALGrace:     true,
 	})
-}
-
-func (e *Emitter) spawn(fn func()) {
-	if e.spawnFn != nil {
-		e.spawnFn(fn)
-
-		return
-	}
-
-	go fn()
 }
 
 func (e *Emitter) buildInvocation(bucket Bucket, phase Phase, hitRate float32) analytics.Invocation {

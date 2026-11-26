@@ -18,34 +18,22 @@ import (
 	pathsutil "github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/paths"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcactivitylog"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/analytics"
-	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/buildanalyzer"
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/analyzersidecar"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/invocationlog"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/xcresult"
 )
 
 //go:generate moq -stub -out invocation_putter_mock_test.go -pkg enrichment_test . InvocationPutter
 
-//go:generate moq -stub -out analyzer_sidecar_writer_mock_test.go -pkg enrichment . analyzerSidecarWriter
+//go:generate moq -stub -out analyzer_sidecar_spawner_mock_test.go -pkg enrichment . analyzerSidecarSpawner
 
 type InvocationPutter interface {
 	PutInvocation(inv analytics.Invocation) error
 }
 
-// analyzerSidecarWriter persists a post-run build analyzer Report alongside
-// the ndjson invocation log. Mirror of the unexported interface in
-// internal/xcelerate/wrapperless; both call sites converge on
-// analyzersidecar.NewWriter in production.
-type analyzerSidecarWriter interface {
-	Write(ctx context.Context, invocationID string, rep buildanalyzer.Report) error
+type analyzerSidecarSpawner interface {
+	Spawn(job analyzersidecar.Job)
 }
-
-// Mirror of wrapperless defaults — the two emit paths must share timing
-// behavior, but the wrapperless package depends on enrichment, so we cannot
-// import its constants without a cycle.
-const (
-	walGraceDelay          = 250 * time.Millisecond
-	analyzerSidecarTimeout = 60 * time.Second
-)
 
 type Enricher struct {
 	Store            *Store
@@ -77,20 +65,8 @@ type Enricher struct {
 	LocalLogAppender invocationlog.Appender
 
 	// AnalyzerSidecar persists the post-run analyzer Report after a successful
-	// enriched PUT on the scanner path (manifest sealed post-hoc, e.g. IDE
-	// build whose proxy restart made the live DDWatcher chain miss the End).
-	// Mirrors the hook on the wrapperless Emitter so both emit paths land a
-	// sidecar for the same InvocationID shape. nil disables.
-	AnalyzerSidecar analyzerSidecarWriter
-
-	// spawnFn runs the sidecar producer. Nil → real `go`. Tests inject a
-	// synchronous spawn so assertions don't race the goroutine.
-	spawnFn func(func())
-
-	// analyzerRunFn runs buildanalyzer.Run. Nil → real buildanalyzer.Run.
-	// Tests inject a fake to observe the scheme/command propagation into
-	// RunOptions without having to synthesize a valid SLF payload.
-	analyzerRunFn func(ctx context.Context, logPath string, opts buildanalyzer.RunOptions) (buildanalyzer.Report, []error, error)
+	// enriched PUT. nil disables.
+	AnalyzerSidecar analyzerSidecarSpawner
 
 	// metricsLookup is the per-tick xcactivitylog cache the Watcher installs
 	// via SetMetricsLookup before invoking Enrich; aggregateHitRate consults
@@ -286,10 +262,6 @@ func activityLogPath(manifestPath string, group ManifestEntryGroup) string {
 	return filepath.Join(filepath.Dir(manifestPath), fileName)
 }
 
-// spawnAnalyzerSidecar fires an off-thread analyzer run + sidecar write after
-// a successful enriched PUT on the scanner path. Silent no-op when the group
-// has no sibling xcactivitylog (synthetic / override-anchored groups) or no
-// writer is wired.
 func (e *Enricher) spawnAnalyzerSidecar(invocationID, logPath, scheme, command string) {
 	if e.AnalyzerSidecar == nil {
 		return
@@ -301,58 +273,13 @@ func (e *Enricher) spawnAnalyzerSidecar(invocationID, logPath, scheme, command s
 		return
 	}
 
-	writer := e.AnalyzerSidecar
-	logger := e.Logger
-
-	e.spawn(func() {
-		defer func() {
-			if r := recover(); r != nil && logger != nil {
-				logger.Debugf("Analyzer sidecar panicked, dropping: %v", r)
-			}
-		}()
-
-		time.Sleep(walGraceDelay)
-
-		ctx, cancel := context.WithTimeout(context.Background(), analyzerSidecarTimeout)
-		defer cancel()
-
-		runFn := e.analyzerRunFn
-		if runFn == nil {
-			runFn = buildanalyzer.Run
-		}
-
-		report, warnings, err := runFn(ctx, logPath, buildanalyzer.RunOptions{
-			Scheme:  scheme,
-			Command: command,
-		})
-		if err != nil {
-			if logger != nil {
-				logger.Debugf("Analyzer sidecar: analyze failed: %v", err)
-			}
-
-			return
-		}
-
-		for _, w := range warnings {
-			if logger != nil {
-				logger.Debugf("Analyzer sidecar warning: %v", w)
-			}
-		}
-
-		if err := writer.Write(ctx, invocationID, report); err != nil && logger != nil {
-			logger.Debugf("Analyzer sidecar: write failed: %v", err)
-		}
+	e.AnalyzerSidecar.Spawn(analyzersidecar.Job{
+		InvocationID: invocationID,
+		LogPath:      logPath,
+		Scheme:       scheme,
+		Command:      command,
+		WALGrace:     true,
 	})
-}
-
-func (e *Enricher) spawn(fn func()) {
-	if e.spawnFn != nil {
-		e.spawnFn(fn)
-
-		return
-	}
-
-	go fn()
 }
 
 // VisitURL is the invocation-detail URL rendered in the Visit line + the

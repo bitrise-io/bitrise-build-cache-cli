@@ -29,7 +29,7 @@ type Pipeline struct {
 	// AnalyzerSidecar is wired onto Emitter at Start so each enriched emit
 	// also persists the post-run analyzer Report under the per-day sidecar
 	// dir. nil disables the hook.
-	AnalyzerSidecar analyzerSidecarWriter
+	AnalyzerSidecar analyzerSidecarSpawner
 
 	// PutQueueDepth sets the capacity of the async PUT worker queue. Keeps
 	// HTTP calls off the Allocator's single timeline reader (which holds

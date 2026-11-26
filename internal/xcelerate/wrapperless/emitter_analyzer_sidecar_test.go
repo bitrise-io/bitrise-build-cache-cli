@@ -3,7 +3,6 @@
 package wrapperless
 
 import (
-	"context"
 	"sync"
 	"testing"
 	"time"
@@ -12,7 +11,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/analytics"
-	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/buildanalyzer"
 )
 
 type analyzerTestPutter struct {
@@ -42,104 +40,45 @@ func analyzerTestBucket() Bucket {
 	}
 }
 
-func TestEmitter_EmitEnriched_FiresAnalyzerSidecarExactlyOnceWithLogPath(t *testing.T) {
-	sidecar := &analyzerSidecarWriterMock{
-		WriteFunc: func(_ context.Context, _ string, _ buildanalyzer.Report) error { return nil },
-	}
-
-	var spawnCalls int
+func TestEmitter_EmitEnriched_SpawnsAnalyzerSidecarJobOnce(t *testing.T) {
+	sidecar := &analyzerSidecarSpawnerMock{}
 	e := &Emitter{ //nolint:exhaustruct
 		Client:          &analyzerTestPutter{},
 		AnalyzerSidecar: sidecar,
 	}
-	e.spawnFn = func(fn func()) {
-		spawnCalls++
-		fn()
-	}
 
 	bucket := analyzerTestBucket()
-	bucket.XCActivityLogPath = "/nonexistent/DD/Logs/Build/UUID.xcactivitylog"
+	bucket.XCActivityLogPath = "/DD/Logs/Build/UUID.xcactivitylog"
 
 	e.EmitEnriched(bucket, 0.5)
 
-	assert.Equal(t, 1, spawnCalls, "enriched emit with XCActivityLogPath must spawn exactly once")
+	calls := sidecar.SpawnCalls()
+	require.Len(t, calls, 1)
 
-	// Write is only invoked when buildanalyzer.Run succeeds, which it won't
-	// against a nonexistent log — assert emptiness to prove the error path
-	// executed and no panic escaped.
-	assert.Empty(t, sidecar.WriteCalls(), "write is not reached on a missing xcactivitylog, by design")
+	job := calls[0].Job
+	assert.Equal(t, bucket.InvocationID, job.InvocationID)
+	assert.Equal(t, "/DD/Logs/Build/UUID.xcactivitylog", job.LogPath)
+	assert.Equal(t, "Seek", job.Scheme, "scheme must mirror bucket.Scheme")
+	assert.Equal(t, "build [Seek]", job.Command, "command must be the inv.Command computed by shortCommand(bucket)")
+	assert.True(t, job.WALGrace)
 }
 
 func TestEmitter_EmitEnriched_SkipsSidecarWhenLogPathEmpty(t *testing.T) {
-	sidecar := &analyzerSidecarWriterMock{
-		WriteFunc: func(_ context.Context, _ string, _ buildanalyzer.Report) error { return nil },
-	}
-
-	spawnCalls := 0
+	sidecar := &analyzerSidecarSpawnerMock{}
 	e := &Emitter{ //nolint:exhaustruct
 		Client:          &analyzerTestPutter{},
 		AnalyzerSidecar: sidecar,
 	}
-	e.spawnFn = func(fn func()) {
-		spawnCalls++
-		fn()
-	}
 
-	// Default bucket has no XCActivityLogPath set.
-	bucket := analyzerTestBucket()
+	e.EmitEnriched(analyzerTestBucket(), 0.5)
 
-	e.EmitEnriched(bucket, 0.5)
-
-	assert.Zero(t, spawnCalls, "no xcactivitylog → no spawn")
-	assert.Empty(t, sidecar.WriteCalls())
-}
-
-func TestEmitter_EmitEnriched_SidecarReceivesSchemeAndCommandFromBucket(t *testing.T) {
-	sidecar := &analyzerSidecarWriterMock{
-		WriteFunc: func(_ context.Context, _ string, _ buildanalyzer.Report) error { return nil },
-	}
-
-	var (
-		gotScheme  string
-		gotCommand string
-	)
-
-	e := &Emitter{ //nolint:exhaustruct
-		Client:          &analyzerTestPutter{},
-		AnalyzerSidecar: sidecar,
-	}
-	e.spawnFn = func(fn func()) { fn() }
-	e.analyzerRunFn = func(_ context.Context, _ string, opts buildanalyzer.RunOptions) (buildanalyzer.Report, []error, error) {
-		gotScheme = opts.Scheme
-		gotCommand = opts.Command
-
-		return buildanalyzer.Report{
-			Build: buildanalyzer.BuildMeta{Scheme: opts.Scheme, Command: opts.Command},
-		}, nil, nil
-	}
-
-	bucket := analyzerTestBucket()
-	bucket.XCActivityLogPath = "/nonexistent/DD/Logs/Build/UUID.xcactivitylog"
-
-	e.EmitEnriched(bucket, 0.5)
-
-	assert.Equal(t, "Seek", gotScheme, "scheme must mirror bucket.Scheme")
-	assert.Equal(t, "build [Seek]", gotCommand, "command must be the inv.Command computed by shortCommand(bucket)")
-
-	writes := sidecar.WriteCalls()
-	require.Len(t, writes, 1)
-	assert.Equal(t, "Seek", writes[0].Rep.Build.Scheme)
-	assert.Equal(t, "build [Seek]", writes[0].Rep.Build.Command)
+	assert.Empty(t, sidecar.SpawnCalls())
 }
 
 func TestEmitter_EmitEnriched_SkipsSidecarWhenNil(t *testing.T) {
-	spawnCalls := 0
+	putter := &analyzerTestPutter{}
 	e := &Emitter{ //nolint:exhaustruct
-		Client: &analyzerTestPutter{},
-	}
-	e.spawnFn = func(fn func()) {
-		spawnCalls++
-		fn()
+		Client: putter,
 	}
 
 	bucket := analyzerTestBucket()
@@ -147,5 +86,5 @@ func TestEmitter_EmitEnriched_SkipsSidecarWhenNil(t *testing.T) {
 
 	e.EmitEnriched(bucket, 0.5)
 
-	assert.Zero(t, spawnCalls, "no AnalyzerSidecar → no spawn")
+	assert.Len(t, putter.calls, 1)
 }

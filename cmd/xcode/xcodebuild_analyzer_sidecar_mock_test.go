@@ -5,87 +5,119 @@ package xcode
 
 import (
 	"context"
-	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/buildanalyzer"
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/analyzersidecar"
 	"sync"
 )
 
-// Ensure, that analyzerSidecarWriterMock does implement analyzerSidecarWriter.
+// Ensure, that analyzerSidecarProducerMock does implement analyzerSidecarProducer.
 // If this is not the case, regenerate this file with moq.
-var _ analyzerSidecarWriter = &analyzerSidecarWriterMock{}
+var _ analyzerSidecarProducer = &analyzerSidecarProducerMock{}
 
-// analyzerSidecarWriterMock is a mock implementation of analyzerSidecarWriter.
+// analyzerSidecarProducerMock is a mock implementation of analyzerSidecarProducer.
 //
-//	func TestSomethingThatUsesanalyzerSidecarWriter(t *testing.T) {
+//	func TestSomethingThatUsesanalyzerSidecarProducer(t *testing.T) {
 //
-//		// make and configure a mocked analyzerSidecarWriter
-//		mockedanalyzerSidecarWriter := &analyzerSidecarWriterMock{
-//			WriteFunc: func(ctx context.Context, invocationID string, rep buildanalyzer.Report) error {
-//				panic("mock out the Write method")
+//		// make and configure a mocked analyzerSidecarProducer
+//		mockedanalyzerSidecarProducer := &analyzerSidecarProducerMock{
+//			SpawnFunc: func(job analyzersidecar.Job)  {
+//				panic("mock out the Spawn method")
+//			},
+//			WaitFunc: func(ctx context.Context) bool {
+//				panic("mock out the Wait method")
 //			},
 //		}
 //
-//		// use mockedanalyzerSidecarWriter in code that requires analyzerSidecarWriter
+//		// use mockedanalyzerSidecarProducer in code that requires analyzerSidecarProducer
 //		// and then make assertions.
 //
 //	}
-type analyzerSidecarWriterMock struct {
-	// WriteFunc mocks the Write method.
-	WriteFunc func(ctx context.Context, invocationID string, rep buildanalyzer.Report) error
+type analyzerSidecarProducerMock struct {
+	// SpawnFunc mocks the Spawn method.
+	SpawnFunc func(job analyzersidecar.Job)
+
+	// WaitFunc mocks the Wait method.
+	WaitFunc func(ctx context.Context) bool
 
 	// calls tracks calls to the methods.
 	calls struct {
-		// Write holds details about calls to the Write method.
-		Write []struct {
+		// Spawn holds details about calls to the Spawn method.
+		Spawn []struct {
+			// Job is the job argument value.
+			Job analyzersidecar.Job
+		}
+		// Wait holds details about calls to the Wait method.
+		Wait []struct {
 			// Ctx is the ctx argument value.
 			Ctx context.Context
-			// InvocationID is the invocationID argument value.
-			InvocationID string
-			// Rep is the rep argument value.
-			Rep buildanalyzer.Report
 		}
 	}
-	lockWrite sync.RWMutex
+	lockSpawn sync.RWMutex
+	lockWait  sync.RWMutex
 }
 
-// Write calls WriteFunc.
-func (mock *analyzerSidecarWriterMock) Write(ctx context.Context, invocationID string, rep buildanalyzer.Report) error {
+// Spawn calls SpawnFunc.
+func (mock *analyzerSidecarProducerMock) Spawn(job analyzersidecar.Job) {
 	callInfo := struct {
-		Ctx          context.Context
-		InvocationID string
-		Rep          buildanalyzer.Report
+		Job analyzersidecar.Job
 	}{
-		Ctx:          ctx,
-		InvocationID: invocationID,
-		Rep:          rep,
+		Job: job,
 	}
-	mock.lockWrite.Lock()
-	mock.calls.Write = append(mock.calls.Write, callInfo)
-	mock.lockWrite.Unlock()
-	if mock.WriteFunc == nil {
-		var (
-			errOut error
-		)
-		return errOut
+	mock.lockSpawn.Lock()
+	mock.calls.Spawn = append(mock.calls.Spawn, callInfo)
+	mock.lockSpawn.Unlock()
+	if mock.SpawnFunc == nil {
+		return
 	}
-	return mock.WriteFunc(ctx, invocationID, rep)
+	mock.SpawnFunc(job)
 }
 
-// WriteCalls gets all the calls that were made to Write.
+// SpawnCalls gets all the calls that were made to Spawn.
 // Check the length with:
 //
-//	len(mockedanalyzerSidecarWriter.WriteCalls())
-func (mock *analyzerSidecarWriterMock) WriteCalls() []struct {
-	Ctx          context.Context
-	InvocationID string
-	Rep          buildanalyzer.Report
+//	len(mockedanalyzerSidecarProducer.SpawnCalls())
+func (mock *analyzerSidecarProducerMock) SpawnCalls() []struct {
+	Job analyzersidecar.Job
 } {
 	var calls []struct {
-		Ctx          context.Context
-		InvocationID string
-		Rep          buildanalyzer.Report
+		Job analyzersidecar.Job
 	}
-	mock.lockWrite.RLock()
-	calls = mock.calls.Write
-	mock.lockWrite.RUnlock()
+	mock.lockSpawn.RLock()
+	calls = mock.calls.Spawn
+	mock.lockSpawn.RUnlock()
+	return calls
+}
+
+// Wait calls WaitFunc.
+func (mock *analyzerSidecarProducerMock) Wait(ctx context.Context) bool {
+	callInfo := struct {
+		Ctx context.Context
+	}{
+		Ctx: ctx,
+	}
+	mock.lockWait.Lock()
+	mock.calls.Wait = append(mock.calls.Wait, callInfo)
+	mock.lockWait.Unlock()
+	if mock.WaitFunc == nil {
+		var (
+			bOut bool
+		)
+		return bOut
+	}
+	return mock.WaitFunc(ctx)
+}
+
+// WaitCalls gets all the calls that were made to Wait.
+// Check the length with:
+//
+//	len(mockedanalyzerSidecarProducer.WaitCalls())
+func (mock *analyzerSidecarProducerMock) WaitCalls() []struct {
+	Ctx context.Context
+} {
+	var calls []struct {
+		Ctx context.Context
+	}
+	mock.lockWait.RLock()
+	calls = mock.calls.Wait
+	mock.lockWait.RUnlock()
 	return calls
 }
