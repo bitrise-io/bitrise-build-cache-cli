@@ -146,12 +146,8 @@ type Task struct {
 	ValueDiffNote string `json:"valueDiffNote,omitempty"`
 }
 
-// BuildMeta captures the top-level log metadata — the enclosing
-// IDEActivityLogSection that wraps everything. Title is lifted from the SLF
-// stream; Scheme and Command are populated authoritatively by the hook sites
-// (wrapper argv, wrapperless bucket, enricher group) since the SLF Title is
-// unreliable for CLI xcodebuild logs (Xcode names the top-level section
-// "Prepare packages" with microsecond duration there).
+// BuildMeta is the log's longest IDEActivityLogSection. Scheme and Command
+// come from RunOptions, not the log.
 type BuildMeta struct {
 	Title      string        `json:"title,omitempty"`
 	Scheme     string        `json:"scheme,omitempty"`
