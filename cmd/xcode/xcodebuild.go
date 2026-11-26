@@ -499,7 +499,7 @@ func (c *XcodebuildRunner) Run(ctx context.Context) xcodeargs.RunStats {
 	} else {
 		c.appendLocalInvocationLog(*inv, runStats)
 		c.saveInvocationAndRelation(ctx, *inv, runStats.CacheStats.Hits, runStats.CacheStats.TotalTasks)
-		analyzerSidecar = c.spawnAnalyzerSidecar(*inv) //nolint:contextcheck // detached from parent ctx so a shell ^C does not abort the background sidecar work
+		analyzerSidecar = c.spawnAnalyzerSidecar(*inv, runStats.StartTime) //nolint:contextcheck // detached from parent ctx so a shell ^C does not abort the background sidecar work
 	}
 
 	// Signal build-done AFTER the wrapper's own PUT + marker write so the proxy's slim emit sees the marker and skips.
@@ -586,8 +586,8 @@ const analyzerSidecarNoticeAfter = time.Second
 
 // spawnAnalyzerSidecar returns the producer it spawned on, or nil when it
 // skipped. The analyzer picks the newest xcactivitylog under the build's
-// DerivedData.
-func (c *XcodebuildRunner) spawnAnalyzerSidecar(inv analytics.Invocation) analyzerSidecarProducer {
+// DerivedData, unless it predates startedAt.
+func (c *XcodebuildRunner) spawnAnalyzerSidecar(inv analytics.Invocation, startedAt time.Time) analyzerSidecarProducer {
 	producer := c.resolveAnalyzerSidecar()
 	if producer == nil {
 		return nil
@@ -603,6 +603,7 @@ func (c *XcodebuildRunner) spawnAnalyzerSidecar(inv analytics.Invocation) analyz
 	producer.Spawn(analyzersidecar.Job{
 		InvocationID: inv.InvocationID,
 		DerivedData:  derivedData,
+		NotBefore:    startedAt,
 		Scheme:       c.XcodeArgs.Scheme(),
 		Command:      inv.Command,
 		Timeout:      analyzerSidecarWaitCap,

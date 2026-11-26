@@ -121,10 +121,12 @@ func TestXcodebuildRunner_appendLocalInvocationLog_appendErrorIsNonFatal(t *test
 	assert.Equal(t, 7, stats.ExitCode)
 }
 
+var analyzerTestStart = time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC)
+
 func runnerWithAnalyzerSidecar(t *testing.T) (*XcodebuildRunner, *analyzerSidecarProducerMock, string) {
 	t.Helper()
 
-	sut, _ := runnerForLocalLogTest(t, xcodeargs.RunStats{StartTime: time.Now().UTC(), Success: true}, "")
+	sut, _ := runnerForLocalLogTest(t, xcodeargs.RunStats{StartTime: analyzerTestStart, Success: true}, "")
 	dd := t.TempDir()
 	sut.XcodeArgs.(*xcodeargsMocks.XcodeArgsMock).DerivedDataPathFunc = func() string { return dd }
 
@@ -150,6 +152,7 @@ func TestXcodebuildRunner_spawnAnalyzerSidecar_spawnsJobOnce(t *testing.T) {
 	assert.Equal(t, "test-inv", job.InvocationID)
 	assert.Equal(t, dd, job.DerivedData)
 	assert.Empty(t, job.LogPath, "the analyzer picks the newest log under DerivedData")
+	assert.Equal(t, analyzerTestStart, job.NotBefore, "a log older than the run is a previous build's")
 	assert.Equal(t, "MyScheme", job.Scheme, "scheme must mirror XcodeArgs.Scheme()")
 	assert.Equal(t, "build [MyScheme]", job.Command, "command must mirror inv.Command (XcodeArgs.ShortCommand())")
 	assert.False(t, job.WALGrace)

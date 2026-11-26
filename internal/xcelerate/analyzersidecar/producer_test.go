@@ -253,6 +253,34 @@ func TestProducer_PicksNewestLogUnderDerivedData(t *testing.T) {
 	assert.Equal(t, dd, calls[0].opts.DerivedDataPath)
 }
 
+func TestProducer_NotBeforeSkipsAPreviousBuildsLog(t *testing.T) {
+	tests := []struct {
+		name     string
+		offset   time.Duration
+		wantRuns int
+	}{
+		{name: "newest log predates the run", offset: time.Second},
+		{name: "newest log written during the run", offset: -time.Second, wantRuns: 1},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			run := &fakeRun{}
+			producer, p := newTestProducer(t, run.run)
+			dd := t.TempDir()
+			logs := writeLogs(t, dd, "previous.xcactivitylog")
+
+			spawnAndWait(t, producer, Job{InvocationID: "inv", DerivedData: dd, NotBefore: modTime(t, logs[0]).Add(tc.offset)})
+
+			assert.Len(t, run.recorded(), tc.wantRuns)
+			if tc.wantRuns == 0 {
+				_, err := os.Stat(p.AnalyzerSidecarFile(testDay, "inv"))
+				assert.True(t, os.IsNotExist(err), "a previous build's log must not land under this invocation")
+			}
+		})
+	}
+}
+
 func TestProducer_SkipsWhenDerivedDataHasNoLog(t *testing.T) {
 	run := &fakeRun{}
 	producer, _ := newTestProducer(t, run.run)

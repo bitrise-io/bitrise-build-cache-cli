@@ -29,8 +29,10 @@ type Job struct {
 	// LogPath is the build's xcactivitylog; empty picks the newest one under DerivedData.
 	LogPath     string
 	DerivedData string
-	Scheme      string
-	Command     string
+	// NotBefore skips the job when LogPath is empty and the newest log is older, i.e. a previous build's.
+	NotBefore time.Time
+	Scheme    string
+	Command   string
 	// WALGrace delays the run by walGraceDelay.
 	WALGrace bool
 	// Timeout bounds the run and the write; zero means 60 s.
@@ -202,6 +204,10 @@ func resolveLog(job Job) (string, buildanalyzer.PartialReason, string) {
 	info, err := os.Stat(logPath)
 	if err != nil {
 		return "", "", fmt.Sprintf("stat activity log: %v", err)
+	}
+
+	if job.LogPath == "" && info.ModTime().Before(job.NotBefore) {
+		return "", "", "newest activity log predates the run"
 	}
 
 	if filepath.Clean(logPath) != filepath.Clean(newest) || newerBuildData(derivedData, info.ModTime()) {
