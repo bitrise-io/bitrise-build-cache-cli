@@ -64,7 +64,7 @@ func ReadManifest(path string) (Manifest, error) {
 // the newest by mtime wins — same policy MostRecentActivityLog follows.
 // Returns ("", nil) when the XCBuildData dir exists but holds no candidate.
 func LocateManifest(derivedData string) (string, error) {
-	root := filepath.Join(derivedData, "Build", "Intermediates.noindex", "XCBuildData")
+	root := xcBuildDataDir(derivedData)
 
 	entries, err := os.ReadDir(root)
 	if err != nil {
@@ -105,4 +105,23 @@ func LocateManifest(derivedData string) (string, error) {
 	sort.Slice(cands, func(i, j int) bool { return cands[i].mtime > cands[j].mtime })
 
 	return cands[0].path, nil
+}
+
+// buildDescriptionManifest returns the manifest.json of the build description
+// hash names, or "" when it is not under derivedData.
+func buildDescriptionManifest(derivedData, hash string) string {
+	if derivedData == "" || hash == "" {
+		return ""
+	}
+
+	path := filepath.Join(xcBuildDataDir(derivedData), hash+".xcbuilddata", "manifest.json")
+	if info, err := os.Stat(path); err != nil || info.IsDir() {
+		return ""
+	}
+
+	return path
+}
+
+func xcBuildDataDir(derivedData string) string {
+	return filepath.Join(derivedData, "Build", "Intermediates.noindex", "XCBuildData")
 }

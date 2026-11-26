@@ -5,9 +5,11 @@ package buildanalyzer_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -227,6 +229,86 @@ func TestRun_PartialSkipsManifestAndBuildDB(t *testing.T) {
 	require.Len(t, partial.Tasks, 1, "no planned-only tasks from the manifest")
 	assert.False(t, partial.Tasks[0].Planned)
 	assert.Empty(t, partial.Tasks[0].ExecutionReason)
+}
+
+func TestRun_JoinsTheLogsOwnBuildDescription(t *testing.T) {
+	const (
+		base = 812533954.0
+		own  = "aa9ccd877f32332a658e475ae8d30b1c"
+	)
+
+	tests := []struct {
+		name            string
+		logNames        string
+		ownPlan         bool
+		fallbackPartial buildanalyzer.PartialReason
+		wantPartial     buildanalyzer.PartialReason
+		wantJoined      string
+	}{
+		{name: "own plan wins over a newer one", logNames: own, ownPlan: true, fallbackPartial: buildanalyzer.PartialNewerBuildData, wantJoined: "Own"},
+		{name: "own plan missing falls back to partial", logNames: own, fallbackPartial: buildanalyzer.PartialNewerBuildData, wantPartial: buildanalyzer.PartialNewerBuildData},
+		{name: "own plan missing joins the newest", logNames: own, wantJoined: "Newest"},
+		{name: "unnamed plan falls back to partial", ownPlan: true, fallbackPartial: buildanalyzer.PartialNewerBuildData, wantPartial: buildanalyzer.PartialNewerBuildData},
+		{name: "unnamed plan joins the newest", ownPlan: true, wantJoined: "Newest"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			tasks := []synthTask{{
+				title:         "Compile A",
+				signature:     "SwiftCompile A.swift (in target 'App' from project 'App')",
+				started:       base,
+				stopped:       base + 1,
+				commandDetail: "swiftc A.swift",
+				uuid:          "ABABABAB-BBBB-CCCC-DDDD-EEEEEEEEEEEE",
+			}}
+			if tc.logNames != "" {
+				tasks = append(tasks, createBuildDescriptionTask(tc.logNames, base))
+			}
+			path := writeSynthLog(t, "build.xcactivitylog", buildSynthLog(t, "Build App", base, base+2, tasks))
+
+			dd := t.TempDir()
+			now := time.Now()
+			if tc.ownPlan {
+				writePlan(t, dd, own, "Own", now.Add(-time.Minute))
+			}
+			writePlan(t, dd, "ffffffffffffffffffffffffffffffff", "Newest", now)
+
+			report, _, err := buildanalyzer.Run(context.Background(), path, buildanalyzer.RunOptions{
+				DerivedDataPath: dd,
+				DisableSnapshot: true,
+				DiagMode:        buildanalyzer.DiagModeOff,
+				FallbackPartial: tc.fallbackPartial,
+			})
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantPartial, report.Partial)
+
+			var joined []string
+			for _, task := range report.Tasks {
+				if task.Planned {
+					joined = append(joined, task.Key)
+				}
+			}
+			if tc.wantJoined == "" {
+				assert.Empty(t, joined)
+
+				return
+			}
+			assert.Equal(t, []string{tc.wantJoined}, joined)
+		})
+	}
+}
+
+// writePlan writes <dd>'s <hash>.xcbuilddata/manifest.json holding one command keyed key, stamped with mtime.
+func writePlan(t *testing.T, dd, hash, key string, mtime time.Time) {
+	t.Helper()
+
+	dir := filepath.Join(dd, "Build", "Intermediates.noindex", "XCBuildData", hash+".xcbuilddata")
+	require.NoError(t, os.MkdirAll(dir, 0o755))
+	manifest := filepath.Join(dir, "manifest.json")
+	body := fmt.Sprintf(`{"commands":{%q:{"tool":"shell","description":"%s task"}}}`, key, key)
+	require.NoError(t, os.WriteFile(manifest, []byte(body), 0o644))
+	require.NoError(t, os.Chtimes(manifest, mtime, mtime))
 }
 
 func TestReport_PartialIsOmittedFromFullJSON(t *testing.T) {

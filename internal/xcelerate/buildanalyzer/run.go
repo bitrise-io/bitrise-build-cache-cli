@@ -34,6 +34,8 @@ type RunOptions struct {
 	Command string
 	// Partial skips the manifest and build.db stages and is copied onto Report.Partial.
 	Partial PartialReason
+	// FallbackPartial applies as Partial when the newest manifest stands in for the log's own.
+	FallbackPartial PartialReason
 }
 
 // Run composes ReadReport → JoinManifest (best-effort) → Classify (best-effort)
@@ -66,10 +68,18 @@ func Run(ctx context.Context, logPath string, opts RunOptions) (Report, []error,
 		derivedData = DerivedDataFromLogPath(logPath)
 	}
 
+	manifest := opts.ExplicitManifest
+	if manifest == "" && report.Partial == "" {
+		manifest = buildDescriptionManifest(derivedData, report.Build.BuildDescriptionHash)
+		if manifest == "" {
+			report.Partial = opts.FallbackPartial
+		}
+	}
+
 	var warnings []error
 
-	if opts.Partial == "" {
-		warnings, err = joinBuildData(ctx, &report, derivedData, opts)
+	if report.Partial == "" {
+		warnings, err = joinBuildData(ctx, &report, derivedData, manifest, opts)
 		if err != nil {
 			return report, warnings, err
 		}
@@ -93,14 +103,14 @@ func Run(ctx context.Context, logPath string, opts RunOptions) (Report, []error,
 // taking a stderr writer. Both return nil on happy-path or no-source-available;
 // errors flow back as warnings the caller can log or format.
 
-func joinBuildData(ctx context.Context, report *Report, derivedData string, opts RunOptions) ([]error, error) {
+func joinBuildData(ctx context.Context, report *Report, derivedData, manifest string, opts RunOptions) ([]error, error) {
 	var warnings []error
 
 	if err := ctx.Err(); err != nil {
 		return warnings, fmt.Errorf("buildanalyzer.Run: %w", err)
 	}
 
-	if warn := joinManifestStage(report, derivedData, opts.ExplicitManifest); warn != nil {
+	if warn := joinManifestStage(report, derivedData, manifest); warn != nil {
 		warnings = append(warnings, warn)
 	}
 
