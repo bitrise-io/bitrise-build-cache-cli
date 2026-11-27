@@ -167,6 +167,20 @@ func TestStartWithInterruptForwarding_KeepsSIGHUPIgnoredUnderNohup(t *testing.T)
 	require.NoError(t, cmd.Wait(), "the wrapper and xcodebuild must both outlive the hangup")
 }
 
+func TestRun_ReportsAnXcodebuildKilledBySIGTERMAs143(t *testing.T) {
+	if os.Getenv(interruptChildEnv) == "xcodebuild" {
+		terminateSelf()
+	}
+
+	t.Setenv(interruptChildEnv, "xcodebuild")
+
+	stats := newChildRunner(&lineLog{}).Run(t.Context(), []string{"-test.run=^" + t.Name() + "$"})
+
+	require.Error(t, stats.Error)
+	assert.False(t, stats.Success)
+	assert.Equal(t, 143, stats.ExitCode)
+}
+
 // Signals after the forwarded one are dropped while the command still runs.
 func TestStartWithInterruptForwarding_DropsLaterSignalsWhileTheCommandRuns(t *testing.T) {
 	if os.Getenv(interruptChildEnv) == "1" {

@@ -125,7 +125,7 @@ func (runner *DefaultRunner) Run(ctx context.Context, args []string) RunStats {
 
 		var exitError *exec.ExitError
 		if errors.As(err, &exitError) {
-			runStats.ExitCode = exitError.ExitCode()
+			runStats.ExitCode = shellExitCode(exitError.ProcessState)
 		} else {
 			runStats.ExitCode = 1
 		}
@@ -134,6 +134,15 @@ func (runner *DefaultRunner) Run(ctx context.Context, args []string) RunStats {
 	}
 
 	return runStats
+}
+
+// shellExitCode reports a process killed by signal N as 128+N, as a shell does, instead of ExitCode's -1.
+func shellExitCode(state *os.ProcessState) int {
+	if status, ok := state.Sys().(syscall.WaitStatus); ok && status.Signaled() {
+		return 128 + int(status.Signal())
+	}
+
+	return state.ExitCode()
 }
 
 // logWaitAfterLastOutput must run after Wait, which joins the output copiers that set lastWrite.
