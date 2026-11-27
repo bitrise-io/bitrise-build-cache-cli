@@ -30,7 +30,10 @@ var sensitiveKeyExceptions = map[string]struct{}{ //nolint:gochecknoglobals
 
 var keyValueInText = regexp.MustCompile(`[^\s=]+=\S+`)
 
-// keyValueRedactor masks secret-keyed KEY=VALUE values in Task.Args and Task.Errors of a copy of the Report.
+// urlUserinfo matches the whole userinfo, as a token can be the username alone.
+var urlUserinfo = regexp.MustCompile(`([A-Za-z][A-Za-z0-9+.-]*://)[^\s/?#]+@`)
+
+// keyValueRedactor masks secret-keyed KEY=VALUE values and URL userinfo in Task.Args and Task.Errors of a copy of the Report.
 type keyValueRedactor struct{}
 
 func (keyValueRedactor) Redact(rep buildanalyzer.Report) buildanalyzer.Report {
@@ -67,11 +70,13 @@ func redactArg(arg string) string {
 }
 
 func redactText(text string) string {
-	return keyValueInText.ReplaceAllStringFunc(text, func(pair string) string {
+	text = keyValueInText.ReplaceAllStringFunc(text, func(pair string) string {
 		masked, _ := maskPair(pair)
 
 		return masked
 	})
+
+	return urlUserinfo.ReplaceAllString(text, "${1}"+redactedValue+"@")
 }
 
 func maskPair(pair string) (string, bool) {

@@ -49,6 +49,30 @@ func TestKeyValueRedactor_MasksSecretKeyedValues(t *testing.T) {
 	assert.Equal(t, []string{"error: rejected GITHUB_TOKEN=[REDACTED] and CONFIG=Debug in /src/TokenStore.swift", "error: bad --api-key=[REDACTED]"}, got.Tasks[0].Errors)
 }
 
+func TestKeyValueRedactor_MasksURLUserinfo(t *testing.T) {
+	rep := buildanalyzer.Report{Tasks: []buildanalyzer.Task{{
+		Args: []string{
+			"https://x-access-token:ghp_xxx@github.com/org/repo.git",
+			"SENTRY_DSN=https://key@o0.ingest.sentry.io/1",
+			"https://user:p@ss@host/x",
+			"https://github.com/org/repo.git",
+			"git@github.com:org/repo.git",
+		},
+		Errors: []string{"fatal: unable to access 'https://oauth2:glpat-1@gitlab.com/org/repo.git/': 403"},
+	}}}
+
+	got := keyValueRedactor{}.Redact(rep)
+
+	assert.Equal(t, []string{
+		"https://[REDACTED]@github.com/org/repo.git",
+		"SENTRY_DSN=https://[REDACTED]@o0.ingest.sentry.io/1",
+		"https://[REDACTED]@host/x",
+		"https://github.com/org/repo.git",
+		"git@github.com:org/repo.git",
+	}, got.Tasks[0].Args)
+	assert.Equal(t, []string{"fatal: unable to access 'https://[REDACTED]@gitlab.com/org/repo.git/': 403"}, got.Tasks[0].Errors)
+}
+
 func TestKeyValueRedactor_LeavesTheInputIntact(t *testing.T) {
 	rep := buildanalyzer.Report{Tasks: []buildanalyzer.Task{{Args: []string{"API_TOKEN=abc"}, Errors: []string{"error: API_TOKEN=abc"}}}}
 
