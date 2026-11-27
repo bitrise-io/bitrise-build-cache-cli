@@ -1,0 +1,82 @@
+package analyzersidecar
+
+import (
+	"regexp"
+	"slices"
+	"strings"
+
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/buildanalyzer"
+)
+
+const redactedValue = "[REDACTED]"
+
+// sensitiveKeySubstrings mark a key as secret when it contains one, case-insensitively.
+var sensitiveKeySubstrings = []string{ //nolint:gochecknoglobals
+	"TOKEN",
+	"SECRET",
+	"PASSWORD",
+	"PASSWD",
+	"API_KEY",
+	"APIKEY",
+	"PRIVATE_KEY",
+	"OAUTH",
+	"CREDENTIAL",
+}
+
+// sensitiveKeyExceptions match sensitiveKeySubstrings but carry no secret.
+var sensitiveKeyExceptions = map[string]struct{}{ //nolint:gochecknoglobals
+	"BITRISE_SECRET_ENV_KEY_LIST": {},
+}
+
+var keyValueInText = regexp.MustCompile(`[^\s=]+=\S+`)
+
+// keyValueRedactor masks secret-keyed KEY=VALUE values in Task.Args and Task.Errors of a copy of the Report.
+type keyValueRedactor struct{}
+
+func (keyValueRedactor) Redact(rep buildanalyzer.Report) buildanalyzer.Report {
+	rep.Tasks = slices.Clone(rep.Tasks)
+	for i := range rep.Tasks {
+		task := &rep.Tasks[i]
+		task.Args = redactEach(task.Args, redactArg)
+		task.Errors = redactEach(task.Errors, redactText)
+	}
+
+	return rep
+}
+
+func redactEach(values []string, redact func(string) string) []string {
+	if values == nil {
+		return nil
+	}
+
+	out := make([]string, len(values))
+	for i, v := range values {
+		out[i] = redact(v)
+	}
+
+	return out
+}
+
+// redactArg treats the whole argument as one KEY=VALUE, so a VALUE with spaces is masked in full.
+func redactArg(arg string) string {
+	key, value, found := strings.Cut(arg, "=")
+	if !found || value == "" || !sensitiveKey(key) {
+		return arg
+	}
+
+	return key + "=" + redactedValue
+}
+
+func redactText(text string) string {
+	return keyValueInText.ReplaceAllStringFunc(text, redactArg)
+}
+
+func sensitiveKey(key string) bool {
+	if _, excepted := sensitiveKeyExceptions[key]; excepted {
+		return false
+	}
+
+	upper := strings.ToUpper(key)
+
+	return slices.ContainsFunc(sensitiveKeySubstrings, func(s string) bool { return strings.Contains(upper, s) })
+}

@@ -22,10 +22,16 @@ type detailsPutter interface {
 	PutInvocationDetails(ctx context.Context, invocationID string, reportJSON io.Reader) error
 }
 
-// Uploader sends a Report as the invocation's details.
+type redactor interface {
+	Redact(rep buildanalyzer.Report) buildanalyzer.Report
+}
+
+// Uploader sends a redacted copy of a Report as the invocation's details.
 type Uploader struct {
 	Client detailsPutter
-	Logger log.Logger
+	// Redactor, if nil, is keyValueRedactor.
+	Redactor redactor
+	Logger   log.Logger
 }
 
 func NewUploader(client detailsPutter, logger log.Logger) *Uploader {
@@ -47,7 +53,12 @@ func (u *Uploader) Upload(ctx context.Context, invocationID string, rep buildana
 }
 
 func (u *Uploader) put(ctx context.Context, invocationID string, rep buildanalyzer.Report) error {
-	body, err := json.Marshal(rep)
+	r := u.Redactor
+	if r == nil {
+		r = keyValueRedactor{}
+	}
+
+	body, err := json.Marshal(r.Redact(rep))
 	if err != nil {
 		return fmt.Errorf("encode report: %w", err)
 	}

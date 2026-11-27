@@ -1,0 +1,90 @@
+//go:build unit
+
+package analyzersidecar
+
+import (
+	"context"
+	"encoding/json"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/buildanalyzer"
+)
+
+func TestKeyValueRedactor_MasksSecretKeyedValues(t *testing.T) {
+	rep := buildanalyzer.Report{Tasks: []buildanalyzer.Task{{
+		Args: []string{
+			"/usr/bin/tool",
+			"API_TOKEN=abc",
+			"-Dmy_password=hunter 2",
+			"--oauth-client=xyz",
+			"SWIFT_VERSION=5",
+			"BITRISE_SECRET_ENV_KEY_LIST=A,B",
+			"EMPTY_SECRET=",
+			"/Users/me/My-Token/out.o",
+		},
+		Errors: []string{"error: rejected GITHUB_TOKEN=ghp_1 and CONFIG=Debug in /src/TokenStore.swift"},
+	}}}
+
+	got := keyValueRedactor{}.Redact(rep)
+
+	assert.Equal(t, []string{
+		"/usr/bin/tool",
+		"API_TOKEN=[REDACTED]",
+		"-Dmy_password=[REDACTED]",
+		"--oauth-client=[REDACTED]",
+		"SWIFT_VERSION=5",
+		"BITRISE_SECRET_ENV_KEY_LIST=A,B",
+		"EMPTY_SECRET=",
+		"/Users/me/My-Token/out.o",
+	}, got.Tasks[0].Args)
+	assert.Equal(t, []string{"error: rejected GITHUB_TOKEN=[REDACTED] and CONFIG=Debug in /src/TokenStore.swift"}, got.Tasks[0].Errors)
+}
+
+func TestKeyValueRedactor_LeavesTheInputIntact(t *testing.T) {
+	rep := buildanalyzer.Report{Tasks: []buildanalyzer.Task{{Args: []string{"API_TOKEN=abc"}, Errors: []string{"error: API_TOKEN=abc"}}}}
+
+	_ = keyValueRedactor{}.Redact(rep)
+
+	assert.Equal(t, "API_TOKEN=abc", rep.Tasks[0].Args[0])
+	assert.Equal(t, "error: API_TOKEN=abc", rep.Tasks[0].Errors[0])
+}
+
+func TestKeyValueRedactor_KeepsAbsentFieldsAbsent(t *testing.T) {
+	assert.Nil(t, keyValueRedactor{}.Redact(buildanalyzer.Report{}).Tasks)
+	assert.Nil(t, keyValueRedactor{}.Redact(buildanalyzer.Report{Tasks: []buildanalyzer.Task{{}}}).Tasks[0].Args)
+}
+
+func TestProducer_UploadsTheRedactedReportAndKeepsTheSidecarIntact(t *testing.T) {
+	rep := uploadTestReport()
+	rep.Tasks[0].Args = []string{"/usr/bin/ld", "API_TOKEN=s3cr3t"}
+	producer, p := newTestProducer(t, reportRunFn(rep))
+	putter, sent := capturingPutter(nil)
+	producer.Uploader = NewUploader(putter, uploadTestLogger())
+	logs := writeLogs(t, t.TempDir(), "only.xcactivitylog")
+
+	spawnAndWait(t, producer, Job{InvocationID: "inv-1", LogPath: logs[0]})
+
+	want, err := json.Marshal(keyValueRedactor{}.Redact(rep))
+	require.NoError(t, err)
+	assert.JSONEq(t, string(want), string(*sent))
+	assert.NotContains(t, string(*sent), "s3cr3t")
+	assert.Equal(t, rep.Tasks[0].Args, readSidecar(t, p, "inv-1").Tasks[0].Args, "the local sidecar stays unredacted")
+}
+
+type stubRedactor struct{ out buildanalyzer.Report }
+
+func (s stubRedactor) Redact(buildanalyzer.Report) buildanalyzer.Report { return s.out }
+
+func TestUploader_UsesTheInjectedRedactor(t *testing.T) {
+	putter, sent := capturingPutter(nil)
+	u := NewUploader(putter, uploadTestLogger())
+	u.Redactor = stubRedactor{out: buildanalyzer.Report{Build: buildanalyzer.BuildMeta{Title: "swapped"}}}
+
+	u.Upload(context.Background(), "inv-1", uploadTestReport())
+
+	assert.Contains(t, string(*sent), `"title":"swapped"`)
+	assert.NotContains(t, string(*sent), "Build Foo")
+}
