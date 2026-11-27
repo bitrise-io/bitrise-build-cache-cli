@@ -57,18 +57,30 @@ func redactEach(values []string, redact func(string) string) []string {
 	return out
 }
 
-// redactArg treats the whole argument as one KEY=VALUE, so a VALUE with spaces is masked in full.
+// redactArg masks a secret-keyed argument's VALUE in full, spaces included, and redacts any other argument as text.
 func redactArg(arg string) string {
-	key, value, found := strings.Cut(arg, "=")
-	if !found || value == "" || !sensitiveKey(key) {
-		return arg
+	if masked, ok := maskPair(arg); ok {
+		return masked
 	}
 
-	return key + "=" + redactedValue
+	return redactText(arg)
 }
 
 func redactText(text string) string {
-	return keyValueInText.ReplaceAllStringFunc(text, redactArg)
+	return keyValueInText.ReplaceAllStringFunc(text, func(pair string) string {
+		masked, _ := maskPair(pair)
+
+		return masked
+	})
+}
+
+func maskPair(pair string) (string, bool) {
+	key, value, found := strings.Cut(pair, "=")
+	if !found || value == "" || !sensitiveKey(key) {
+		return pair, false
+	}
+
+	return key + "=" + redactedValue, true
 }
 
 func sensitiveKey(key string) bool {

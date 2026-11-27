@@ -26,6 +26,7 @@ func TestKeyValueRedactor_MasksSecretKeyedValues(t *testing.T) {
 			"BITRISE_SECRET_ENV_KEY_LIST=A,B",
 			"EMPTY_SECRET=",
 			"/Users/me/My-Token/out.o",
+			"ENV=prod API_TOKEN=x ./run",
 		},
 		Errors: []string{"error: rejected GITHUB_TOKEN=ghp_1 and CONFIG=Debug in /src/TokenStore.swift", "error: bad --api-key=k3"},
 	}}}
@@ -43,6 +44,7 @@ func TestKeyValueRedactor_MasksSecretKeyedValues(t *testing.T) {
 		"BITRISE_SECRET_ENV_KEY_LIST=A,B",
 		"EMPTY_SECRET=",
 		"/Users/me/My-Token/out.o",
+		"ENV=prod API_TOKEN=[REDACTED] ./run",
 	}, got.Tasks[0].Args)
 	assert.Equal(t, []string{"error: rejected GITHUB_TOKEN=[REDACTED] and CONFIG=Debug in /src/TokenStore.swift", "error: bad --api-key=[REDACTED]"}, got.Tasks[0].Errors)
 }
