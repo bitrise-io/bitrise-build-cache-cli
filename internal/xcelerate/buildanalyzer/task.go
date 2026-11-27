@@ -146,7 +146,7 @@ type Task struct {
 	ValueDiffNote string `json:"valueDiffNote,omitempty"`
 }
 
-// BuildMeta is the log's longest IDEActivityLogSection. Scheme and Command
+// BuildMeta is the log's longest build section. Scheme and Command
 // come from RunOptions, not the log.
 type BuildMeta struct {
 	Title      string        `json:"title,omitempty"`
