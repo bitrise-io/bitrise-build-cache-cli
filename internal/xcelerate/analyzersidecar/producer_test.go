@@ -377,6 +377,22 @@ func TestProducer_RunIsBoundedByJobTimeout(t *testing.T) {
 	assert.LessOrEqual(t, remaining, 5*time.Second)
 }
 
+func TestProducer_UploadsAPartialReportAsIs(t *testing.T) {
+	producer, p := newTestProducer(t, func(context.Context, string, buildanalyzer.RunOptions) (buildanalyzer.Report, []error, error) {
+		return buildanalyzer.Report{Partial: buildanalyzer.PartialNewerBuildData, Unjoined: []string{"build.db"}}, nil, nil
+	})
+	putter, sent := capturingPutter(nil)
+	producer.Writer = &UploadingWriter{Sidecar: fixedDayWriter(p), Client: putter}
+	logs := writeLogs(t, t.TempDir(), "only.xcactivitylog")
+
+	spawnAndWait(t, producer, Job{InvocationID: "inv-partial", LogPath: logs[0]})
+
+	require.Len(t, putter.PutInvocationDetailsCalls(), 1)
+	assert.Equal(t, "inv-partial", putter.PutInvocationDetailsCalls()[0].InvocationID)
+	assert.Equal(t, buildanalyzer.PartialNewerBuildData, readSidecar(t, p, "inv-partial").Partial)
+	assert.Contains(t, string(*sent), `"partial": "newer-build-data"`)
+}
+
 func TestProducer_WaitCoversEveryInFlightJob(t *testing.T) {
 	gate := make(chan struct{})
 	var released sync.Once
