@@ -1,7 +1,8 @@
 package xcodeargs
 
 import (
-	"bufio"
+	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -47,7 +48,14 @@ type DefaultRunner struct {
 	logger  log.Logger
 	config  xcelerate.Config
 	logFile io.Writer
+	// outputDrainTimeout overrides defaultOutputDrainTimeout.
+	outputDrainTimeout time.Duration
 }
+
+// defaultOutputDrainTimeout bounds reading output after xcodebuild exits, for a descendant still holding it open.
+const defaultOutputDrainTimeout = 5 * time.Second
+
+const maxLineSize = 10 * 1024 * 1024
 
 var casErrorLineRegex = regexp.MustCompile(`(?i)\bCAS error\b`)
 
@@ -81,17 +89,28 @@ func (runner *DefaultRunner) Run(ctx context.Context, args []string) RunStats {
 
 	capturer := runner.hitRateCapturer(&runStats)
 
+	var outputMu sync.Mutex
+	stdout := runner.newLineWriter(os.Stdout, &outputMu, capturer)
+	stderr := runner.newLineWriter(os.Stderr, &outputMu, capturer)
+
 	innerCmd := exec.CommandContext(ctx, xcodePath, args...)
 	innerCmd.Stdin = os.Stdin
-	var wg sync.WaitGroup
-	runner.setupOutputPipes(ctx, innerCmd, &wg, capturer)
+	innerCmd.Stdout = stdout
+	innerCmd.Stderr = stderr
+	innerCmd.WaitDelay = cmp.Or(runner.outputDrainTimeout, defaultOutputDrainTimeout)
 
 	stopInterrupt, err := runner.startWithInterruptForwarding(ctx, innerCmd)
 	if err == nil {
 		err = innerCmd.Wait()
 		stopInterrupt()
 	}
-	wg.Wait()
+	stdout.flush()
+	stderr.flush()
+
+	if errors.Is(err, exec.ErrWaitDelay) {
+		runner.logger.Warnf("Stopped reading xcodebuild output %s after it exited: a process it started still holds it open", innerCmd.WaitDelay)
+		err = nil
+	}
 
 	duration := time.Since(runStats.StartTime)
 
@@ -142,44 +161,17 @@ func (runner *DefaultRunner) hitRateCapturer(runStats *RunStats) loglineCapturer
 	}
 }
 
-func (runner *DefaultRunner) setupOutputPipes(ctx context.Context,
-	cmd *exec.Cmd,
-	wg *sync.WaitGroup,
-	capturer loglineCapturer,
-) {
-	stdOutReader, err := cmd.StdoutPipe()
-	if err != nil {
-		runner.logger.Errorf("Failed to get stdout pipe: %v", err)
-		cmd.Stdout = os.Stdout
-	} else {
-		wg.Add(1)
-		go func() {
-			var out io.Writer
-			if runner.logFile != nil {
-				out = io.MultiWriter(os.Stdout, runner.logFile)
-			} else {
-				out = os.Stdout
-			}
-			runner.streamOutput(ctx, stdOutReader, out, capturer)
-			wg.Done()
-		}()
+func (runner *DefaultRunner) newLineWriter(terminal io.Writer, mu *sync.Mutex, capture loglineCapturer) *lineWriter {
+	out := terminal
+	if runner.logFile != nil {
+		out = io.MultiWriter(terminal, runner.logFile)
 	}
-	stdErrReader, err := cmd.StderrPipe()
-	if err != nil {
-		runner.logger.Errorf("Failed to get stderr pipe: %v", err)
-		cmd.Stderr = os.Stderr
-	} else {
-		wg.Add(1)
-		go func() {
-			var out io.Writer
-			if runner.logFile != nil {
-				out = io.MultiWriter(os.Stderr, runner.logFile)
-			} else {
-				out = os.Stderr
-			}
-			runner.streamOutput(ctx, stdErrReader, out, capturer)
-			wg.Done()
-		}()
+
+	return &lineWriter{
+		out:        out,
+		capture:    capture,
+		timestamps: runner.config.XcodebuildTimestamps && !runner.config.Silent,
+		mu:         mu,
 	}
 }
 
@@ -261,43 +253,60 @@ func (runner *DefaultRunner) determineXcodeVersionAndBuildNumber(ctx context.Con
 	return nil
 }
 
-func (runner *DefaultRunner) streamOutput(ctx context.Context,
-	reader io.ReadCloser,
-	writer io.Writer,
-	capturer loglineCapturer,
-) {
-	scanner := bufio.NewScanner(reader)
-	const maxTokenSize = 10 * 1024 * 1024
-	buf := make([]byte, 0, 64*1024)
-	scanner.Buffer(buf, maxTokenSize)
-	for scanner.Scan() {
-		select {
-		case <-ctx.Done():
-			return
-		default:
+// lineWriter hands each line written to it to capture, then writes it to out.
+type lineWriter struct {
+	out        io.Writer
+	capture    loglineCapturer
+	timestamps bool
+	// mu is shared by stdout's and stderr's writers, whose lines meet in capture and the log file.
+	mu  *sync.Mutex
+	buf []byte
+}
+
+func (w *lineWriter) Write(p []byte) (int, error) {
+	w.buf = append(w.buf, p...)
+
+	rest := w.buf
+	for {
+		i := bytes.IndexByte(rest, '\n')
+		if i < 0 {
+			break
 		}
 
-		line := scanner.Text()
-
-		capturer(line)
-
-		if runner.config.XcodebuildTimestamps && !runner.config.Silent {
-			timestamp := time.Now().Format("15:04:05")
-			line = fmt.Sprintf("[%s] %s", timestamp, line)
-		}
-
-		//nolint: errcheck
-		fmt.Fprintf(writer, "%s\n", line)
+		w.emit(rest[:i])
+		rest = rest[i+1:]
 	}
 
-	// ignore error from scanner.Err()
-	// when upstream reader is closed, scanner will return an error
-	// which is not relevant in this context (command will close them on finish)
-	//
-	if err := scanner.Err(); err != nil &&
-		!errors.Is(err, io.EOF) &&
-		!errors.Is(err, context.Canceled) &&
-		!errors.Is(err, os.ErrClosed) {
-		runner.logger.Errorf("Failed to read from output stream: %v", err)
+	if len(rest) >= maxLineSize {
+		w.emit(rest)
+		rest = nil
 	}
+
+	w.buf = append(w.buf[:0], rest...)
+
+	return len(p), nil
+}
+
+// flush emits an unterminated last line.
+func (w *lineWriter) flush() {
+	if len(w.buf) > 0 {
+		w.emit(w.buf)
+		w.buf = w.buf[:0]
+	}
+}
+
+func (w *lineWriter) emit(raw []byte) {
+	line := string(bytes.TrimSuffix(raw, []byte{'\r'}))
+
+	w.mu.Lock()
+	defer w.mu.Unlock()
+
+	w.capture(line)
+
+	if w.timestamps {
+		line = fmt.Sprintf("[%s] %s", time.Now().Format("15:04:05"), line)
+	}
+
+	//nolint: errcheck
+	fmt.Fprintf(w.out, "%s\n", line)
 }

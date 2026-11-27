@@ -1,0 +1,213 @@
+//go:build unit
+
+package xcodeargs
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/bitrise-io/go-utils/v2/log"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/config/xcelerate"
+)
+
+const (
+	outputChildEnv      = "XCODEARGS_OUTPUT_CHILD"
+	outputHandoffEnv    = "XCODEARGS_OUTPUT_HANDOFF"
+	outputLines         = 50
+	hitRateLine         = "note: 7 hits / 9 cacheable tasks"
+	casErrorLine        = "warning: CAS error: deadlineExceeded(connectionError: nil)"
+	childPIDFile        = "child.pid"
+	firstLineLoggedFile = "first-line-logged"
+)
+
+// The log holds the first line until the child is reaped: the rest, still in the pipe, arrives only if Run reads to EOF.
+func TestRun_ReadsAllOutputOfAnExitedCommand(t *testing.T) {
+	if os.Getenv(outputChildEnv) == "lines" {
+		handoff := os.Getenv(outputHandoffEnv)
+		_ = os.WriteFile(filepath.Join(handoff, childPIDFile), []byte(strconv.Itoa(os.Getpid())), 0o600)
+		fmt.Fprintln(os.Stdout, "line 0")
+		waitForFile(filepath.Join(handoff, firstLineLoggedFile))
+		for i := 1; i < outputLines; i++ {
+			fmt.Fprintf(os.Stdout, "line %d\n", i)
+			fmt.Fprintln(os.Stdout, casErrorLine)
+			fmt.Fprintln(os.Stderr, casErrorLine)
+		}
+		fmt.Fprintln(os.Stdout, hitRateLine)
+		os.Exit(0)
+	}
+
+	handoff := t.TempDir()
+	t.Setenv(outputChildEnv, "lines")
+	t.Setenv(outputHandoffEnv, handoff)
+	logFile := &lineLog{onFirstWrite: func() {
+		pid, err := os.ReadFile(filepath.Join(handoff, childPIDFile))
+		assert.NoError(t, err)
+		assert.NoError(t, os.WriteFile(filepath.Join(handoff, firstLineLoggedFile), nil, 0o600))
+		waitReaped(t, string(pid))
+	}}
+
+	stats := newChildRunner(logFile).Run(t.Context(), []string{"-test.run=^" + t.Name() + "$"})
+
+	require.NoError(t, stats.Error)
+	want := make([]string, 0, outputLines+1)
+	for i := range outputLines {
+		want = append(want, fmt.Sprintf("line %d", i))
+	}
+	want = append(want, hitRateLine)
+	lines := logFile.lines()
+	assert.Equal(t, want, without(lines, casErrorLine))
+	assert.Len(t, lines, len(want)+2*(outputLines-1))
+	assert.Equal(t, int64(7), stats.CacheStats.Hits)
+	assert.Equal(t, int64(9), stats.CacheStats.TotalTasks)
+	assert.Equal(t, int64(2*(outputLines-1)), stats.CacheStats.CASErrors, "both streams count into the same stats")
+}
+
+func TestRun_ReturnsWhenADescendantHoldsTheOutputOpen(t *testing.T) {
+	if os.Getenv(outputChildEnv) == "holder" {
+		holder := exec.CommandContext(context.Background(), "sleep", "30")
+		holder.Stdout = os.Stdout
+		if err := holder.Start(); err != nil {
+			os.Exit(3)
+		}
+		fmt.Fprintf(os.Stdout, "holder %d\n", holder.Process.Pid)
+		fmt.Fprintln(os.Stdout, hitRateLine)
+		os.Exit(0)
+	}
+
+	t.Setenv(outputChildEnv, "holder")
+	logFile := &lineLog{}
+	runner := newChildRunner(logFile)
+	runner.outputDrainTimeout = 500 * time.Millisecond
+
+	start := time.Now()
+	stats := runner.Run(t.Context(), []string{"-test.run=^" + t.Name() + "$"})
+	elapsed := time.Since(start)
+
+	for _, line := range logFile.lines() {
+		if pid, ok := strings.CutPrefix(line, "holder "); ok {
+			n, err := strconv.Atoi(pid)
+			require.NoError(t, err)
+			_ = syscall.Kill(n, syscall.SIGKILL)
+		}
+	}
+
+	assert.Less(t, elapsed, 5*time.Second, "Run must stop reading the output after the drain timeout")
+	require.NoError(t, stats.Error, "a held-open output must not fail a successful build")
+	assert.True(t, stats.Success)
+	assert.Equal(t, int64(7), stats.CacheStats.Hits)
+}
+
+func TestLineWriter_SplitsWritesIntoLines(t *testing.T) {
+	var out bytes.Buffer
+	var captured []string
+	w := &lineWriter{out: &out, capture: func(line string) { captured = append(captured, line) }, mu: &sync.Mutex{}}
+
+	for _, chunk := range []string{"first\r", "\nsec", "ond\n\nlast"} {
+		n, err := w.Write([]byte(chunk))
+		require.NoError(t, err)
+		assert.Equal(t, len(chunk), n)
+	}
+	assert.Equal(t, []string{"first", "second", ""}, captured)
+
+	w.flush()
+	assert.Equal(t, []string{"first", "second", "", "last"}, captured)
+	assert.Equal(t, "first\nsecond\n\nlast\n", out.String())
+}
+
+func TestLineWriter_TimestampsOnlyTheWrittenLine(t *testing.T) {
+	var out bytes.Buffer
+	var captured []string
+	w := &lineWriter{out: &out, capture: func(line string) { captured = append(captured, line) }, timestamps: true, mu: &sync.Mutex{}}
+
+	_, err := w.Write([]byte(hitRateLine + "\n"))
+	require.NoError(t, err)
+
+	assert.Equal(t, []string{hitRateLine}, captured)
+	assert.Regexp(t, `^\[\d{2}:\d{2}:\d{2}\] `+regexp.QuoteMeta(hitRateLine)+"\n$", out.String())
+}
+
+// newChildRunner runs this test binary as xcodebuild.
+func newChildRunner(logFile *lineLog) *DefaultRunner {
+	return &DefaultRunner{
+		logger:  log.NewLogger(),
+		config:  xcelerate.Config{OriginalXcodebuildPath: os.Args[0]},
+		logFile: logFile,
+	}
+}
+
+// lineLog is unlocked: Run serializes the lines of both streams.
+type lineLog struct {
+	buf          bytes.Buffer
+	once         sync.Once
+	onFirstWrite func()
+}
+
+func (l *lineLog) Write(p []byte) (int, error) {
+	if l.onFirstWrite != nil {
+		l.once.Do(l.onFirstWrite)
+	}
+
+	return l.buf.Write(p) //nolint:wrapcheck // bytes.Buffer
+}
+
+func (l *lineLog) lines() []string {
+	return strings.Split(strings.TrimSuffix(l.buf.String(), "\n"), "\n")
+}
+
+func without(lines []string, substr string) []string {
+	var kept []string
+	for _, line := range lines {
+		if !strings.Contains(line, substr) {
+			kept = append(kept, line)
+		}
+	}
+
+	return kept
+}
+
+// waitReaped returns once pid is gone, plus a moment for whatever follows its reaping.
+func waitReaped(t *testing.T, pid string) {
+	t.Helper()
+
+	n, err := strconv.Atoi(pid)
+	if err != nil {
+		t.Errorf("child pid %q: %v", pid, err)
+
+		return
+	}
+
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+		if errors.Is(syscall.Kill(n, 0), syscall.ESRCH) {
+			time.Sleep(50 * time.Millisecond)
+
+			return
+		}
+	}
+
+	t.Error("the child was not reaped")
+}
+
+func waitForFile(path string) {
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+		if _, err := os.Stat(path); err == nil {
+			return
+		}
+	}
+
+	os.Exit(5)
+}
