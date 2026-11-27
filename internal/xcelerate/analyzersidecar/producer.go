@@ -23,6 +23,9 @@ const defaultRunTimeout = 60 * time.Second
 // buildDBSlack tolerates build.db writes that land just after the log is sealed.
 const buildDBSlack = time.Second
 
+// mtimeGranularity covers the coarsest file mtimes, FAT's 2 s; HFS+ keeps whole seconds.
+const mtimeGranularity = 2 * time.Second
+
 // Job is one analyzer run whose Report lands as InvocationID's sidecar.
 type Job struct {
 	InvocationID string
@@ -214,7 +217,7 @@ func resolveLog(job Job) (logTarget, string) {
 		return logTarget{}, fmt.Sprintf("stat activity log: %v", err)
 	}
 
-	if job.LogPath == "" && info.ModTime().Before(job.NotBefore) {
+	if job.LogPath == "" && info.ModTime().Before(job.NotBefore.Truncate(mtimeGranularity)) {
 		return logTarget{}, "newest activity log predates the run"
 	}
 

@@ -303,8 +303,10 @@ func TestProducer_NotBeforeSkipsAPreviousBuildsLog(t *testing.T) {
 		offset   time.Duration
 		wantRuns int
 	}{
-		{name: "newest log predates the run", offset: time.Second},
+		{name: "newest log predates the run", offset: 3 * time.Second},
 		{name: "newest log written during the run", offset: -time.Second, wantRuns: 1},
+		{name: "whole-second mtime of a log written during the run", offset: 700 * time.Millisecond, wantRuns: 1},
+		{name: "2 s mtime of a log written during the run", offset: 1500 * time.Millisecond, wantRuns: 1},
 	}
 
 	for _, tc := range tests {
@@ -313,8 +315,10 @@ func TestProducer_NotBeforeSkipsAPreviousBuildsLog(t *testing.T) {
 			producer, p := newTestProducer(t, run.run)
 			dd := t.TempDir()
 			logs := writeLogs(t, dd, "previous.xcactivitylog")
+			stamp := time.Now().Add(-time.Hour).Truncate(2 * time.Second)
+			require.NoError(t, os.Chtimes(logs[0], stamp, stamp))
 
-			spawnAndWait(t, producer, Job{InvocationID: "inv", DerivedData: dd, NotBefore: modTime(t, logs[0]).Add(tc.offset)})
+			spawnAndWait(t, producer, Job{InvocationID: "inv", DerivedData: dd, NotBefore: stamp.Add(tc.offset)})
 
 			assert.Len(t, run.recorded(), tc.wantRuns)
 			if tc.wantRuns == 0 {
