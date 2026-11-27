@@ -384,9 +384,8 @@ func Test_newAnalyticsBundle_detailsUploadFollowsConfigOrEnv(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			b := newAnalyticsBundle(context.Background(), tc.config, tc.envs, noopCommandFunc, bundleTestLogger, ap)
 
-			w, ok := b.analyzerSidecars.Writer.(*analyzersidecar.UploadingWriter)
-			require.True(t, ok)
-			assert.Equal(t, tc.want, w.Client != nil)
+			_, uploading := b.analyzerSidecars.Writer.(*analyzersidecar.UploadingWriter)
+			assert.Equal(t, tc.want, uploading)
 		})
 	}
 }
