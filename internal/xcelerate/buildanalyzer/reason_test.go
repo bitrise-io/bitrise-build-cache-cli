@@ -279,8 +279,7 @@ func TestClassify_PriorSignatureDiff_UnchangedKeepsFlags(t *testing.T) {
 
 // TestClassify_NoPriorRulesPreservesSingleSnapshotBehavior ensures Classify
 // keeps the single-snapshot shape when PriorRules is nil —
-// SignatureChanged / PriorSignature never leak into the output, and
-// ExecutionReason mirrors the four-bucket contract.
+// SignatureChanged / PriorSignature never leak into the output.
 func TestClassify_NoPriorRulesPreservesSingleSnapshotBehavior(t *testing.T) {
 	snap := Snapshot{
 		Iteration: 2,

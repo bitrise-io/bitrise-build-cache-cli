@@ -211,8 +211,6 @@ func JoinManifest(report *Report, manifest Manifest) {
 		task.Planned = true
 		task.ManifestKey = hit.manifestKey
 		task.Priority = hit.priority
-		// The manifest's llbuild tool label (`linker`, `shell`, …) is canonical;
-		// extractTool only guesses from the signature's first word.
 		task.Tool = hit.cmd.Tool
 		task.Inputs = hit.cmd.Inputs
 		task.Outputs = hit.cmd.Outputs
