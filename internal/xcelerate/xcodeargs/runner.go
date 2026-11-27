@@ -103,8 +103,13 @@ func (runner *DefaultRunner) Run(ctx context.Context, args []string) RunStats {
 
 	stopInterrupt, err := runner.startWithInterruptForwarding(ctx, innerCmd)
 	if err == nil {
+		exited := watchExit(innerCmd.Process.Pid)
 		err = innerCmd.Wait()
+		drained := time.Now()
 		stopInterrupt()
+		if innerCmd.ProcessState != nil { // reaped, so exited has fired or closed
+			runner.logOutputDrain(exited, drained)
+		}
 	}
 	stdout.flush()
 	stderr.flush()
@@ -132,6 +137,12 @@ func (runner *DefaultRunner) Run(ctx context.Context, args []string) RunStats {
 	}
 
 	return runStats
+}
+
+func (runner *DefaultRunner) logOutputDrain(exited <-chan time.Time, drained time.Time) {
+	if exitedAt, ok := <-exited; ok {
+		runner.logger.TDebugf("Read xcodebuild output for %s after it exited", drained.Sub(exitedAt).Round(time.Millisecond))
+	}
 }
 
 func (runner *DefaultRunner) hitRateCapturer(runStats *RunStats) loglineCapturer {
