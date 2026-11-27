@@ -324,12 +324,12 @@ func formatTimestamp(s string) string {
 	return s
 }
 
-// reasonLetter returns a single-character column
-// in --output=pretty: `C` cold, `R` ran this build, `S` skipped up-to-date,
-// `U` unclassified, `N` new-task (B.2, prior snapshot present and task had no
-// matching prior rule), `V` re-evaluated-cached (rule re-checked by llbuild
-// but no command invoked — the activity log confirms no work was done),
-// `-` when the field is unpopulated (no build.db joined).
+// reasonLetter returns a single-character column in --output=pretty: `C`
+// cold, `R` ran this build, `S` skipped up-to-date, `U` unclassified, `N`
+// new-task (prior snapshot present and task had no matching prior rule), `V`
+// re-evaluated-cached (rule re-checked by llbuild but no command invoked — the
+// activity log confirms no work was done), `-` when the field is unpopulated
+// (no build.db joined).
 func reasonLetter(reason buildanalyzer.ExecutionReason) string {
 	switch reason {
 	case buildanalyzer.ReasonCold:

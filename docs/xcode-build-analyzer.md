@@ -16,12 +16,12 @@ toolchain dependency on the caller side.
   build + its tool (swiftc / clang / ld / …), its full argv, its
   declared inputs and outputs, and the target it belongs to.
 - **Executed tasks + time**: for each planned task, did it run this
-  build and if so, how long did it take and with what outcome.
+  build and if so, how long did it take.
 - **Dependencies**: full input/output graph joining tasks into a DAG.
 - **Execution reason**: when a task re-ran, which dependency key's
   signature changed vs the prior successful build.
-- **Failure reason**: structured stderr + file:line for any task that
-  exited non-zero.
+- **Failure reason**: the `error:` lines and structured file:line
+  diagnostics each task emitted.
 
 Non-goals (v1): semantic diff of signatures ("this .swift file's
 interface changed"), real-time streaming, anything that requires

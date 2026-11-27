@@ -8,9 +8,9 @@ import (
 )
 
 // RenderDot writes a Graphviz `digraph` representation of report to out.
-// Nodes: green=ran, grey=planned-not-ran. Tasks the v2
-// classifier marks `ran-this-build` get a slightly bolder border so the warm
-// path still reads as skipped-cheap and the "actually re-ran" tasks pop.
+// Nodes: green=ran, grey=planned-not-ran. Tasks the v2 classifier marks
+// `ran-this-build` get a slightly bolder border so the warm path still reads
+// as skipped-cheap and the "actually re-ran" tasks pop.
 //
 // Pure string building, zero third-party deps — `dot(1)` accepts any stream
 // with the right grammar, and the subset used here (quoted labels, fillcolor,
