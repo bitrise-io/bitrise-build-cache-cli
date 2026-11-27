@@ -577,8 +577,7 @@ func (c *XcodebuildRunner) resolveLocalLogger() localInvocationLogger {
 	return appender
 }
 
-// analyzerSidecarWaitCap bounds how long Run holds back process exit for the
-// sidecar; the run's own timeout matches so it is cancelled before exit cuts it off.
+// analyzerSidecarWaitCap bounds the sidecar's analysis and how long exit waits for it; exit can cut off a later upload.
 const analyzerSidecarWaitCap = 30 * time.Second
 
 // analyzerSidecarNoticeAfter is how long the wait stays silent.

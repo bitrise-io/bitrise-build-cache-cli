@@ -18,8 +18,7 @@ const (
 	detailsSchemaVersion  = 1
 )
 
-// PutInvocationDetails wraps reportJSON in the versioned envelope while gzipping it,
-// so only the compressed body is held (and replayed on retry).
+// PutInvocationDetails gzips reportJSON in the versioned envelope; only the compressed body is held for retries.
 func (c *Client) PutInvocationDetails(ctx context.Context, invocationID string, reportJSON io.Reader) error {
 	requestURL := fmt.Sprintf("%s/invocations/%s/%s", c.baseURL, invocationID, invocationDetailsPath)
 	c.logger.Debugf("Sending invocation details to: %s", requestURL)
