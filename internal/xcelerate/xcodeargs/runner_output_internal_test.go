@@ -86,6 +86,8 @@ func TestRun_ReturnsWhenADescendantHoldsTheOutputOpen(t *testing.T) {
 		}
 		fmt.Fprintf(os.Stdout, "holder %d\n", holder.Process.Pid)
 		fmt.Fprintln(os.Stdout, hitRateLine)
+		// A silent tail lets the last line be read before the drain timer starts on exit.
+		time.Sleep(100 * time.Millisecond)
 		os.Exit(0)
 	}
 

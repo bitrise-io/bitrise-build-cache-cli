@@ -127,8 +127,8 @@ func TestRun_SignalWhileDrainingOutputEndsTheWrapper(t *testing.T) {
 	assert.Less(t, time.Since(start), 5*time.Second, "the signal must end the wrapper before the drain timeout")
 }
 
-// Under nohup, a hangup to the process group ends neither the wrapper nor xcodebuild.
-func TestStartWithInterruptForwarding_KeepsSIGHUPIgnoredUnderNohup(t *testing.T) {
+// With SIGHUP ignored on entry, as under nohup, a hangup to the process group ends neither the wrapper nor xcodebuild.
+func TestStartWithInterruptForwarding_KeepsAnInheritedSIGHUPIgnore(t *testing.T) {
 	const readyFile = "ready"
 
 	if os.Getenv(interruptChildEnv) == "1" {
@@ -152,7 +152,8 @@ func TestStartWithInterruptForwarding_KeepsSIGHUPIgnoredUnderNohup(t *testing.T)
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
 
-	cmd := exec.CommandContext(ctx, "nohup", os.Args[0], "-test.run=^"+t.Name()+"$") //nolint:gosec // re-executes this test binary
+	// Not nohup: macOS nohup exits 127 when it cannot detach from the console, e.g. under tmux.
+	cmd := exec.CommandContext(ctx, "sh", "-c", `trap "" HUP; exec "$0" "$@"`, os.Args[0], "-test.run=^"+t.Name()+"$") //nolint:gosec // re-executes this test binary
 	cmd.Env = append(os.Environ(), interruptChildEnv+"=1", outputHandoffEnv+"="+handoff)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	require.NoError(t, cmd.Start())
