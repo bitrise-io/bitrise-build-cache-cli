@@ -47,17 +47,18 @@ is shared by every plan.
 | Plan | Later build in the DerivedData | `partial` | Manifest joined | build.db joined |
 |---|---|---|---|---|
 | the log's own, or `--manifest` | no | — | yes | yes |
-| the log's own | yes | `newer-build-data` | yes | only `--build-db` |
+| the log's own | yes | `newer-build-data` | yes | no |
 | named, not in the DerivedData's XCBuildData | either | `build-plan-missing` | no | only `--build-db` |
 | none named (newest stands in) | no | — | yes | yes |
-| none named (newest stands in) | yes, or the newest plan is newer than the log | `newer-build-data` | no | only `--build-db` |
+| none named (newest stands in) | yes, or the newest plan is newer than the log | `newer-build-data` | no | no |
 
 "Later build" is the build hooks' check: a newer activity log, or a build.db
 more than 1 s newer than the log. `xcode analyze` never makes it, so from the
-CLI only `build-plan-missing` occurs, and it is reported on stderr as
+CLI only `build-plan-missing` occurs, and the hooks never pass `--build-db`. The
+CLI reports it on stderr as
 `analyze: partial report (build-plan-missing): manifest and build.db not joined`
-(`manifest not joined` with `--build-db`), since `pretty` and `dot` output carry
-no `partial`. A named plan counts as missing only when the DerivedData has an
+(`manifest not joined` once a `--build-db` is read), since `pretty` and `dot`
+output carry no `partial`. A named plan counts as missing only when the DerivedData has an
 XCBuildData directory; a log with no DerivedData, or one whose DerivedData has no
 XCBuildData (e.g. a log copied out of DerivedData), reads as none named.
 
