@@ -155,3 +155,15 @@ func TestProducer_SidecarFailureStillUploads(t *testing.T) {
 
 	require.Len(t, putter.PutInvocationDetailsCalls(), 1)
 }
+
+func TestProducer_SkipUploadStillWritesTheSidecar(t *testing.T) {
+	producer, p := newTestProducer(t, reportRunFn(uploadTestReport()))
+	putter, _ := capturingPutter(nil)
+	producer.Uploader = NewUploader(putter, uploadOn, uploadTestLogger())
+	logs := writeLogs(t, t.TempDir(), "only.xcactivitylog")
+
+	spawnAndWait(t, producer, Job{InvocationID: "inv-1", LogPath: logs[0], SkipUpload: true})
+
+	assert.Equal(t, "Build Foo", readSidecar(t, p, "inv-1").Build.Title)
+	assert.Empty(t, putter.PutInvocationDetailsCalls())
+}

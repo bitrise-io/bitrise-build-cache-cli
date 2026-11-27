@@ -37,6 +37,8 @@ type Job struct {
 	WALGrace bool
 	// Timeout bounds the run and the write; zero means 60 s.
 	Timeout time.Duration
+	// SkipUpload still writes the sidecar.
+	SkipUpload bool
 }
 
 // Producer runs buildanalyzer.Run off-thread and writes the Report as a
@@ -174,9 +176,17 @@ func (p *Producer) run(job Job) {
 		p.debugf("Analyzer sidecar: write failed: %v", err)
 	}
 
-	if p.Uploader != nil {
-		p.Uploader.Upload(ctx, job.InvocationID, report)
+	if p.Uploader == nil {
+		return
 	}
+
+	if job.SkipUpload {
+		p.debugf("Invocation details upload skipped id=%s", job.InvocationID)
+
+		return
+	}
+
+	p.Uploader.Upload(ctx, job.InvocationID, report)
 }
 
 // logTarget is the log to analyze and the partial reasons for its Run.

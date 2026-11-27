@@ -498,8 +498,8 @@ func (c *XcodebuildRunner) Run(ctx context.Context) xcodeargs.RunStats {
 		c.Logger.TInfof(MsgProjectModeOptedOut)
 	} else {
 		c.appendLocalInvocationLog(*inv, runStats)
-		c.saveInvocationAndRelation(ctx, *inv, runStats.CacheStats.Hits, runStats.CacheStats.TotalTasks)
-		analyzerSidecar = c.spawnAnalyzerSidecar(*inv, runStats.StartTime) //nolint:contextcheck // the sidecar runs on its own bounded ctx so it outlives the build ctx
+		saved := c.saveInvocationAndRelation(ctx, *inv, runStats.CacheStats.Hits, runStats.CacheStats.TotalTasks)
+		analyzerSidecar = c.spawnAnalyzerSidecar(*inv, runStats.StartTime, saved) //nolint:contextcheck // the sidecar runs on its own bounded ctx so it outlives the build ctx
 	}
 
 	// Signal build-done AFTER the wrapper's own PUT + marker write so the proxy's slim emit sees the marker and skips.
@@ -587,7 +587,7 @@ const analyzerSidecarNoticeAfter = time.Second
 // spawnAnalyzerSidecar returns the producer it spawned on, or nil when it
 // skipped. The analyzer picks the newest xcactivitylog under the build's
 // DerivedData, unless it predates startedAt.
-func (c *XcodebuildRunner) spawnAnalyzerSidecar(inv analytics.Invocation, startedAt time.Time) analyzerSidecarProducer {
+func (c *XcodebuildRunner) spawnAnalyzerSidecar(inv analytics.Invocation, startedAt time.Time, saved bool) analyzerSidecarProducer {
 	producer := c.resolveAnalyzerSidecar()
 	if producer == nil {
 		return nil
@@ -607,6 +607,7 @@ func (c *XcodebuildRunner) spawnAnalyzerSidecar(inv analytics.Invocation, starte
 		Scheme:       c.XcodeArgs.Scheme(),
 		Command:      inv.Command,
 		Timeout:      analyzerSidecarWaitCap,
+		SkipUpload:   !saved,
 	})
 
 	return producer
@@ -700,12 +701,13 @@ func (c *XcodebuildRunner) refreshCredential(ctx context.Context) {
 	c.Config.AuthConfig, c.Config.AuthOrigin = cred, origin
 }
 
-func (c *XcodebuildRunner) saveInvocationAndRelation(ctx context.Context, inv analytics.Invocation, hits, total int64) {
+// saveInvocationAndRelation reports whether the invocation PUT succeeded.
+func (c *XcodebuildRunner) saveInvocationAndRelation(ctx context.Context, inv analytics.Invocation, hits, total int64) bool {
 	saver, err := c.resolveInvocationAPI()
 	if err != nil {
 		c.Logger.Errorf("Failed to create analytics client: %v", err)
 
-		return
+		return false
 	}
 
 	hw := c.resolveHealthWriter()
@@ -718,7 +720,7 @@ func (c *XcodebuildRunner) saveInvocationAndRelation(ctx context.Context, inv an
 			c.Doctor.OnInvocationSaveFailure(ctx)
 		}
 
-		return
+		return false
 	}
 
 	// Wrapper self-enrich never runs through Correlate, so tick success with
@@ -731,6 +733,8 @@ func (c *XcodebuildRunner) saveInvocationAndRelation(ctx context.Context, inv an
 		c.sendRelation(parentID)
 		c.writeChildStatsLedger(parentID, inv, hits, total)
 	}
+
+	return true
 }
 
 func (c *XcodebuildRunner) resolveHealthWriter() *enrichment.HealthWriter {

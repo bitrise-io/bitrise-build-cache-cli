@@ -157,6 +157,18 @@ func TestXcodebuildRunner_spawnAnalyzerSidecar_spawnsJobOnce(t *testing.T) {
 	assert.Equal(t, "build [MyScheme]", job.Command, "command must mirror inv.Command (XcodeArgs.ShortCommand())")
 	assert.False(t, job.WALGrace)
 	assert.Equal(t, analyzerSidecarWaitCap, job.Timeout, "the run must not outlive the wait")
+	assert.False(t, job.SkipUpload, "a saved invocation's details are uploaded")
+}
+
+func TestXcodebuildRunner_spawnAnalyzerSidecar_failedInvocationPutSkipsUpload(t *testing.T) {
+	sut, sidecar, _ := runnerWithAnalyzerSidecar(t)
+	sut.invocationAPI = &stubInvocationSaver{err: errors.New("HTTP 500")}
+
+	_ = sut.Run(context.Background())
+
+	calls := sidecar.SpawnCalls()
+	require.Len(t, calls, 1, "the sidecar is still written")
+	assert.True(t, calls[0].Job.SkipUpload, "details of an invocation the backend never saved are not uploaded")
 }
 
 func TestXcodebuildRunner_spawnAnalyzerSidecar_noDerivedData_skipsSpawn(t *testing.T) {
