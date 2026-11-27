@@ -17,6 +17,8 @@ import (
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/auth/live"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/config/xcelerate"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/paths"
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/utils"
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/buildanalyzer"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/enrichment"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/proxy"
 )
@@ -362,28 +364,67 @@ func Test_newAnalyticsBundle_usesTheInjectedEnvsForTheAnalyticsURL(t *testing.T)
 	assert.Equal(t, "https://xcode-analytics.services.bitrise.io", prod.client.BaseURL())
 }
 
+func saveDetailsUploadConfig(t *testing.T, enabled bool) {
+	t.Helper()
+
+	require.NoError(t, xcelerate.Config{DetailsUploadEnabled: enabled}.Save(bundleTestLogger, utils.DefaultOsProxy{}, utils.DefaultEncoderFactory{}))
+}
+
 func Test_newAnalyticsBundle_detailsUploadFollowsConfigOrEnv(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
-	ap := live.Default(bundleTestLogger).Bind(map[string]string{})
 	cred := auth.Credential{Token: "t", WorkspaceID: "w"}
 
 	cases := map[string]struct {
-		config xcelerate.Config
+		config bool
 		envs   map[string]string
 		want   bool
 	}{
-		"off":         {config: xcelerate.Config{AuthConfig: cred}, envs: map[string]string{}},
-		"config":      {config: xcelerate.Config{AuthConfig: cred, DetailsUploadEnabled: true}, envs: map[string]string{}, want: true},
-		"env":         {config: xcelerate.Config{AuthConfig: cred}, envs: map[string]string{xcelerate.EnvDetailsUpload: "1"}, want: true},
-		"env-falsy":   {config: xcelerate.Config{AuthConfig: cred}, envs: map[string]string{xcelerate.EnvDetailsUpload: "0"}},
-		"config+env0": {config: xcelerate.Config{AuthConfig: cred, DetailsUploadEnabled: true}, envs: map[string]string{xcelerate.EnvDetailsUpload: "0"}},
+		"off":         {envs: map[string]string{}},
+		"config":      {config: true, envs: map[string]string{}, want: true},
+		"env":         {envs: map[string]string{xcelerate.EnvDetailsUpload: "1"}, want: true},
+		"env-falsy":   {envs: map[string]string{xcelerate.EnvDetailsUpload: "0"}},
+		"config+env0": {config: true, envs: map[string]string{xcelerate.EnvDetailsUpload: "0"}},
 	}
 
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			b := newAnalyticsBundle(context.Background(), tc.config, tc.envs, noopCommandFunc, bundleTestLogger, ap)
+			t.Setenv("HOME", t.TempDir())
+			saveDetailsUploadConfig(t, tc.config)
+			ap := live.Default(bundleTestLogger).Bind(map[string]string{})
 
-			assert.Equal(t, tc.want, b.analyzerSidecars.Uploader != nil)
+			b := newAnalyticsBundle(context.Background(), xcelerate.Config{AuthConfig: cred}, tc.envs, noopCommandFunc, bundleTestLogger, ap)
+			require.NotNil(t, b.analyzerSidecars.Uploader)
+
+			assert.Equal(t, tc.want, b.analyzerSidecars.Uploader.Enabled())
+		})
+	}
+}
+
+func Test_newAnalyticsBundle_detailsUploadGateIsReadPerUpload(t *testing.T) {
+	cred := auth.Credential{Token: "t", WorkspaceID: "w"}
+
+	cases := map[string]struct {
+		before, after         bool
+		wantFirst, wantSecond int32
+	}{
+		"opt-out reaches a running proxy": {before: true, wantFirst: 1, wantSecond: 1},
+		"opt-in reaches a running proxy":  {after: true, wantFirst: 0, wantSecond: 1},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("HOME", t.TempDir())
+			saveDetailsUploadConfig(t, tc.before)
+			ap := live.Default(bundleTestLogger).Bind(map[string]string{})
+			b := newAnalyticsBundle(context.Background(), xcelerate.Config{AuthConfig: cred}, map[string]string{}, noopCommandFunc, bundleTestLogger, ap)
+			client, hits := countingDetailsClient(t)
+			b.analyzerSidecars.Uploader.Client = client
+
+			b.analyzerSidecars.Uploader.Upload(context.Background(), "inv-1", buildanalyzer.Report{})
+			assert.Equal(t, tc.wantFirst, hits.Load())
+
+			saveDetailsUploadConfig(t, tc.after)
+			b.analyzerSidecars.Uploader.Upload(context.Background(), "inv-2", buildanalyzer.Report{})
+			assert.Equal(t, tc.wantSecond, hits.Load())
 		})
 	}
 }

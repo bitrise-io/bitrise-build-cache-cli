@@ -29,17 +29,23 @@ type redactor interface {
 // Uploader sends a redacted copy of a Report as the invocation's details.
 type Uploader struct {
 	Client detailsPutter
+	// Enabled is asked before every upload; nil means off.
+	Enabled func() bool
 	// Redactor, if nil, is keyValueRedactor.
 	Redactor redactor
 	Logger   log.Logger
 }
 
-func NewUploader(client detailsPutter, logger log.Logger) *Uploader {
-	return &Uploader{Client: client, Logger: logger}
+func NewUploader(client detailsPutter, enabled func() bool, logger log.Logger) *Uploader {
+	return &Uploader{Client: client, Enabled: enabled, Logger: logger}
 }
 
 // Upload logs its outcome instead of returning it.
 func (u *Uploader) Upload(ctx context.Context, invocationID string, rep buildanalyzer.Report) {
+	if u.Enabled == nil || !u.Enabled() {
+		return
+	}
+
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), detailsUploadTimeout)
 	defer cancel()
 

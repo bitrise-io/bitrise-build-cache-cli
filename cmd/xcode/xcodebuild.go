@@ -646,24 +646,23 @@ func (c *XcodebuildRunner) resolveAnalyzerSidecar() analyzerSidecarProducer {
 	}
 
 	envs := utils.AllEnvs()
-	uploadEnabled := xcelerate.ResolveDetailsUpload(c.Config, envs, c.Logger)
-
-	var client *analytics.Client
-	if uploadEnabled {
-		var err error
-		if client, err = c.newAnalyticsClient(envs); err != nil {
-			c.Logger.Debugf("Invocation details upload: %v", err)
-		}
+	client, err := c.newAnalyticsClient(envs)
+	if err != nil {
+		c.Logger.Debugf("Invocation details upload: %v", err)
 	}
 
-	return newAnalyzerSidecarProducer(p, c.Logger, client, uploadEnabled)
+	config := c.Config
+
+	return newAnalyzerSidecarProducer(p, c.Logger, client, func() bool {
+		return xcelerate.ResolveDetailsUpload(config, envs, c.Logger)
+	})
 }
 
 // newAnalyzerSidecarProducer keeps a nil *analytics.Client from reaching the Uploader as a non-nil interface.
-func newAnalyzerSidecarProducer(p paths.Paths, logger log.Logger, client *analytics.Client, uploadEnabled bool) *analyzersidecar.Producer {
+func newAnalyzerSidecarProducer(p paths.Paths, logger log.Logger, client *analytics.Client, uploadEnabled func() bool) *analyzersidecar.Producer {
 	producer := analyzersidecar.NewProducer(p, logger)
-	if uploadEnabled && client != nil {
-		producer.Uploader = analyzersidecar.NewUploader(client, logger)
+	if client != nil {
+		producer.Uploader = analyzersidecar.NewUploader(client, uploadEnabled, logger)
 	}
 
 	return producer

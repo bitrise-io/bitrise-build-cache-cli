@@ -62,7 +62,7 @@ func TestProducer_UploadsTheRedactedReportAndKeepsTheSidecarIntact(t *testing.T)
 	rep.Tasks[0].Args = []string{"/usr/bin/ld", "API_TOKEN=s3cr3t"}
 	producer, p := newTestProducer(t, reportRunFn(rep))
 	putter, sent := capturingPutter(nil)
-	producer.Uploader = NewUploader(putter, uploadTestLogger())
+	producer.Uploader = NewUploader(putter, uploadOn, uploadTestLogger())
 	logs := writeLogs(t, t.TempDir(), "only.xcactivitylog")
 
 	spawnAndWait(t, producer, Job{InvocationID: "inv-1", LogPath: logs[0]})
@@ -80,7 +80,7 @@ func (s stubRedactor) Redact(buildanalyzer.Report) buildanalyzer.Report { return
 
 func TestUploader_UsesTheInjectedRedactor(t *testing.T) {
 	putter, sent := capturingPutter(nil)
-	u := NewUploader(putter, uploadTestLogger())
+	u := NewUploader(putter, uploadOn, uploadTestLogger())
 	u.Redactor = stubRedactor{out: buildanalyzer.Report{Build: buildanalyzer.BuildMeta{Title: "swapped"}}}
 
 	u.Upload(context.Background(), "inv-1", uploadTestReport())

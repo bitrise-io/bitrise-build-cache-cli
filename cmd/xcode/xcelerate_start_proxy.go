@@ -349,10 +349,22 @@ func newAnalyticsBundle(
 		b.healthPath = pathResolver.EnrichmentHealthFile()
 		b.homeDir = pathResolver.Home
 		b.sessionsDir = pathResolver.XcelerateSessionsDir()
-		b.analyzerSidecars = newAnalyzerSidecarProducer(pathResolver, logger, client, xcelerate.ResolveDetailsUpload(config, envProvider, logger))
+		b.analyzerSidecars = newAnalyzerSidecarProducer(pathResolver, logger, client, liveDetailsUploadGate(envProvider, logger))
 	}
 
 	return b
+}
+
+// liveDetailsUploadGate re-reads the config on every call so activate's --details-upload reaches a running proxy.
+func liveDetailsUploadGate(envs map[string]string, logger log.Logger) func() bool {
+	return func() bool {
+		config, err := xcelerate.ReadConfig(utils.DefaultOsProxy{}, utils.DefaultDecoderFactory{}, envs)
+		if err != nil {
+			logger.Debugf("Invocation details upload: %v", err)
+		}
+
+		return xcelerate.ResolveDetailsUpload(config, envs, logger)
+	}
 }
 
 func (b *analyticsBundle) emitter() proxy.InvocationEmitter {

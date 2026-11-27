@@ -35,16 +35,15 @@ func countingDetailsClient(t *testing.T) (*analytics.Client, *atomic.Int32) {
 	return client, &hits
 }
 
-func TestNewAnalyzerSidecarProducer_uploadsOnlyWhenGateOnAndClientSet(t *testing.T) {
+func TestNewAnalyzerSidecarProducer_uploadsWhileTheGateIsOn(t *testing.T) {
 	cases := map[string]struct {
-		uploadEnabled bool
-		withClient    bool
-		wantUploading bool
-		wantRequests  int32
+		gate         bool
+		withClient   bool
+		wantRequests int32
 	}{
 		"gate off":            {withClient: true},
-		"gate on":             {uploadEnabled: true, withClient: true, wantUploading: true, wantRequests: 1},
-		"gate on, nil client": {uploadEnabled: true},
+		"gate on":             {gate: true, withClient: true, wantRequests: 1},
+		"gate on, nil client": {gate: true},
 	}
 
 	for name, tc := range cases {
@@ -53,26 +52,27 @@ func TestNewAnalyzerSidecarProducer_uploadsOnlyWhenGateOnAndClientSet(t *testing
 			if !tc.withClient {
 				client = nil
 			}
-			producer := newAnalyzerSidecarProducer(paths.FromHome(t.TempDir()), bundleTestLogger, client, tc.uploadEnabled)
+			producer := newAnalyzerSidecarProducer(paths.FromHome(t.TempDir()), bundleTestLogger, client, func() bool { return tc.gate })
 			if producer.Uploader != nil {
 				producer.Uploader.Upload(context.Background(), "inv-1", buildanalyzer.Report{})
 			}
 
-			assert.Equal(t, tc.wantUploading, producer.Uploader != nil)
+			assert.Equal(t, tc.withClient, producer.Uploader != nil)
 			assert.Equal(t, tc.wantRequests, hits.Load())
 		})
 	}
 }
 
-func TestXcodebuildRunner_resolveAnalyzerSidecar_uploadsOnlyWhenGateOn(t *testing.T) {
+func TestXcodebuildRunner_resolveAnalyzerSidecar_gateFollowsConfigOrEnv(t *testing.T) {
 	cases := map[string]struct {
 		config bool
 		env    string
 		want   bool
 	}{
-		"off":    {},
-		"config": {config: true, want: true},
-		"env":    {env: "true", want: true},
+		"off":     {},
+		"config":  {config: true, want: true},
+		"env":     {env: "true", want: true},
+		"env off": {config: true, env: "false"},
 	}
 
 	for name, tc := range cases {
@@ -86,8 +86,9 @@ func TestXcodebuildRunner_resolveAnalyzerSidecar_uploadsOnlyWhenGateOn(t *testin
 
 			producer, ok := c.resolveAnalyzerSidecar().(*analyzersidecar.Producer)
 			require.True(t, ok)
+			require.NotNil(t, producer.Uploader)
 
-			assert.Equal(t, tc.want, producer.Uploader != nil)
+			assert.Equal(t, tc.want, producer.Uploader.Enabled())
 		})
 	}
 }

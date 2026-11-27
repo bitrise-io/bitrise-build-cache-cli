@@ -27,6 +27,8 @@ func uploadTestReport() buildanalyzer.Report {
 	}
 }
 
+func uploadOn() bool { return true }
+
 func uploadTestLogger() *utilsMocks.Logger {
 	logger := &utilsMocks.Logger{}
 	logger.On("Infof", mock.Anything, mock.Anything).Return()
@@ -62,7 +64,7 @@ func reportRunFn(rep buildanalyzer.Report) func(context.Context, string, buildan
 func TestUploader_SendsTheReport(t *testing.T) {
 	putter, sent := capturingPutter(nil)
 	logger := uploadTestLogger()
-	u := NewUploader(putter, logger)
+	u := NewUploader(putter, uploadOn, logger)
 
 	u.Upload(context.Background(), "inv-1", uploadTestReport())
 
@@ -79,12 +81,40 @@ func TestUploader_FailureIsAWarning(t *testing.T) {
 	uploadErr := errors.New("HTTP 404")
 	putter, _ := capturingPutter(uploadErr)
 	logger := uploadTestLogger()
-	u := NewUploader(putter, logger)
+	u := NewUploader(putter, uploadOn, logger)
 
 	u.Upload(context.Background(), "inv-1", uploadTestReport())
 
 	logger.AssertCalled(t, "Warnf", "Invocation details upload failed id=%s: %v", "inv-1", uploadErr)
 	logger.AssertNotCalled(t, "Infof", mock.Anything, mock.Anything)
+}
+
+func TestUploader_AsksTheGateBeforeEveryUpload(t *testing.T) {
+	putter, _ := capturingPutter(nil)
+	gate := []bool{true, false, true}
+	u := NewUploader(putter, func() bool {
+		open := gate[0]
+		gate = gate[1:]
+
+		return open
+	}, uploadTestLogger())
+
+	for _, id := range []string{"inv-1", "inv-2", "inv-3"} {
+		u.Upload(context.Background(), id, uploadTestReport())
+	}
+
+	calls := putter.PutInvocationDetailsCalls()
+	require.Len(t, calls, 2)
+	assert.Equal(t, "inv-1", calls[0].InvocationID)
+	assert.Equal(t, "inv-3", calls[1].InvocationID)
+}
+
+func TestUploader_NilGateIsOff(t *testing.T) {
+	putter, _ := capturingPutter(nil)
+
+	NewUploader(putter, nil, uploadTestLogger()).Upload(context.Background(), "inv-1", uploadTestReport())
+
+	assert.Empty(t, putter.PutInvocationDetailsCalls())
 }
 
 func TestUploader_UploadHasItsOwnDeadline(t *testing.T) {
@@ -100,7 +130,7 @@ func TestUploader_UploadHasItsOwnDeadline(t *testing.T) {
 			return nil
 		},
 	}
-	u := NewUploader(putter, uploadTestLogger())
+	u := NewUploader(putter, uploadOn, uploadTestLogger())
 
 	exhausted, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
 	defer cancel()
@@ -118,7 +148,7 @@ func TestProducer_SidecarFailureStillUploads(t *testing.T) {
 	require.NoError(t, os.WriteFile(notADir, nil, 0o600))
 	producer.Writer.Paths = paths.FromHome(notADir)
 	putter, _ := capturingPutter(nil)
-	producer.Uploader = NewUploader(putter, uploadTestLogger())
+	producer.Uploader = NewUploader(putter, uploadOn, uploadTestLogger())
 	logs := writeLogs(t, t.TempDir(), "only.xcactivitylog")
 
 	spawnAndWait(t, producer, Job{InvocationID: "inv-1", LogPath: logs[0]})
