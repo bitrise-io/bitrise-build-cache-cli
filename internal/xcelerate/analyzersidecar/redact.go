@@ -10,7 +10,7 @@ import (
 
 const redactedValue = "[REDACTED]"
 
-// sensitiveKeySubstrings mark a key as secret when it contains one, case-insensitively.
+// sensitiveKeySubstrings mark a key as secret when it contains one, case-insensitively and with - read as _.
 var sensitiveKeySubstrings = []string{ //nolint:gochecknoglobals
 	"TOKEN",
 	"SECRET",
@@ -76,7 +76,7 @@ func sensitiveKey(key string) bool {
 		return false
 	}
 
-	upper := strings.ToUpper(key)
+	upper := strings.ReplaceAll(strings.ToUpper(key), "-", "_")
 
 	return slices.ContainsFunc(sensitiveKeySubstrings, func(s string) bool { return strings.Contains(upper, s) })
 }

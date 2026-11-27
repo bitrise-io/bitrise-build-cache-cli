@@ -20,12 +20,14 @@ func TestKeyValueRedactor_MasksSecretKeyedValues(t *testing.T) {
 			"API_TOKEN=abc",
 			"-Dmy_password=hunter 2",
 			"--oauth-client=xyz",
+			"--api-key=k1",
+			"--private-key=k2",
 			"SWIFT_VERSION=5",
 			"BITRISE_SECRET_ENV_KEY_LIST=A,B",
 			"EMPTY_SECRET=",
 			"/Users/me/My-Token/out.o",
 		},
-		Errors: []string{"error: rejected GITHUB_TOKEN=ghp_1 and CONFIG=Debug in /src/TokenStore.swift"},
+		Errors: []string{"error: rejected GITHUB_TOKEN=ghp_1 and CONFIG=Debug in /src/TokenStore.swift", "error: bad --api-key=k3"},
 	}}}
 
 	got := keyValueRedactor{}.Redact(rep)
@@ -35,12 +37,14 @@ func TestKeyValueRedactor_MasksSecretKeyedValues(t *testing.T) {
 		"API_TOKEN=[REDACTED]",
 		"-Dmy_password=[REDACTED]",
 		"--oauth-client=[REDACTED]",
+		"--api-key=[REDACTED]",
+		"--private-key=[REDACTED]",
 		"SWIFT_VERSION=5",
 		"BITRISE_SECRET_ENV_KEY_LIST=A,B",
 		"EMPTY_SECRET=",
 		"/Users/me/My-Token/out.o",
 	}, got.Tasks[0].Args)
-	assert.Equal(t, []string{"error: rejected GITHUB_TOKEN=[REDACTED] and CONFIG=Debug in /src/TokenStore.swift"}, got.Tasks[0].Errors)
+	assert.Equal(t, []string{"error: rejected GITHUB_TOKEN=[REDACTED] and CONFIG=Debug in /src/TokenStore.swift", "error: bad --api-key=[REDACTED]"}, got.Tasks[0].Errors)
 }
 
 func TestKeyValueRedactor_LeavesTheInputIntact(t *testing.T) {
