@@ -94,49 +94,67 @@ func buildSynthLog(t *testing.T, buildTitle string, buildStart, buildStop float6
 	// log: sectionType, domainType, title, signature, timeStartedRecording,
 	// timeStoppedRecording. The reader only needs the first 6 fields.
 	b.classNameTok("IDEActivityLogSection") // pool[1]
-	b.classRefTok(1)
-	b.intTok(0)
-	b.strTok("Xcode.IDEActivityLogDomainType.BuildLog")
-	b.strTok(buildTitle)
-	b.strTok(buildTitle) // signature mirrors title for the enclosing section
-	b.doubleTok(buildStart)
-	b.doubleTok(buildStop)
+	b.section(1, buildTitle, buildStart, buildStop)
 
 	// Command invocation sections follow inside the top-level's subSections.
 	b.classNameTok("IDEActivityLogCommandInvocationSection") // pool[2]
 
 	for _, task := range tasks {
-		b.classRefTok(2)
-		b.intTok(2)
-		b.strTok("com.apple.dt.IDE.BuildLogSection")
-		b.strTok(task.title)
-		b.strTok(task.signature)
-		b.doubleTok(task.started)
-		b.doubleTok(task.stopped)
-		b.nilTok() // subSections placeholder
-		b.nilTok()
-		b.nilTok()
-		b.intTok(0)
-		b.intTok(0)
-		b.intTok(0)
-		b.intTok(0)
-		b.nilTok()
-		b.nilTok()
-		b.strTok(task.commandDetail)
-		b.strTok(task.uuid)
-		b.nilTok()
-		if task.xcbuildSignature != "" {
-			b.strTok(task.xcbuildSignature)
-		} else {
-			b.nilTok()
-		}
-		b.listHeader(0)
-		b.intTok(int64(task.exitCode))
+		b.task(2, task)
 	}
+
+	return gzipBody(t, b.bytes())
+}
+
+func (b *slfBuilder) section(classRef int64, title string, started, stopped float64) *slfBuilder {
+	b.classRefTok(classRef)
+	b.intTok(0)
+	b.strTok("Xcode.IDEActivityLogDomainType.BuildLog")
+	b.strTok(title)
+	b.strTok(title) // signature mirrors title for the enclosing section
+	b.doubleTok(started)
+	b.doubleTok(stopped)
+
+	return b
+}
+
+func (b *slfBuilder) task(classRef int64, task synthTask) *slfBuilder {
+	b.classRefTok(classRef)
+	b.intTok(2)
+	b.strTok("com.apple.dt.IDE.BuildLogSection")
+	b.strTok(task.title)
+	b.strTok(task.signature)
+	b.doubleTok(task.started)
+	b.doubleTok(task.stopped)
+	b.nilTok() // subSections placeholder
+	b.nilTok()
+	b.nilTok()
+	b.intTok(0)
+	b.intTok(0)
+	b.intTok(0)
+	b.intTok(0)
+	b.nilTok()
+	b.nilTok()
+	b.strTok(task.commandDetail)
+	b.strTok(task.uuid)
+	b.nilTok()
+	if task.xcbuildSignature != "" {
+		b.strTok(task.xcbuildSignature)
+	} else {
+		b.nilTok()
+	}
+	b.listHeader(0)
+	b.intTok(int64(task.exitCode))
+
+	return b
+}
+
+func gzipBody(t *testing.T, body []byte) []byte {
+	t.Helper()
 
 	var gz bytes.Buffer
 	gw := gzip.NewWriter(&gz)
-	_, err := gw.Write(b.bytes())
+	_, err := gw.Write(body)
 	require.NoError(t, err)
 	require.NoError(t, gw.Close())
 
@@ -275,22 +293,10 @@ func buildSynthLogMultiSection(t *testing.T, builds []synthBuild) []byte {
 	b.classNameTok("IDEActivityLogSection") // pool[1]
 
 	for _, build := range builds {
-		b.classRefTok(1)
-		b.intTok(0)
-		b.strTok("Xcode.IDEActivityLogDomainType.BuildLog")
-		b.strTok(build.title)
-		b.strTok(build.title) // signature mirrors title
-		b.doubleTok(build.started)
-		b.doubleTok(build.stopped)
+		b.section(1, build.title, build.started, build.stopped)
 	}
 
-	var gz bytes.Buffer
-	gw := gzip.NewWriter(&gz)
-	_, err := gw.Write(b.bytes())
-	require.NoError(t, err)
-	require.NoError(t, gw.Close())
-
-	return gz.Bytes()
+	return gzipBody(t, b.bytes())
 }
 
 type synthBuild struct {
@@ -357,6 +363,47 @@ func TestReadReport_MultipleSections_PicksLongest(t *testing.T) {
 			assert.InDelta(t, tc.wantDuration, report.Build.Duration, float64(time.Millisecond))
 		})
 	}
+}
+
+// TestReadReport_CommandLineBuildLog mirrors an xcodebuild log: the top-level
+// section is an IDECommandLineBuildLog and IDEActivityLogSection only appears
+// nested, for the sub-millisecond package preparation.
+func TestReadReport_CommandLineBuildLog(t *testing.T) {
+	const (
+		base  = 817467066.12388
+		stop  = 817467125.972554
+		hash  = "7d51fd30678a682f67f3d160cb08c0bb"
+		title = "Building project Nuke with scheme Nuke and configuration Debug"
+	)
+
+	b := &slfBuilder{}
+	b.magic()
+	b.intTok(13)
+	b.classNameTok("IDECommandLineBuildLog") // pool[1]
+	b.section(1, title, base, stop)
+	b.classNameTok("IDEActivityLogCommandInvocationSection") // pool[2]
+	b.task(2, synthTask{
+		title:         "Compute target dependency graph for package preparation",
+		signature:     "ComputePackagePrebuildTargetDependencyGraph",
+		started:       base + 0.004,
+		stopped:       base + 0.009,
+		commandDetail: "ComputePackagePrebuildTargetDependencyGraph",
+		uuid:          "11111111-1111-1111-1111-111111111111",
+	})
+	b.classNameTok("IDEActivityLogSection") // pool[3]
+	b.section(3, "Prepare packages", base+0.0097, base+0.0100)
+	b.task(2, createBuildDescriptionTask(hash, base+0.05))
+
+	path := writeSynthLog(t, "cli.xcactivitylog", gzipBody(t, b.bytes()))
+
+	report, err := buildanalyzer.ReadReport(path)
+	require.NoError(t, err)
+
+	assert.Equal(t, title, report.Build.Title)
+	assert.InDelta(t, 59848674*time.Microsecond, report.Build.Duration, float64(time.Millisecond))
+	assert.Equal(t, time.Date(2026, 11, 27, 10, 12, 5, 972554000, time.UTC), report.Build.FinishedAt.Round(time.Microsecond))
+	assert.Equal(t, hash, report.Build.BuildDescriptionHash)
+	assert.Len(t, report.Tasks, 2)
 }
 
 func TestReadReport_BuildDescriptionHash(t *testing.T) {

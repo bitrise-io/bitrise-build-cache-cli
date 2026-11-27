@@ -508,9 +508,12 @@ func extractSwiftSubEventTarget(taskKey string) string {
 // executed-task payload — their commandDetail is a label, not a cmdline.
 const commandInvocationClass = "IDEActivityLogCommandInvocationSection"
 
-// topLevelSectionClass is the enclosing section that wraps everything and
-// carries the overall build title + start/stop timestamps.
-const topLevelSectionClass = "IDEActivityLogSection"
+// buildSectionClass and commandLineBuildLogClass carry a title and
+// start/stop timestamps; xcodebuild writes its top-level section as the latter.
+const (
+	buildSectionClass        = "IDEActivityLogSection"
+	commandLineBuildLogClass = "IDECommandLineBuildLog"
+)
 
 // createBuildDescriptionDetail is the commandDetailDesc of the section whose
 // xcbuildSignature names the build description the build ran with.
@@ -519,11 +522,12 @@ const createBuildDescriptionDetail = "CreateBuildDescription"
 // parseReport walks the SLF token stream once. Section fields vary in count
 // (attachments and nested messages are variable-length lists), so instead of
 // consuming a fixed window per class, the walker buffers tokens between
-// consecutive section openers (classRef to IDEActivityLogSection or
-// IDEActivityLogCommandInvocationSection). Attachments and diagnostics are
-// classRef to OTHER classes; those are not section boundaries and get
-// swallowed into the current buffer, where the longest string still surfaces
-// as commandDetail. A later schema-driven walker is v1 scope.
+// consecutive section openers (classRef to IDEActivityLogSection,
+// IDECommandLineBuildLog or IDEActivityLogCommandInvocationSection).
+// Attachments and diagnostics are classRef to OTHER classes; those are not
+// section boundaries and get swallowed into the current buffer, where the
+// longest string still surfaces as commandDetail. A later schema-driven
+// walker is v1 scope.
 func parseReport(body []byte) (Report, error) {
 	rd, err := newSLFReader(body)
 	if err != nil {
@@ -552,8 +556,8 @@ func parseReport(body []byte) (Report, error) {
 	return Report{Build: build, Tasks: st.tasks}, nil
 }
 
-// pickPrimaryBuild returns the longest IDEActivityLogSection, nested ones
-// included (the walker is flat); ties keep the first.
+// pickPrimaryBuild returns the longest build section, nested ones included
+// (the walker is flat); ties keep the first.
 func pickPrimaryBuild(metas []BuildMeta) BuildMeta {
 	if len(metas) == 0 {
 		return BuildMeta{}
@@ -639,7 +643,7 @@ func (s *parseState) consumeClassRef(tok token) {
 		if s.haveOpen {
 			s.fields = append(s.fields, token{kind: tokenNil})
 		}
-	case s.pool[idx] == commandInvocationClass || s.pool[idx] == topLevelSectionClass:
+	case s.pool[idx] == commandInvocationClass || s.pool[idx] == buildSectionClass || s.pool[idx] == commandLineBuildLogClass:
 		s.flush()
 		s.inBuildDescription = false
 		s.haveOpen = true
@@ -734,9 +738,9 @@ func taskFromFields(fields []token) (Task, bool) {
 	}, true
 }
 
-// metaFromFields pulls the BuildMeta payload out of the top-level
-// IDEActivityLogSection — identical shape as taskFromFields but only the
-// title + bracketing timestamps matter.
+// metaFromFields pulls the BuildMeta payload out of a build section —
+// identical shape as taskFromFields but only the title + bracketing
+// timestamps matter.
 func metaFromFields(fields []token) (BuildMeta, bool) {
 	var (
 		strs    []string
