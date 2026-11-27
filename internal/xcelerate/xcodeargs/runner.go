@@ -86,10 +86,11 @@ func (runner *DefaultRunner) Run(ctx context.Context, args []string) RunStats {
 	var wg sync.WaitGroup
 	runner.setupOutputPipes(ctx, innerCmd, &wg, capturer)
 
-	stopInterrupt := runner.handleInterrupt(ctx, innerCmd)
-
-	err := innerCmd.Run()
-	stopInterrupt()
+	stopInterrupt, err := runner.startWithInterruptForwarding(ctx, innerCmd)
+	if err == nil {
+		err = innerCmd.Wait()
+		stopInterrupt()
+	}
 	wg.Wait()
 
 	duration := time.Since(runStats.StartTime)
@@ -182,13 +183,19 @@ func (runner *DefaultRunner) setupOutputPipes(ctx context.Context,
 	}
 }
 
-// handleInterrupt forwards the first termination signal to cmd until the
-// returned stop is called; stop restores the default signal behaviour.
-func (runner *DefaultRunner) handleInterrupt(ctx context.Context, cmd *exec.Cmd) func() {
-	ctx, cancelForward := context.WithCancel(ctx)
+// startWithInterruptForwarding starts cmd and forwards it the first termination signal until stop restores the default handling.
+func (runner *DefaultRunner) startWithInterruptForwarding(ctx context.Context, cmd *exec.Cmd) (func(), error) {
+	// Trapped before Start: a signal between Start and Notify would kill the wrapper and could orphan xcodebuild.
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, syscall.SIGHUP, syscall.SIGINT, syscall.SIGTERM, syscall.SIGQUIT)
 
+	if err := cmd.Start(); err != nil {
+		signal.Stop(sig)
+
+		return nil, err //nolint:wrapcheck // reported as xcodebuild's own launch error
+	}
+
+	ctx, cancelForward := context.WithCancel(ctx)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -198,10 +205,6 @@ func (runner *DefaultRunner) handleInterrupt(ctx context.Context, cmd *exec.Cmd)
 		case <-ctx.Done():
 			return
 		case code = <-sig:
-		}
-
-		if cmd.Process == nil {
-			return
 		}
 
 		// Shutdown signal with grace period of 15 seconds
@@ -235,7 +238,7 @@ func (runner *DefaultRunner) handleInterrupt(ctx context.Context, cmd *exec.Cmd)
 		signal.Stop(sig)
 		cancelForward()
 		<-done
-	}
+	}, nil
 }
 
 func (runner *DefaultRunner) determineXcodeVersionAndBuildNumber(ctx context.Context, xcodebuild string, runStats *RunStats) error {
