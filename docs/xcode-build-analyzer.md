@@ -54,13 +54,15 @@ is shared by every plan.
 
 "Later build" is the build hooks' check: a newer activity log, or a build.db
 more than 1 s newer than the log. `xcode analyze` never makes it, so from the
-CLI only `build-plan-missing` occurs, and the hooks never pass `--build-db`. The
-CLI reports it on stderr as
+CLI only `build-plan-missing` occurs. The hooks never set an explicit build.db
+(`RunOptions.ExplicitBuildDB`), so their `build-plan-missing` reports join no
+build.db. The CLI reports `build-plan-missing` on stderr as
 `analyze: partial report (build-plan-missing): manifest and build.db not joined`
 (`manifest not joined` once a `--build-db` is read), since `pretty` and `dot`
-output carry no `partial`. A named plan counts as missing only when the DerivedData has an
-XCBuildData directory; a log with no DerivedData, or one whose DerivedData has no
-XCBuildData (e.g. a log copied out of DerivedData), reads as none named.
+output carry no `partial`. A named plan counts as missing only when the
+DerivedData has an XCBuildData directory; a log with no DerivedData, or one
+whose DerivedData has no XCBuildData (e.g. a log copied out of DerivedData),
+reads as none named.
 
 ## Inputs — what Xcode drops on disk for every build
 
