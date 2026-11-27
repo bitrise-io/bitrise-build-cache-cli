@@ -295,13 +295,19 @@ func TestRun_PlanAndPartialDecideTheJoins(t *testing.T) {
 				}
 				assert.Equal(t, tc.wantClassified, task.ExecutionReason != "", task.Key)
 			}
+			var wantUnjoined []string
 			if tc.wantJoined == "" {
 				assert.Empty(t, joined)
 				assert.Empty(t, report.Dependencies)
+				wantUnjoined = append(wantUnjoined, "manifest")
 			} else {
 				assert.Equal(t, []string{tc.wantJoined, tc.wantJoined + "Link"}, joined)
 				assert.NotEmpty(t, report.Dependencies)
 			}
+			if !tc.wantClassified {
+				wantUnjoined = append(wantUnjoined, "build.db")
+			}
+			assert.Equal(t, wantUnjoined, report.Unjoined)
 
 			body, err := json.Marshal(report)
 			require.NoError(t, err)

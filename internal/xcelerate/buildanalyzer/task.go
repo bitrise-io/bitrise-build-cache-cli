@@ -213,6 +213,8 @@ const (
 type Report struct {
 	// Partial marks a Report not joined with the DerivedData's build.db, nor its manifest unless the plan is the log's own.
 	Partial PartialReason `json:"partial,omitempty"`
+	// Unjoined names the build data Run left out, skipped or unreadable.
+	Unjoined []string `json:"-"`
 
 	Build        BuildMeta    `json:"build"`
 	Tasks        []Task       `json:"tasks"`

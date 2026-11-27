@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -83,7 +84,7 @@ func runAnalyze(ctx context.Context, out, stderr io.Writer) error {
 	}
 
 	writeAnalyzeWarnings(stderr, warnings)
-	writePartialNote(stderr, report.Partial, analyzeFlagBuildDB != "")
+	writePartialNote(stderr, report)
 
 	switch analyzeFlagOutput {
 	case outputPretty:
@@ -113,18 +114,18 @@ func writeAnalyzeWarnings(stderr io.Writer, warnings []error) {
 	}
 }
 
-// writePartialNote names the joins a partial Report skipped; from the CLI it is build-plan-missing, which skips the manifest.
-func writePartialNote(stderr io.Writer, partial buildanalyzer.PartialReason, buildDBGiven bool) {
-	if partial == "" {
+// writePartialNote names the build data a partial Report lacks, since pretty and dot output carry no partial.
+func writePartialNote(stderr io.Writer, report buildanalyzer.Report) {
+	if report.Partial == "" {
 		return
 	}
 
-	skipped := "manifest and build.db"
-	if buildDBGiven {
-		skipped = "manifest"
+	note := fmt.Sprintf("analyze: partial report (%s)", report.Partial)
+	if len(report.Unjoined) > 0 {
+		note += ": " + strings.Join(report.Unjoined, " and ") + " not joined"
 	}
 
-	fmt.Fprintf(stderr, "analyze: partial report (%s): %s not joined\n", partial, skipped)
+	fmt.Fprintln(stderr, note)
 }
 
 func parseDiagnosticsFlag(flag string) (buildanalyzer.DiagMode, error) {

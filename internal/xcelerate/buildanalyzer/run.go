@@ -111,8 +111,11 @@ func joinBuildData(ctx context.Context, report *Report, derivedData, manifest st
 		return warnings, fmt.Errorf("buildanalyzer.Run: %w", err)
 	}
 
+	var manifestJoined, buildDBJoined bool
+
 	if joinManifest {
-		if warn := joinManifestStage(report, derivedData, manifest); warn != nil {
+		var warn error
+		if manifestJoined, warn = joinManifestStage(report, derivedData, manifest); warn != nil {
 			warnings = append(warnings, warn)
 		}
 	}
@@ -122,7 +125,8 @@ func joinBuildData(ctx context.Context, report *Report, derivedData, manifest st
 	}
 
 	if report.Partial == "" || opts.ExplicitBuildDB != "" {
-		if warn := classifyStage(report, derivedData, opts); warn != nil { //nolint:contextcheck // ReadBuildDB owns its own 30s timeout
+		var warn error
+		if buildDBJoined, warn = classifyStage(report, derivedData, opts); warn != nil { //nolint:contextcheck // ReadBuildDB owns its own 30s timeout
 			warnings = append(warnings, warn)
 		}
 	}
@@ -131,38 +135,45 @@ func joinBuildData(ctx context.Context, report *Report, derivedData, manifest st
 		return warnings, fmt.Errorf("buildanalyzer.Run: %w", err)
 	}
 
+	if !manifestJoined {
+		report.Unjoined = append(report.Unjoined, "manifest")
+	}
+	if !buildDBJoined {
+		report.Unjoined = append(report.Unjoined, "build.db")
+	}
+
 	return warnings, nil
 }
 
-func joinManifestStage(report *Report, derivedData, explicit string) error {
+func joinManifestStage(report *Report, derivedData, explicit string) (bool, error) {
 	path, err := resolveManifestPath(explicit, derivedData)
 	if err != nil {
-		return err
+		return false, err
 	}
 
 	if path == "" {
-		return nil
+		return false, nil
 	}
 
 	manifest, err := ReadManifest(path)
 	if err != nil {
-		return fmt.Errorf("manifest.json read failed: %w", err)
+		return false, fmt.Errorf("manifest.json read failed: %w", err)
 	}
 
 	JoinManifest(report, manifest)
 
-	return nil
+	return true, nil
 }
 
-func classifyStage(report *Report, derivedData string, opts RunOptions) error {
+func classifyStage(report *Report, derivedData string, opts RunOptions) (bool, error) {
 	livePath, err := resolveBuildDBPath(opts.ExplicitBuildDB, derivedData)
 	if err != nil {
-		return err
+		return false, err
 	}
 
 	currentPath, priorPath := pickClassifySources(report, livePath, opts, derivedData)
 	if currentPath == "" {
-		return nil
+		return false, nil
 	}
 
 	snap, err := ReadSnapshotPair(currentPath, priorPath)
@@ -170,15 +181,15 @@ func classifyStage(report *Report, derivedData string, opts RunOptions) error {
 		if priorPath != "" && snap.Rules != nil {
 			Classify(report, snap)
 
-			return fmt.Errorf("prior snapshot read failed: %w", err)
+			return true, fmt.Errorf("prior snapshot read failed: %w", err)
 		}
 
-		return fmt.Errorf("build.db read failed: %w", err)
+		return false, fmt.Errorf("build.db read failed: %w", err)
 	}
 
 	Classify(report, snap)
 
-	return nil
+	return true, nil
 }
 
 // pickClassifySources mirrors cmd/xcode/analyze.go's precedence logic. Explicit

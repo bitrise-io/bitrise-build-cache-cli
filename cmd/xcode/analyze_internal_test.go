@@ -146,7 +146,7 @@ func TestRunAnalyze_NotesAPartialReportOnStderr(t *testing.T) {
 		wantNote    string
 	}{
 		{name: "named plan gone", wantNote: "analyze: partial report (build-plan-missing): manifest and build.db not joined\n"},
-		{name: "named plan gone, --build-db", buildDB: true, wantNote: "analyze: partial report (build-plan-missing): manifest not joined\n"},
+		{name: "named plan gone, unreadable --build-db", buildDB: true, wantNote: "analyze: partial report (build-plan-missing): manifest and build.db not joined\n"},
 		{name: "DerivedData without XCBuildData", noBuildData: true},
 	}
 
