@@ -197,7 +197,9 @@ func (runner *DefaultRunner) newLineWriter(terminal io.Writer, mu *sync.Mutex, c
 func (runner *DefaultRunner) startWithInterruptForwarding(ctx context.Context, cmd *exec.Cmd) (func(), error) {
 	// Trapped before Start: a signal between Start and Notify would kill the wrapper and could orphan xcodebuild.
 	sig := make(chan os.Signal, 1)
-	signal.Notify(sig, syscall.SIGHUP, syscall.SIGINT, syscall.SIGTERM, syscall.SIGQUIT)
+	if sigs := trappableSignals(); len(sigs) > 0 {
+		signal.Notify(sig, sigs...)
+	}
 
 	if err := cmd.Start(); err != nil {
 		signal.Stop(sig)
@@ -218,6 +220,18 @@ func (runner *DefaultRunner) startWithInterruptForwarding(ctx context.Context, c
 		cancelForward()
 		<-done
 	}, nil
+}
+
+// trappableSignals leaves out a signal the wrapper started ignoring, as SIGHUP under nohup, so xcodebuild inherits the ignore.
+func trappableSignals() []os.Signal {
+	var sigs []os.Signal
+	for _, s := range []os.Signal{syscall.SIGHUP, syscall.SIGINT, syscall.SIGTERM, syscall.SIGQUIT} {
+		if !signal.Ignored(s) {
+			sigs = append(sigs, s)
+		}
+	}
+
+	return sigs
 }
 
 // forwardSignals forwards the first signal to process, drops later ones while it lives, and re-raises one on the wrapper once it is reaped.

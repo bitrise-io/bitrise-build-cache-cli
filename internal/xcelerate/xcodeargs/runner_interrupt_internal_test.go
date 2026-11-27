@@ -127,6 +127,46 @@ func TestRun_SignalWhileDrainingOutputEndsTheWrapper(t *testing.T) {
 	assert.Less(t, time.Since(start), 5*time.Second, "the signal must end the wrapper before the drain timeout")
 }
 
+// Under nohup, a hangup to the process group ends neither the wrapper nor xcodebuild.
+func TestStartWithInterruptForwarding_KeepsSIGHUPIgnoredUnderNohup(t *testing.T) {
+	const readyFile = "ready"
+
+	if os.Getenv(interruptChildEnv) == "1" {
+		runner := &DefaultRunner{logger: log.NewLogger()}
+		cmd := exec.CommandContext(context.Background(), "sleep", "1")
+		stop, err := runner.startWithInterruptForwarding(context.Background(), cmd)
+		if err != nil {
+			os.Exit(3)
+		}
+		_ = os.WriteFile(filepath.Join(os.Getenv(outputHandoffEnv), readyFile), nil, 0o600)
+
+		err = cmd.Wait()
+		stop()
+		if err != nil {
+			os.Exit(4)
+		}
+		os.Exit(0)
+	}
+
+	handoff := t.TempDir()
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+
+	cmd := exec.CommandContext(ctx, "nohup", os.Args[0], "-test.run=^"+t.Name()+"$") //nolint:gosec // re-executes this test binary
+	cmd.Env = append(os.Environ(), interruptChildEnv+"=1", outputHandoffEnv+"="+handoff)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	require.NoError(t, cmd.Start())
+
+	require.Eventually(t, func() bool {
+		_, err := os.Stat(filepath.Join(handoff, readyFile))
+
+		return err == nil
+	}, 10*time.Second, 5*time.Millisecond)
+	require.NoError(t, syscall.Kill(-cmd.Process.Pid, syscall.SIGHUP))
+
+	require.NoError(t, cmd.Wait(), "the wrapper and xcodebuild must both outlive the hangup")
+}
+
 // Signals after the forwarded one are dropped while the command still runs.
 func TestStartWithInterruptForwarding_DropsLaterSignalsWhileTheCommandRuns(t *testing.T) {
 	if os.Getenv(interruptChildEnv) == "1" {
