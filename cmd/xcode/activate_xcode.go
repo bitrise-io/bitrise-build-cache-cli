@@ -15,7 +15,8 @@ import (
 )
 
 const (
-	activateXcode = "Activate Bitrise Build Cache for Xcode"
+	activateXcode     = "Activate Bitrise Build Cache for Xcode"
+	detailsUploadFlag = "details-upload"
 )
 
 // Re-exported constants for backward compatibility with existing tests.
@@ -47,7 +48,7 @@ This command will:
 		logger.TInfof(activateXcode)
 
 		activateXcodeParams.DebugLogging = common.DebugEnabled(activateXcodeParams.DebugLogging)
-		activateXcodeParams.DetailsUploadSet = cmd.Flags().Changed("details-upload")
+		markDetailsUploadSet(cmd, &activateXcodeParams)
 		logger.Infof("Activate Xcode params: %+v", activateXcodeParams)
 
 		if err := common.PersistProjectMode(activateXcodeProjectMode, logger); err != nil {
@@ -138,7 +139,7 @@ Useful if there are multiple Xcode versions installed and you want to use a spec
 		activateXcodeParams.WrapperlessPipelineEnabled,
 		"Opt into the wrapperless single-ID pipeline (see docs/wrapperless.md).")
 	activateXcodeCmd.Flags().BoolVar(&activateXcodeParams.DetailsUploadEnabled,
-		"details-upload",
+		detailsUploadFlag,
 		activateXcodeParams.DetailsUploadEnabled,
 		"Upload the build analyzer report of each Xcode invocation to Bitrise (opt-in).")
 	activateXcodeCmd.Flags().BoolVar(&activateXcodeParams.BuildCacheSkipFlags,
@@ -180,4 +181,9 @@ func ActivateXcodeCommandFn(
 	envs map[string]string,
 ) error {
 	return xcelerate.Activate(ctx, logger, osProxy, commandFunc, encoderFactory, decoderFactory, activateParams, envs) //nolint:wrapcheck // thin wrapper, error context added by caller
+}
+
+// markDetailsUploadSet lets an explicit --details-upload=false clear a stored opt-in.
+func markDetailsUploadSet(cmd *cobra.Command, params *xcelerate.Params) {
+	params.DetailsUploadSet = cmd.Flags().Changed(detailsUploadFlag)
 }
