@@ -101,7 +101,7 @@ func TestProducer_UploadsTheRedactedReportAndKeepsTheSidecarIntact(t *testing.T)
 	require.NoError(t, err)
 	assert.JSONEq(t, string(want), string(*sent))
 	assert.NotContains(t, string(*sent), "s3cr3t")
-	assert.Equal(t, rep.Tasks[0].Args, readSidecar(t, p, "inv-1").Tasks[0].Args, "the local sidecar stays unredacted")
+	assert.Equal(t, []string{"/usr/bin/ld", "API_TOKEN=s3cr3t"}, readSidecar(t, p, "inv-1").Tasks[0].Args, "the local sidecar stays unredacted")
 }
 
 type stubRedactor struct{ out buildanalyzer.Report }
