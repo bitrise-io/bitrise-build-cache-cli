@@ -181,7 +181,7 @@ func (p *Producer) run(job Job) {
 	}
 
 	if job.SkipUpload {
-		p.debugf("Invocation details upload skipped id=%s", job.InvocationID)
+		p.debugf("Invocation details upload skipped id=%s (invocation not saved)", job.InvocationID)
 
 		return
 	}
