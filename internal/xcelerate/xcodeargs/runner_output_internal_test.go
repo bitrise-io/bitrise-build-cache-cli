@@ -93,6 +93,8 @@ func TestRun_ReturnsWhenADescendantHoldsTheOutputOpen(t *testing.T) {
 	logFile := &lineLog{}
 	runner := newChildRunner(logFile)
 	runner.outputDrainTimeout = 500 * time.Millisecond
+	debug := &debugLog{Logger: runner.logger}
+	runner.logger = debug
 
 	start := time.Now()
 	stats := runner.Run(t.Context(), []string{"-test.run=^" + t.Name() + "$"})
@@ -110,6 +112,7 @@ func TestRun_ReturnsWhenADescendantHoldsTheOutputOpen(t *testing.T) {
 	require.NoError(t, stats.Error, "a held-open output must not fail a successful build")
 	assert.True(t, stats.Success)
 	assert.Equal(t, int64(7), stats.CacheStats.Hits)
+	assert.GreaterOrEqual(t, debug.waitAfterLastOutput(t), runner.outputDrainTimeout)
 }
 
 func TestLineWriter_SplitsWritesIntoLines(t *testing.T) {
@@ -167,6 +170,33 @@ func (l *lineLog) Write(p []byte) (int, error) {
 
 func (l *lineLog) lines() []string {
 	return strings.Split(strings.TrimSuffix(l.buf.String(), "\n"), "\n")
+}
+
+// debugLog records the debug lines Run logs from its own goroutine.
+type debugLog struct {
+	log.Logger
+	lines []string
+}
+
+func (l *debugLog) TDebugf(format string, v ...any) {
+	l.lines = append(l.lines, fmt.Sprintf(format, v...))
+}
+
+func (l *debugLog) waitAfterLastOutput(t *testing.T) time.Duration {
+	t.Helper()
+
+	re := regexp.MustCompile(`^Finished waiting for xcodebuild (\S+) after its last output$`)
+	for _, line := range l.lines {
+		if m := re.FindStringSubmatch(line); m != nil {
+			d, err := time.ParseDuration(m[1])
+			require.NoError(t, err)
+
+			return d
+		}
+	}
+	t.Fatalf("no wait-after-last-output line in %q", l.lines)
+
+	return 0
 }
 
 func without(lines []string, substr string) []string {

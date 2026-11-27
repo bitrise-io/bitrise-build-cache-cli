@@ -103,13 +103,10 @@ func (runner *DefaultRunner) Run(ctx context.Context, args []string) RunStats {
 
 	stopInterrupt, err := runner.startWithInterruptForwarding(ctx, innerCmd)
 	if err == nil {
-		exited := watchExit(innerCmd.Process.Pid)
 		err = innerCmd.Wait()
-		drained := time.Now()
+		waited := time.Now()
 		stopInterrupt()
-		if innerCmd.ProcessState != nil { // reaped, so exited has fired or closed
-			runner.logOutputDrain(exited, drained)
-		}
+		runner.logWaitAfterLastOutput(waited, stdout, stderr)
 	}
 	stdout.flush()
 	stderr.flush()
@@ -139,9 +136,17 @@ func (runner *DefaultRunner) Run(ctx context.Context, args []string) RunStats {
 	return runStats
 }
 
-func (runner *DefaultRunner) logOutputDrain(exited <-chan time.Time, drained time.Time) {
-	if exitedAt, ok := <-exited; ok {
-		runner.logger.TDebugf("Read xcodebuild output for %s after it exited", drained.Sub(exitedAt).Round(time.Millisecond))
+// logWaitAfterLastOutput must run after Wait, which joins the output copiers that set lastWrite.
+func (runner *DefaultRunner) logWaitAfterLastOutput(waited time.Time, writers ...*lineWriter) {
+	var last time.Time
+	for _, w := range writers {
+		if w.lastWrite.After(last) {
+			last = w.lastWrite
+		}
+	}
+
+	if !last.IsZero() {
+		runner.logger.TDebugf("Finished waiting for xcodebuild %s after its last output", waited.Sub(last).Round(time.Millisecond))
 	}
 }
 
@@ -311,11 +316,13 @@ type lineWriter struct {
 	capture    loglineCapturer
 	timestamps bool
 	// mu is shared by stdout's and stderr's writers, whose lines meet in capture and the log file.
-	mu  *sync.Mutex
-	buf []byte
+	mu        *sync.Mutex
+	buf       []byte
+	lastWrite time.Time
 }
 
 func (w *lineWriter) Write(p []byte) (int, error) {
+	w.lastWrite = time.Now()
 	w.buf = append(w.buf, p...)
 
 	rest := w.buf
