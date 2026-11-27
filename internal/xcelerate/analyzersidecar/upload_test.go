@@ -89,6 +89,14 @@ func TestUploader_FailureIsAWarning(t *testing.T) {
 	logger.AssertNotCalled(t, "Infof", mock.Anything, mock.Anything)
 }
 
+func TestUploader_NilLoggerStillUploads(t *testing.T) {
+	putter, _ := capturingPutter(nil)
+
+	NewUploader(putter, uploadOn, nil).Upload(context.Background(), "inv-1", uploadTestReport())
+
+	require.Len(t, putter.PutInvocationDetailsCalls(), 1)
+}
+
 func TestUploader_AsksTheGateBeforeEveryUpload(t *testing.T) {
 	putter, _ := capturingPutter(nil)
 	gate := []bool{true, false, true}

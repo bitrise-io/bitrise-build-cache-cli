@@ -49,7 +49,12 @@ func (u *Uploader) Upload(ctx context.Context, invocationID string, rep buildana
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), detailsUploadTimeout)
 	defer cancel()
 
-	if err := u.put(ctx, invocationID, rep); err != nil {
+	err := u.put(ctx, invocationID, rep)
+	if u.Logger == nil {
+		return
+	}
+
+	if err != nil {
 		u.Logger.Warnf("Invocation details upload failed id=%s: %v", invocationID, err)
 
 		return
