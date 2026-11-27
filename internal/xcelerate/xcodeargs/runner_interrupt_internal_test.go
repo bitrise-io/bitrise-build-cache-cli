@@ -129,16 +129,21 @@ func TestRun_SignalWhileDrainingOutputEndsTheWrapper(t *testing.T) {
 
 // With SIGHUP ignored on entry, as under nohup, a hangup to the process group ends neither the wrapper nor xcodebuild.
 func TestStartWithInterruptForwarding_KeepsAnInheritedSIGHUPIgnore(t *testing.T) {
-	const readyFile = "ready"
+	const (
+		readyFile   = "ready"
+		hupSentFile = "hup-sent"
+	)
 
 	if os.Getenv(interruptChildEnv) == "1" {
+		handoff := os.Getenv(outputHandoffEnv)
 		runner := &DefaultRunner{logger: log.NewLogger()}
-		cmd := exec.CommandContext(context.Background(), "sleep", "1")
+		// Single-threaded, so a hangup is acted on before the stand-in can see the file and exit.
+		cmd := exec.CommandContext(context.Background(), "sh", "-c", `for i in $(seq 1000); do [ -e "$0" ] && exit 0; sleep 0.01; done; exit 1`, filepath.Join(handoff, hupSentFile))
 		stop, err := runner.startWithInterruptForwarding(context.Background(), cmd)
 		if err != nil {
 			os.Exit(3)
 		}
-		_ = os.WriteFile(filepath.Join(os.Getenv(outputHandoffEnv), readyFile), nil, 0o600)
+		_ = os.WriteFile(filepath.Join(handoff, readyFile), nil, 0o600)
 
 		err = cmd.Wait()
 		stop()
@@ -164,6 +169,7 @@ func TestStartWithInterruptForwarding_KeepsAnInheritedSIGHUPIgnore(t *testing.T)
 		return err == nil
 	}, 10*time.Second, 5*time.Millisecond)
 	require.NoError(t, syscall.Kill(-cmd.Process.Pid, syscall.SIGHUP))
+	require.NoError(t, os.WriteFile(filepath.Join(handoff, hupSentFile), nil, 0o600))
 
 	require.NoError(t, cmd.Wait(), "the wrapper and xcodebuild must both outlive the hangup")
 }

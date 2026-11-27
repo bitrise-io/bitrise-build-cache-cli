@@ -33,6 +33,7 @@ const (
 	casErrorLine        = "warning: CAS error: deadlineExceeded(connectionError: nil)"
 	childPIDFile        = "child.pid"
 	firstLineLoggedFile = "first-line-logged"
+	lastLineLoggedFile  = "last-line-logged"
 )
 
 // The log holds the first line until the child is reaped: the rest, still in the pipe, arrives only if Run reads to EOF.
@@ -86,13 +87,21 @@ func TestRun_ReturnsWhenADescendantHoldsTheOutputOpen(t *testing.T) {
 		}
 		fmt.Fprintf(os.Stdout, "holder %d\n", holder.Process.Pid)
 		fmt.Fprintln(os.Stdout, hitRateLine)
-		// A silent tail lets the last line be read before the drain timer starts on exit.
-		time.Sleep(100 * time.Millisecond)
+		// Exit only once the last line is logged, so the drain timer starts right after it.
+		waitForFile(filepath.Join(os.Getenv(outputHandoffEnv), lastLineLoggedFile))
 		os.Exit(0)
 	}
 
+	handoff := t.TempDir()
 	t.Setenv(outputChildEnv, "holder")
-	logFile := &lineLog{}
+	t.Setenv(outputHandoffEnv, handoff)
+	// A race-enabled child otherwise sleeps 1s between its last line and its exit.
+	t.Setenv("GORACE", "atexit_sleep_ms=0")
+	logFile := &lineLog{onLine: func(line string) {
+		if line == hitRateLine {
+			assert.NoError(t, os.WriteFile(filepath.Join(handoff, lastLineLoggedFile), nil, 0o600))
+		}
+	}}
 	runner := newChildRunner(logFile)
 	runner.outputDrainTimeout = 500 * time.Millisecond
 	debug := &debugLog{Logger: runner.logger}
@@ -160,11 +169,15 @@ type lineLog struct {
 	buf          bytes.Buffer
 	once         sync.Once
 	onFirstWrite func()
+	onLine       func(line string)
 }
 
 func (l *lineLog) Write(p []byte) (int, error) {
 	if l.onFirstWrite != nil {
 		l.once.Do(l.onFirstWrite)
+	}
+	if l.onLine != nil {
+		l.onLine(strings.TrimSuffix(string(p), "\n"))
 	}
 
 	return l.buf.Write(p) //nolint:wrapcheck // bytes.Buffer
