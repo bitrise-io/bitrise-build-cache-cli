@@ -244,10 +244,10 @@ func newerManifest(derivedData string, logModTime time.Time) bool {
 	return err == nil && modifiedAfter(manifest, logModTime)
 }
 
-// predates compares a whole-second mtime, as HFS+ stamps, at second resolution: the log may have been sealed in notBefore's second.
+// predates compares a whole-second mtime, as HFS+ and FAT (2 s) stamp, at 2 s resolution: the log may have been sealed in notBefore's 2 s.
 func predates(mtime, notBefore time.Time) bool {
 	if mtime.Nanosecond() == 0 {
-		notBefore = notBefore.Truncate(time.Second)
+		notBefore = notBefore.Truncate(2 * time.Second)
 	}
 
 	return mtime.Before(notBefore)
