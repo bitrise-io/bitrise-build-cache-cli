@@ -206,16 +206,17 @@ func TestRun_PlanAndPartialDecideTheJoins(t *testing.T) {
 	)
 
 	tests := []struct {
-		name            string
-		plan            plan
-		noDerivedData   bool
-		noBuildData     bool
-		explicitBuildDB bool
-		partial         buildanalyzer.PartialReason
-		fallbackPartial buildanalyzer.PartialReason
-		wantPartial     buildanalyzer.PartialReason
-		wantJoined      string
-		wantClassified  bool
+		name             string
+		plan             plan
+		noDerivedData    bool
+		noBuildData      bool
+		explicitManifest bool
+		explicitBuildDB  bool
+		partial          buildanalyzer.PartialReason
+		fallbackPartial  buildanalyzer.PartialReason
+		wantPartial      buildanalyzer.PartialReason
+		wantJoined       string
+		wantClassified   bool
 	}{
 		{name: "own plan", plan: matched, wantJoined: "Own", wantClassified: true},
 		{name: "own plan ignores the fallback partial", plan: matched, fallbackPartial: newer, wantJoined: "Own", wantClassified: true},
@@ -227,6 +228,7 @@ func TestRun_PlanAndPartialDecideTheJoins(t *testing.T) {
 		{name: "own plan missing, newer build data", plan: missing, partial: newer, wantPartial: gone},
 		{name: "own plan missing, newer build data and plan", plan: missing, partial: newer, fallbackPartial: newer, wantPartial: gone},
 		{name: "own plan missing, explicit build.db", plan: missing, explicitBuildDB: true, wantPartial: gone, wantClassified: true},
+		{name: "own plan missing, explicit manifest", plan: missing, explicitManifest: true, wantJoined: "Own", wantClassified: true},
 		{name: "unnamed plan", plan: unnamed, wantJoined: "Newest", wantClassified: true},
 		{name: "unnamed plan, newer plan", plan: unnamed, fallbackPartial: newer, wantPartial: newer},
 		{name: "unnamed plan, newer build data", plan: unnamed, partial: newer, wantPartial: newer},
@@ -274,6 +276,11 @@ func TestRun_PlanAndPartialDecideTheJoins(t *testing.T) {
 			}
 			if tc.explicitBuildDB {
 				opts.ExplicitBuildDB = writeBuildDB(t, t.TempDir())
+			}
+			if tc.explicitManifest {
+				elsewhere := t.TempDir()
+				writePlan(t, elsewhere, own, "Own", now)
+				opts.ExplicitManifest = filepath.Join(elsewhere, "Build", "Intermediates.noindex", "XCBuildData", own+".xcbuilddata", "manifest.json")
 			}
 
 			report, warnings, err := buildanalyzer.Run(context.Background(), path, opts)
