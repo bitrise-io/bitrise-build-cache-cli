@@ -52,7 +52,7 @@ type DefaultRunner struct {
 	outputDrainTimeout time.Duration
 }
 
-// defaultOutputDrainTimeout bounds reading output after xcodebuild exits, for a descendant still holding it open.
+// defaultOutputDrainTimeout bounds reading xcodebuild's output after it exits.
 const defaultOutputDrainTimeout = 5 * time.Second
 
 const maxLineSize = 10 * 1024 * 1024
@@ -108,7 +108,7 @@ func (runner *DefaultRunner) Run(ctx context.Context, args []string) RunStats {
 	stderr.flush()
 
 	if errors.Is(err, exec.ErrWaitDelay) {
-		runner.logger.Warnf("Stopped reading xcodebuild output %s after it exited: a process it started still holds it open", innerCmd.WaitDelay)
+		runner.logger.Warnf("xcodebuild output still open %s after it exited; the rest was dropped", innerCmd.WaitDelay)
 		err = nil
 	}
 
