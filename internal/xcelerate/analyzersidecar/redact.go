@@ -29,7 +29,7 @@ const secretEnvKeyList = "BITRISE_SECRET_ENV_KEY_LIST"
 var keyValueInText = regexp.MustCompile(`[^\s=]+=\S+`)
 
 // urlUserinfo matches the whole userinfo, as a token can be the username alone.
-var urlUserinfo = regexp.MustCompile(`([A-Za-z][A-Za-z0-9+.-]*://)[^\s/?#]+@`)
+var urlUserinfo = regexp.MustCompile(`([A-Za-z][A-Za-z0-9+.-]*://)[^\s/?#;]+@`)
 
 // keyValueRedactor masks secret-keyed KEY=VALUE values and URL userinfo in Task.Args and Task.Errors of a copy of the Report.
 type keyValueRedactor struct{}

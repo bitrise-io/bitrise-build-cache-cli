@@ -59,6 +59,7 @@ func TestKeyValueRedactor_MasksURLUserinfo(t *testing.T) {
 			"git@github.com:org/repo.git",
 			"https://x-access-token:ghp_x@github.com/o/r.git?ref=main",
 			"https://x-access-token:QUJDREVG=@github.com/o/r",
+			"jdbc:sqlserver://h;password=p@ss",
 		},
 		Errors: []string{
 			"fatal: unable to access 'https://oauth2:glpat-1@gitlab.com/org/repo.git/': 403",
@@ -76,6 +77,7 @@ func TestKeyValueRedactor_MasksURLUserinfo(t *testing.T) {
 		"git@github.com:org/repo.git",
 		"https://[REDACTED]@github.com/o/r.git?ref=main",
 		"https://[REDACTED]@github.com/o/r",
+		"jdbc:sqlserver://h;password=[REDACTED]",
 	}, got.Tasks[0].Args)
 	assert.Equal(t, []string{
 		"fatal: unable to access 'https://[REDACTED]@gitlab.com/org/repo.git/': 403",
