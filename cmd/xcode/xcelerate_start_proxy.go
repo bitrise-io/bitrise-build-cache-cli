@@ -360,7 +360,7 @@ func liveDetailsUploadGate(envs map[string]string, logger log.Logger) func() boo
 	return func() bool {
 		config, err := xcelerate.ReadConfig(utils.DefaultOsProxy{}, utils.DefaultDecoderFactory{}, envs)
 		if err != nil {
-			logger.Debugf("Invocation details upload: %v", err)
+			logger.Warnf("Invocation details upload: %v", err)
 		}
 
 		return xcelerate.ResolveDetailsUpload(config, envs, logger)

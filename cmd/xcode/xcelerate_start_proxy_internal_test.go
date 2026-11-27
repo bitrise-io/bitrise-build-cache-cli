@@ -399,6 +399,14 @@ func Test_newAnalyticsBundle_detailsUploadFollowsConfigOrEnv(t *testing.T) {
 	}
 }
 
+func Test_liveDetailsUploadGate_warnsWhenTheConfigIsUnreadable(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	logger := newBundleTestLogger()
+
+	assert.False(t, liveDetailsUploadGate(map[string]string{}, logger)())
+	logger.AssertCalled(t, "Warnf", "Invocation details upload: %v", mock.Anything)
+}
+
 func Test_newAnalyticsBundle_detailsUploadGateIsReadPerUpload(t *testing.T) {
 	cred := auth.Credential{Token: "t", WorkspaceID: "w"}
 
