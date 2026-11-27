@@ -20,10 +20,6 @@ const EnvDetailsUpload = "BITRISE_BUILD_CACHE_XCODE_DETAILS_UPLOAD"
 
 const detailsSchemaVersion = 1
 
-type reportWriter interface {
-	Write(ctx context.Context, invocationID string, rep buildanalyzer.Report) error
-}
-
 type detailsPutter interface {
 	PutInvocationDetails(ctx context.Context, invocationID string, body []byte) error
 }

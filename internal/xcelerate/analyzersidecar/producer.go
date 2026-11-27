@@ -39,10 +39,15 @@ type Job struct {
 	Timeout time.Duration
 }
 
+type reportWriter interface {
+	Write(ctx context.Context, invocationID string, rep buildanalyzer.Report) error
+}
+
 // Producer runs buildanalyzer.Run off-thread and writes the Report as a
 // sidecar. Spawn and Wait are safe on a nil Producer.
 type Producer struct {
-	Writer *Writer
+	// Writer is a *Writer, or an *UploadingWriter to also upload the Report.
+	Writer reportWriter
 	Logger log.Logger
 
 	runFn func(ctx context.Context, logPath string, opts buildanalyzer.RunOptions) (buildanalyzer.Report, []error, error)
