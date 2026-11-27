@@ -218,6 +218,12 @@ Both outputs come from the same internal `Report` struct — adding
 another sink (NDJSON, protobuf for a BE push) is a renderer swap, not
 a re-parse.
 
+`activate xcode --details-upload`, or
+`BITRISE_BUILD_CACHE_XCODE_DETAILS_UPLOAD` (which overrides it either
+way), also uploads a redacted copy of each invocation's report. A
+running proxy re-reads the config before every upload but reads the env
+override from its own environment, so a later shell `export` misses it.
+
 ## Execution reasons — how we classify
 
 v2 classifies with a single snapshot — the current build's `build.db`. B.2
