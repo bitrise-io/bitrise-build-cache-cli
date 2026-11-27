@@ -196,7 +196,7 @@ type FileChange struct {
 	SemanticDiff string `json:"semanticDiff,omitempty"`
 }
 
-// PartialReason says why a Report was not joined with build.db, and with the manifest unless it is the log's own.
+// PartialReason says why a Report was not joined with the DerivedData's build.db, nor its manifest unless it is the log's own.
 type PartialReason string
 
 const (
@@ -211,7 +211,7 @@ const (
 // Planned/Ran/Inputs/Outputs, appends planned-only Tasks (Ran=false), and
 // populates Dependencies.
 type Report struct {
-	// Partial marks a Report without the build.db join, and without the manifest join unless the plan is the log's own.
+	// Partial marks a Report not joined with the DerivedData's build.db, nor its manifest unless the plan is the log's own.
 	Partial PartialReason `json:"partial,omitempty"`
 
 	Build        BuildMeta    `json:"build"`

@@ -47,10 +47,10 @@ is shared by every plan.
 | Plan | Later build in the DerivedData | `partial` | Manifest joined | build.db joined |
 |---|---|---|---|---|
 | the log's own | no | — | yes | yes |
-| the log's own | yes | `newer-build-data` | yes | no |
-| named, not in the DerivedData | either | `build-plan-missing` | no | no |
+| the log's own | yes | `newer-build-data` | yes | only `--build-db` |
+| named, not in the DerivedData | either | `build-plan-missing` | no | only `--build-db` |
 | none named (newest stands in) | no | — | yes | yes |
-| none named (newest stands in) | yes, or the newest plan is newer than the log | `newer-build-data` | no | no |
+| none named (newest stands in) | yes, or the newest plan is newer than the log | `newer-build-data` | no | only `--build-db` |
 
 "Later build" is the build hooks' check: a newer activity log, or a build.db
 more than 1 s newer than the log. `xcode analyze` never makes it, so from the

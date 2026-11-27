@@ -209,6 +209,7 @@ func TestRun_PlanAndPartialDecideTheJoins(t *testing.T) {
 		name            string
 		plan            plan
 		noDerivedData   bool
+		explicitBuildDB bool
 		partial         buildanalyzer.PartialReason
 		fallbackPartial buildanalyzer.PartialReason
 		wantPartial     buildanalyzer.PartialReason
@@ -219,15 +220,18 @@ func TestRun_PlanAndPartialDecideTheJoins(t *testing.T) {
 		{name: "own plan ignores the fallback partial", plan: matched, fallbackPartial: newer, wantJoined: "Own", wantClassified: true},
 		{name: "own plan, newer build data", plan: matched, partial: newer, wantPartial: newer, wantJoined: "Own"},
 		{name: "own plan, newer build data and plan", plan: matched, partial: newer, fallbackPartial: newer, wantPartial: newer, wantJoined: "Own"},
+		{name: "own plan, newer build data, explicit build.db", plan: matched, partial: newer, explicitBuildDB: true, wantPartial: newer, wantJoined: "Own", wantClassified: true},
 		{name: "own plan missing", plan: missing, wantPartial: gone},
 		{name: "own plan missing, newer plan", plan: missing, fallbackPartial: newer, wantPartial: gone},
 		{name: "own plan missing, newer build data", plan: missing, partial: newer, wantPartial: gone},
 		{name: "own plan missing, newer build data and plan", plan: missing, partial: newer, fallbackPartial: newer, wantPartial: gone},
+		{name: "own plan missing, explicit build.db", plan: missing, explicitBuildDB: true, wantPartial: gone, wantClassified: true},
 		{name: "unnamed plan", plan: unnamed, wantJoined: "Newest", wantClassified: true},
 		{name: "unnamed plan, newer plan", plan: unnamed, fallbackPartial: newer, wantPartial: newer},
 		{name: "unnamed plan, newer build data", plan: unnamed, partial: newer, wantPartial: newer},
 		{name: "unnamed plan, newer build data and plan", plan: unnamed, partial: newer, fallbackPartial: newer, wantPartial: newer},
-		{name: "named plan without DerivedData", plan: missing, noDerivedData: true, wantClassified: true},
+		{name: "unnamed plan, newer plan, explicit build.db", plan: unnamed, fallbackPartial: newer, explicitBuildDB: true, wantPartial: newer, wantClassified: true},
+		{name: "named plan without DerivedData", plan: missing, noDerivedData: true, explicitBuildDB: true, wantClassified: true},
 	}
 
 	for _, tc := range tests {
@@ -251,10 +255,10 @@ func TestRun_PlanAndPartialDecideTheJoins(t *testing.T) {
 				writePlan(t, dd, own, "Own", now.Add(-time.Minute))
 			}
 			writePlan(t, dd, "ffffffffffffffffffffffffffffffff", "Newest", now)
+			writeBuildDB(t, filepath.Join(dd, "Build", "Intermediates.noindex", "XCBuildData"))
 
 			opts := buildanalyzer.RunOptions{
 				DerivedDataPath: dd,
-				ExplicitBuildDB: writeBuildDB(t),
 				DisableSnapshot: true,
 				DiagMode:        buildanalyzer.DiagModeOff,
 				Partial:         tc.partial,
@@ -262,6 +266,9 @@ func TestRun_PlanAndPartialDecideTheJoins(t *testing.T) {
 			}
 			if tc.noDerivedData {
 				opts.DerivedDataPath = ""
+			}
+			if tc.explicitBuildDB {
+				opts.ExplicitBuildDB = writeBuildDB(t, t.TempDir())
 			}
 
 			report, warnings, err := buildanalyzer.Run(context.Background(), path, opts)
@@ -307,11 +314,11 @@ func writePlan(t *testing.T, dd, hash, key string, mtime time.Time) {
 	require.NoError(t, os.Chtimes(manifest, mtime, mtime))
 }
 
-// writeBuildDB writes an llbuild build.db with no rules, so Classify marks every task cold.
-func writeBuildDB(t *testing.T) string {
+// writeBuildDB writes an llbuild build.db with no rules into dir, so Classify marks every task cold.
+func writeBuildDB(t *testing.T, dir string) string {
 	t.Helper()
 
-	path := filepath.Join(t.TempDir(), "build.db")
+	path := filepath.Join(dir, "build.db")
 	db, err := sql.Open("sqlite", "file:"+path)
 	require.NoError(t, err)
 	defer db.Close()

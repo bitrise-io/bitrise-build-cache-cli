@@ -19,7 +19,7 @@ type RunOptions struct {
 	// ExplicitManifest short-circuits LocateManifest when non-empty.
 	ExplicitManifest string
 	// ExplicitBuildDB short-circuits LocateBuildDB (and snapshot pick) when
-	// non-empty.
+	// non-empty, and is classified against even on a partial Report.
 	ExplicitBuildDB string
 	// DiagMode selects the diagnostics source. Zero value (empty string) is
 	// coerced to DiagModeAuto to match the `xcode analyze` default.
@@ -33,7 +33,7 @@ type RunOptions struct {
 	Scheme string
 	// Command is copied onto Report.Build.Command.
 	Command string
-	// Partial marks a later build's data in the DerivedData; it skips build.db, and the manifest unless it is the log's own.
+	// Partial marks a later build's data in the DerivedData; it skips its build.db, and the manifest unless it is the log's own.
 	Partial PartialReason
 	// FallbackPartial applies as Partial when the log names no plan and the newest one stands in.
 	FallbackPartial PartialReason
@@ -73,7 +73,7 @@ func Run(ctx context.Context, logPath string, opts RunOptions) (Report, []error,
 		manifest = buildDescriptionManifest(derivedData, report.Build.BuildDescriptionHash)
 	}
 
-	// A partial Report skips build.db, which every plan shares; plans are content-addressed, so the log's own still joins.
+	// A partial Report skips the DerivedData's build.db, which every plan shares; plans are content-addressed, so the log's own still joins.
 	var joinManifest bool
 	switch {
 	case manifest != "": // the log's own plan, or the caller's
@@ -121,7 +121,7 @@ func joinBuildData(ctx context.Context, report *Report, derivedData, manifest st
 		return warnings, fmt.Errorf("buildanalyzer.Run: %w", err)
 	}
 
-	if report.Partial == "" {
+	if report.Partial == "" || opts.ExplicitBuildDB != "" {
 		if warn := classifyStage(report, derivedData, opts); warn != nil { //nolint:contextcheck // ReadBuildDB owns its own 30s timeout
 			warnings = append(warnings, warn)
 		}
