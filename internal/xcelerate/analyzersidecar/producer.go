@@ -23,16 +23,13 @@ const defaultRunTimeout = 60 * time.Second
 // buildDBSlack tolerates build.db writes that land just after the log is sealed.
 const buildDBSlack = time.Second
 
-// mtimeGranularity covers the coarsest file mtimes, FAT's 2 s; HFS+ keeps whole seconds.
-const mtimeGranularity = 2 * time.Second
-
 // Job is one analyzer run whose Report lands as InvocationID's sidecar.
 type Job struct {
 	InvocationID string
 	// LogPath is the build's xcactivitylog; empty picks the newest one under DerivedData.
 	LogPath     string
 	DerivedData string
-	// NotBefore skips the job when LogPath is empty and the newest log is older, i.e. a previous build's.
+	// NotBefore skips the job when LogPath is empty and the newest log is older, to the second for a whole-second mtime.
 	NotBefore time.Time
 	Scheme    string
 	Command   string
@@ -217,7 +214,7 @@ func resolveLog(job Job) (logTarget, string) {
 		return logTarget{}, fmt.Sprintf("stat activity log: %v", err)
 	}
 
-	if job.LogPath == "" && info.ModTime().Before(job.NotBefore.Truncate(mtimeGranularity)) {
+	if job.LogPath == "" && predates(info.ModTime(), job.NotBefore) {
 		return logTarget{}, "newest activity log predates the run"
 	}
 
@@ -245,6 +242,15 @@ func newerManifest(derivedData string, logModTime time.Time) bool {
 	manifest, err := buildanalyzer.LocateManifest(derivedData)
 
 	return err == nil && modifiedAfter(manifest, logModTime)
+}
+
+// predates compares a whole-second mtime, as HFS+ stamps, at second resolution: the log may have been sealed in notBefore's second.
+func predates(mtime, notBefore time.Time) bool {
+	if mtime.Nanosecond() == 0 {
+		notBefore = notBefore.Truncate(time.Second)
+	}
+
+	return mtime.Before(notBefore)
 }
 
 func modifiedAfter(path string, t time.Time) bool {
