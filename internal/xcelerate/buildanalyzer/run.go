@@ -78,7 +78,7 @@ func Run(ctx context.Context, logPath string, opts RunOptions) (Report, []error,
 	switch {
 	case manifest != "": // the log's own plan, or the caller's
 		report.Partial, joinManifest = opts.Partial, true
-	case report.Build.BuildDescriptionHash != "" && derivedData != "": // the log's plan is gone
+	case report.Build.BuildDescriptionHash != "" && hasBuildData(derivedData): // the log's plan is gone
 		report.Partial = PartialBuildPlanMissing
 	default: // the newest plan stands in
 		report.Partial = cmp.Or(opts.Partial, opts.FallbackPartial)

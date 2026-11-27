@@ -209,6 +209,7 @@ func TestRun_PlanAndPartialDecideTheJoins(t *testing.T) {
 		name            string
 		plan            plan
 		noDerivedData   bool
+		noBuildData     bool
 		explicitBuildDB bool
 		partial         buildanalyzer.PartialReason
 		fallbackPartial buildanalyzer.PartialReason
@@ -231,6 +232,8 @@ func TestRun_PlanAndPartialDecideTheJoins(t *testing.T) {
 		{name: "unnamed plan, newer build data", plan: unnamed, partial: newer, wantPartial: newer},
 		{name: "unnamed plan, newer build data and plan", plan: unnamed, partial: newer, fallbackPartial: newer, wantPartial: newer},
 		{name: "unnamed plan, newer plan, explicit build.db", plan: unnamed, fallbackPartial: newer, explicitBuildDB: true, wantPartial: newer, wantClassified: true},
+		{name: "named plan, DerivedData without XCBuildData", plan: missing, noBuildData: true},
+		{name: "named plan, DerivedData without XCBuildData, explicit build.db", plan: missing, noBuildData: true, explicitBuildDB: true, wantClassified: true},
 		{name: "named plan without DerivedData", plan: missing, noDerivedData: true, explicitBuildDB: true, wantClassified: true},
 	}
 
@@ -251,11 +254,13 @@ func TestRun_PlanAndPartialDecideTheJoins(t *testing.T) {
 
 			dd := t.TempDir()
 			now := time.Now()
-			if tc.plan != missing {
-				writePlan(t, dd, own, "Own", now.Add(-time.Minute))
+			if !tc.noBuildData {
+				if tc.plan != missing {
+					writePlan(t, dd, own, "Own", now.Add(-time.Minute))
+				}
+				writePlan(t, dd, "ffffffffffffffffffffffffffffffff", "Newest", now)
+				writeBuildDB(t, filepath.Join(dd, "Build", "Intermediates.noindex", "XCBuildData"))
 			}
-			writePlan(t, dd, "ffffffffffffffffffffffffffffffff", "Newest", now)
-			writeBuildDB(t, filepath.Join(dd, "Build", "Intermediates.noindex", "XCBuildData"))
 
 			opts := buildanalyzer.RunOptions{
 				DerivedDataPath: dd,

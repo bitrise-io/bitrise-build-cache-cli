@@ -135,6 +135,56 @@ func TestWriteAnalyzeWarnings_PrefixesEachLine(t *testing.T) {
 	assert.Contains(t, out, "analyze: build.db read failed: oops")
 }
 
+func TestRunAnalyze_NotesAPartialReportOnStderr(t *testing.T) {
+	sample, err := os.ReadFile(filepath.Join("..", "..", "internal", "xcactivitylog", "testdata", "sample.xcactivitylog"))
+	require.NoError(t, err)
+
+	tests := []struct {
+		name        string
+		noBuildData bool
+		buildDB     bool
+		wantNote    string
+	}{
+		{name: "named plan gone", wantNote: "analyze: partial report (build-plan-missing): manifest and build.db not joined\n"},
+		{name: "named plan gone, --build-db", buildDB: true, wantNote: "analyze: partial report (build-plan-missing): manifest not joined\n"},
+		{name: "DerivedData without XCBuildData", noBuildData: true},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			dd := t.TempDir()
+			logPath := filepath.Join(dd, "Logs", "Build", "build.xcactivitylog")
+			require.NoError(t, os.MkdirAll(filepath.Dir(logPath), 0o755))
+			require.NoError(t, os.WriteFile(logPath, sample, 0o600))
+			if !tc.noBuildData {
+				require.NoError(t, os.MkdirAll(filepath.Join(dd, "Build", "Intermediates.noindex", "XCBuildData", "other.xcbuilddata"), 0o755))
+			}
+
+			prev := []string{analyzeFlagActivityLog, analyzeFlagDerivedData, analyzeFlagManifest, analyzeFlagBuildDB, analyzeFlagOutput, analyzeFlagDiagnostics}
+			prevNoSnapshot := analyzeFlagNoSnapshot
+			t.Cleanup(func() {
+				analyzeFlagActivityLog, analyzeFlagDerivedData, analyzeFlagManifest, analyzeFlagBuildDB, analyzeFlagOutput, analyzeFlagDiagnostics = prev[0], prev[1], prev[2], prev[3], prev[4], prev[5]
+				analyzeFlagNoSnapshot = prevNoSnapshot
+			})
+			analyzeFlagActivityLog, analyzeFlagDerivedData, analyzeFlagManifest, analyzeFlagBuildDB = logPath, "", "", ""
+			analyzeFlagOutput, analyzeFlagDiagnostics, analyzeFlagNoSnapshot = outputPretty, "off", true
+			if tc.buildDB {
+				analyzeFlagBuildDB = filepath.Join(t.TempDir(), "build.db")
+				require.NoError(t, os.WriteFile(analyzeFlagBuildDB, []byte("not a build.db"), 0o600))
+			}
+
+			var stdout, stderr bytes.Buffer
+			require.NoError(t, runAnalyze(context.Background(), &stdout, &stderr))
+
+			if tc.wantNote == "" {
+				assert.NotContains(t, stderr.String(), "partial report")
+			} else {
+				assert.Contains(t, stderr.String(), tc.wantNote)
+			}
+		})
+	}
+}
+
 type stringError string
 
 func (s stringError) Error() string { return string(s) }

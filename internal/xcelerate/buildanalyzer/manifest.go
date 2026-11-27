@@ -125,3 +125,13 @@ func buildDescriptionManifest(derivedData, hash string) string {
 func xcBuildDataDir(derivedData string) string {
 	return filepath.Join(derivedData, "Build", "Intermediates.noindex", "XCBuildData")
 }
+
+func hasBuildData(derivedData string) bool {
+	if derivedData == "" {
+		return false
+	}
+
+	info, err := os.Stat(xcBuildDataDir(derivedData))
+
+	return err == nil && info.IsDir()
+}

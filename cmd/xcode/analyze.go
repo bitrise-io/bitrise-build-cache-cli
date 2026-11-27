@@ -83,6 +83,7 @@ func runAnalyze(ctx context.Context, out, stderr io.Writer) error {
 	}
 
 	writeAnalyzeWarnings(stderr, warnings)
+	writePartialNote(stderr, report.Partial, analyzeFlagBuildDB != "")
 
 	switch analyzeFlagOutput {
 	case outputPretty:
@@ -110,6 +111,20 @@ func writeAnalyzeWarnings(stderr io.Writer, warnings []error) {
 
 		fmt.Fprintln(stderr, "analyze: "+w.Error())
 	}
+}
+
+// writePartialNote names the joins a partial Report skipped; from the CLI it is build-plan-missing, which skips the manifest.
+func writePartialNote(stderr io.Writer, partial buildanalyzer.PartialReason, buildDBGiven bool) {
+	if partial == "" {
+		return
+	}
+
+	skipped := "manifest and build.db"
+	if buildDBGiven {
+		skipped = "manifest"
+	}
+
+	fmt.Fprintf(stderr, "analyze: partial report (%s): %s not joined\n", partial, skipped)
 }
 
 func parseDiagnosticsFlag(flag string) (buildanalyzer.DiagMode, error) {
