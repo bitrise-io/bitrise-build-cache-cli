@@ -25,7 +25,6 @@ var (
 	analyzeFlagManifest     string
 	analyzeFlagBuildDB      string
 	analyzeFlagOutput       string
-	analyzeFlagDiagnostics  string
 	analyzeFlagSnapshotRoot string
 	analyzeFlagNoSnapshot   bool
 )
@@ -55,7 +54,6 @@ func init() {
 	analyzeCmd.Flags().StringVar(&analyzeFlagManifest, "manifest", "", "Optional path to a manifest.json for planned-task graph + dependency DAG. Auto-discovered when --derived-data is set.")
 	analyzeCmd.Flags().StringVar(&analyzeFlagBuildDB, "build-db", "", "Optional path to an llbuild build.db for execution-reason classification. Auto-discovered when --derived-data is set.")
 	analyzeCmd.Flags().StringVar(&analyzeFlagOutput, "output", outputJSON, "Output format: `json` (default), `pretty`, or `dot`.")
-	analyzeCmd.Flags().StringVar(&analyzeFlagDiagnostics, "diagnostics", string(buildanalyzer.DiagModeAuto), "Diagnostics source: `auto` (default), `dia`, `stderr`, or `off`. There is no `.dia` reader yet, so `auto` and `stderr` behave identically.")
 	analyzeCmd.Flags().StringVar(&analyzeFlagSnapshotRoot, "snapshot-root", "", "Override the build-analyzer snapshot store root (default: ~/.local/state/xcelerate/build-analyzer/snapshots, env BITRISE_BUILD_ANALYZER_SNAPSHOT_ROOT). The snapshots matching the log are picked from this root for the signature diff.")
 	analyzeCmd.Flags().BoolVar(&analyzeFlagNoSnapshot, "no-snapshot", false, "Force reading the live build.db even when a matching snapshot exists. Debugging switch for comparing current vs snapshot behavior.")
 }
@@ -66,16 +64,10 @@ func runAnalyze(ctx context.Context, out, stderr io.Writer) error {
 		return err
 	}
 
-	mode, err := parseDiagnosticsFlag(analyzeFlagDiagnostics)
-	if err != nil {
-		return err
-	}
-
 	report, warnings, err := buildanalyzer.Run(ctx, path, buildanalyzer.RunOptions{
 		DerivedDataPath:   analyzeFlagDerivedData,
 		ExplicitManifest:  analyzeFlagManifest,
 		ExplicitBuildDB:   analyzeFlagBuildDB,
-		DiagMode:          mode,
 		SnapshotStoreRoot: analyzeFlagSnapshotRoot,
 		DisableSnapshot:   analyzeFlagNoSnapshot,
 	})
@@ -128,23 +120,6 @@ func writePartialNote(stderr io.Writer, report buildanalyzer.Report) {
 	fmt.Fprintln(stderr, note)
 }
 
-func parseDiagnosticsFlag(flag string) (buildanalyzer.DiagMode, error) {
-	if flag == "" {
-		return buildanalyzer.DiagModeAuto, nil
-	}
-
-	mode := buildanalyzer.DiagMode(flag)
-	switch mode {
-	case buildanalyzer.DiagModeAuto,
-		buildanalyzer.DiagModeDia,
-		buildanalyzer.DiagModeStderr,
-		buildanalyzer.DiagModeOff:
-		return mode, nil
-	default:
-		return "", fmt.Errorf("unknown --diagnostics %q (want auto|dia|stderr|off)", flag)
-	}
-}
-
 // resolveAnalyzeLogPath enforces the "one of two flags required" contract
 // and prefers --xcactivitylog when both are set.
 func resolveAnalyzeLogPath(explicit, derivedData string) (string, error) {
@@ -194,13 +169,12 @@ func renderPretty(out io.Writer, report buildanalyzer.Report) error {
 	}
 
 	for _, task := range report.Tasks {
-		if _, err := fmt.Fprintf(out, "%s %s %10s  %s  %s  %s  %s%s\n",
+		if _, err := fmt.Fprintf(out, "%s %s %10s  %s  %s  %s%s\n",
 			rootCauseMarker(task.RootCause),
 			task.StartedAt.Format("15:04:05.000"),
 			task.Duration,
 			reasonLetter(task.ExecutionReason),
 			upstreamColumn(task),
-			diagnosticsIcon(task.Diagnostics),
 			truncate(task.Key, 160),
 			signatureChangeSuffix(task.SignatureChanged),
 		); err != nil {
@@ -216,15 +190,6 @@ func renderPretty(out io.Writer, report buildanalyzer.Report) error {
 		for _, errLine := range task.Errors {
 			if _, err := fmt.Fprintf(out, "    ! %s\n", errLine); err != nil {
 				return fmt.Errorf("write pretty error line: %w", err)
-			}
-		}
-
-		for _, d := range task.Diagnostics {
-			if _, err := fmt.Fprintf(out, "    %s %s:%d:%d  %s\n",
-				severityGlyph(d.Severity), d.File, d.Line, d.Column,
-				truncate(d.Message, 200),
-			); err != nil {
-				return fmt.Errorf("write pretty diagnostic line: %w", err)
 			}
 		}
 	}
@@ -268,52 +233,6 @@ func renderPrettyFileChanges(out io.Writer, changes []buildanalyzer.FileChange) 
 	}
 
 	return nil
-}
-
-// diagnosticsIcon surfaces a `[E/W/N]` column per task: `E` when any
-// error/fatal is attached, else `W` when a warning is present, else `N` when
-// a note is present, else `-`. The order matters — a failing task with both
-// warnings and errors reads as `E`.
-func diagnosticsIcon(diags []buildanalyzer.Diagnostic) string {
-	if len(diags) == 0 {
-		return "-"
-	}
-
-	var hasErr, hasWarn, hasNote bool
-	for _, d := range diags {
-		switch d.Severity {
-		case buildanalyzer.SeverityError, buildanalyzer.SeverityFatal:
-			hasErr = true
-		case buildanalyzer.SeverityWarning:
-			hasWarn = true
-		case buildanalyzer.SeverityNote:
-			hasNote = true
-		}
-	}
-
-	switch {
-	case hasErr:
-		return "E"
-	case hasWarn:
-		return "W"
-	case hasNote:
-		return "N"
-	default:
-		return "-"
-	}
-}
-
-func severityGlyph(sev buildanalyzer.Severity) string {
-	switch sev {
-	case buildanalyzer.SeverityError, buildanalyzer.SeverityFatal:
-		return "!"
-	case buildanalyzer.SeverityWarning:
-		return "~"
-	case buildanalyzer.SeverityNote:
-		return "i"
-	default:
-		return "?"
-	}
 }
 
 func formatTimestamp(s string) string {

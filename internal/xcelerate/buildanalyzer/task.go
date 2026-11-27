@@ -21,12 +21,10 @@ type Task struct {
 	// `tool` field when a Command match is found — that value is llbuild's
 	// internal tool label (`swift-driver-compilation`, `linker`, `shell`, …)
 	// and is more canonical than the signature prefix heuristic.
-	Tool          string        `json:"tool,omitempty"`
-	StartedAt     time.Time     `json:"startedAt"`
-	Duration      time.Duration `json:"duration"`
-	StdoutExcerpt string        `json:"stdoutExcerpt,omitempty"`
-	StderrExcerpt string        `json:"stderrExcerpt,omitempty"`
-	Errors        []string      `json:"errors,omitempty"`
+	Tool      string        `json:"tool,omitempty"`
+	StartedAt time.Time     `json:"startedAt"`
+	Duration  time.Duration `json:"duration"`
+	Errors    []string      `json:"errors,omitempty"`
 
 	// Planned is true when JoinManifest found a Command matching this Task's
 	// Key (via signature or description).
@@ -71,12 +69,6 @@ type Task struct {
 	// Empty when the task had no build.db row (cold rule, or no snapshot
 	// joined).
 	Signature string `json:"signature,omitempty"`
-
-	// Diagnostics are the structured compiler messages attached via
-	// AttachDiagnostics — stderr-extracted today, `.dia`-sourced once that
-	// reader ships. One record per `file:line:col: severity: message`
-	// header. Empty when the task emitted no recognizable diagnostics.
-	Diagnostics []Diagnostic `json:"diagnostics,omitempty"`
 
 	// UpstreamRanCount is the number of transitively-upstream Commands that
 	// also ran this build. Populated by Classify when a Snapshot with Deps is

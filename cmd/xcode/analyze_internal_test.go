@@ -109,24 +109,6 @@ func TestRunAnalyze_UnknownOutput_Error(t *testing.T) {
 		"got: %v", err)
 }
 
-func TestParseDiagnosticsFlag_DefaultsToAuto(t *testing.T) {
-	mode, err := parseDiagnosticsFlag("")
-	require.NoError(t, err)
-	assert.Equal(t, buildanalyzer.DiagModeAuto, mode)
-}
-
-func TestParseDiagnosticsFlag_Off(t *testing.T) {
-	mode, err := parseDiagnosticsFlag("off")
-	require.NoError(t, err)
-	assert.Equal(t, buildanalyzer.DiagModeOff, mode)
-}
-
-func TestParseDiagnosticsFlag_Unknown_Errors(t *testing.T) {
-	_, err := parseDiagnosticsFlag("yolo")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "unknown --diagnostics")
-}
-
 func TestWriteAnalyzeWarnings_PrefixesEachLine(t *testing.T) {
 	var buf bytes.Buffer
 
@@ -166,14 +148,14 @@ func TestRunAnalyze_NotesAPartialReportOnStderr(t *testing.T) {
 				require.NoError(t, os.MkdirAll(filepath.Join(dd, "Build", "Intermediates.noindex", "XCBuildData", "other.xcbuilddata"), 0o755))
 			}
 
-			prev := []string{analyzeFlagActivityLog, analyzeFlagDerivedData, analyzeFlagManifest, analyzeFlagBuildDB, analyzeFlagOutput, analyzeFlagDiagnostics}
+			prev := []string{analyzeFlagActivityLog, analyzeFlagDerivedData, analyzeFlagManifest, analyzeFlagBuildDB, analyzeFlagOutput}
 			prevNoSnapshot := analyzeFlagNoSnapshot
 			t.Cleanup(func() {
-				analyzeFlagActivityLog, analyzeFlagDerivedData, analyzeFlagManifest, analyzeFlagBuildDB, analyzeFlagOutput, analyzeFlagDiagnostics = prev[0], prev[1], prev[2], prev[3], prev[4], prev[5]
+				analyzeFlagActivityLog, analyzeFlagDerivedData, analyzeFlagManifest, analyzeFlagBuildDB, analyzeFlagOutput = prev[0], prev[1], prev[2], prev[3], prev[4]
 				analyzeFlagNoSnapshot = prevNoSnapshot
 			})
 			analyzeFlagActivityLog, analyzeFlagDerivedData, analyzeFlagManifest, analyzeFlagBuildDB = logPath, "", "", ""
-			analyzeFlagOutput, analyzeFlagDiagnostics, analyzeFlagNoSnapshot = outputPretty, "off", true
+			analyzeFlagOutput, analyzeFlagNoSnapshot = outputPretty, true
 			if tc.writeBuildDB != nil {
 				analyzeFlagBuildDB = filepath.Join(t.TempDir(), "build.db")
 				tc.writeBuildDB(t, analyzeFlagBuildDB)

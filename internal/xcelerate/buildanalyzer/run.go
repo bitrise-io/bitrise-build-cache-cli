@@ -9,7 +9,7 @@ import (
 	"strings"
 )
 
-// RunOptions bundles the inputs Run needs to orchestrate the four analyzer
+// RunOptions bundles the inputs Run needs to orchestrate the three analyzer
 // stages. A zero RunOptions auto-discovers everything via derived-data climb
 // from logPath.
 type RunOptions struct {
@@ -21,9 +21,6 @@ type RunOptions struct {
 	// ExplicitBuildDB short-circuits LocateBuildDB (and snapshot pick) when
 	// non-empty, and is classified against even on a partial Report.
 	ExplicitBuildDB string
-	// DiagMode selects the diagnostics source. Zero value (empty string) is
-	// coerced to DiagModeAuto to match the `xcode analyze` default.
-	DiagMode DiagMode
 	// SnapshotStoreRoot overrides DefaultSnapshotRoot. Empty = default.
 	SnapshotStoreRoot string
 	// DisableSnapshot forces the live-DB path even when a matching snapshot
@@ -40,12 +37,12 @@ type RunOptions struct {
 }
 
 // Run composes ReadReport → JoinManifest (best-effort) → Classify (best-effort)
-// → AttachDiagnostics (opts-gated) into a single call shared by the `xcode
-// analyze` CLI and the wrapper / wrapperless sidecar hooks. Honors ctx.Done()
-// between stages. Non-fatal errors from the manifest / classifier stages come
-// back through the returned Warnings slice so hooks can surface them to a
-// debug logger and the CLI can still print its stderr fallback strings
-// without changing user-visible output.
+// into a single call shared by the `xcode analyze` CLI and the wrapper /
+// wrapperless sidecar hooks. Honors ctx.Done() between stages. Non-fatal
+// errors from the manifest / classifier stages come back through the returned
+// Warnings slice so hooks can surface them to a debug logger and the CLI can
+// still print its stderr fallback strings without changing user-visible
+// output.
 func Run(ctx context.Context, logPath string, opts RunOptions) (Report, []error, error) {
 	if logPath == "" {
 		return Report{}, nil, errors.New("buildanalyzer.Run: logPath is required")
@@ -86,18 +83,8 @@ func Run(ctx context.Context, logPath string, opts RunOptions) (Report, []error,
 	}
 
 	warnings, err := joinBuildData(ctx, &report, derivedData, manifest, joinManifest, opts)
-	if err != nil {
-		return report, warnings, err
-	}
 
-	mode := opts.DiagMode
-	if mode == "" {
-		mode = DiagModeAuto
-	}
-
-	AttachDiagnostics(&report, derivedData, mode)
-
-	return report, warnings, nil
+	return report, warnings, err
 }
 
 // Private — stage wrappers that mirror the CLI's soft-fail semantics without

@@ -32,9 +32,7 @@ func TestRun_HappyPath_LogOnly_NoManifestOrDB(t *testing.T) {
 	}})
 	path := writeSynthLog(t, "run-happy.xcactivitylog", body)
 
-	report, warnings, err := buildanalyzer.Run(context.Background(), path, buildanalyzer.RunOptions{
-		DiagMode: buildanalyzer.DiagModeOff,
-	})
+	report, warnings, err := buildanalyzer.Run(context.Background(), path, buildanalyzer.RunOptions{})
 	require.NoError(t, err)
 	assert.Empty(t, warnings, "log-only standalone path produces no warnings")
 	require.Len(t, report.Tasks, 1)
@@ -58,7 +56,6 @@ func TestRun_LogOnlyDegrade_ManifestReadErrorIsWarning(t *testing.T) {
 	report, warnings, err := buildanalyzer.Run(context.Background(), path, buildanalyzer.RunOptions{
 		ExplicitManifest: filepath.Join(t.TempDir(), "missing-manifest.json"),
 		ExplicitBuildDB:  filepath.Join(t.TempDir(), "missing-build.db"),
-		DiagMode:         buildanalyzer.DiagModeOff,
 	})
 	require.NoError(t, err)
 	require.Len(t, report.Tasks, 1, "log-only output is preserved")
@@ -86,9 +83,7 @@ func TestRun_CtxCancelBetweenStages_PropagatesError(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	_, _, err := buildanalyzer.Run(ctx, path, buildanalyzer.RunOptions{
-		DiagMode: buildanalyzer.DiagModeOff,
-	})
+	_, _, err := buildanalyzer.Run(ctx, path, buildanalyzer.RunOptions{})
 	require.Error(t, err)
 	assert.ErrorIs(t, err, context.Canceled)
 }
@@ -124,25 +119,25 @@ func TestRun_PopulatesSchemeAndCommandFromOpts(t *testing.T) {
 	}{
 		{
 			name:        "scheme+command supplied overrides empty meta",
-			opts:        buildanalyzer.RunOptions{Scheme: "MyScheme", Command: "build [MyScheme / Debug]", DiagMode: buildanalyzer.DiagModeOff},
+			opts:        buildanalyzer.RunOptions{Scheme: "MyScheme", Command: "build [MyScheme / Debug]"},
 			wantScheme:  "MyScheme",
 			wantCommand: "build [MyScheme / Debug]",
 		},
 		{
 			name:        "scheme only",
-			opts:        buildanalyzer.RunOptions{Scheme: "MyScheme", DiagMode: buildanalyzer.DiagModeOff},
+			opts:        buildanalyzer.RunOptions{Scheme: "MyScheme"},
 			wantScheme:  "MyScheme",
 			wantCommand: "",
 		},
 		{
 			name:        "command only",
-			opts:        buildanalyzer.RunOptions{Command: "build", DiagMode: buildanalyzer.DiagModeOff},
+			opts:        buildanalyzer.RunOptions{Command: "build"},
 			wantScheme:  "",
 			wantCommand: "build",
 		},
 		{
 			name:        "neither set — fields stay empty, Title unchanged",
-			opts:        buildanalyzer.RunOptions{DiagMode: buildanalyzer.DiagModeOff},
+			opts:        buildanalyzer.RunOptions{},
 			wantScheme:  "",
 			wantCommand: "",
 		},
@@ -178,7 +173,6 @@ func TestRun_ClassifierBailIsWarning_NotFatal(t *testing.T) {
 	report, warnings, err := buildanalyzer.Run(context.Background(), path, buildanalyzer.RunOptions{
 		ExplicitBuildDB: bogusDB,
 		DisableSnapshot: true,
-		DiagMode:        buildanalyzer.DiagModeOff,
 	})
 	require.NoError(t, err)
 	assert.Len(t, report.Tasks, 1)
@@ -262,7 +256,6 @@ func TestRun_PlanAndPartialDecideTheJoins(t *testing.T) {
 			opts := buildanalyzer.RunOptions{
 				DerivedDataPath: dd,
 				DisableSnapshot: true,
-				DiagMode:        buildanalyzer.DiagModeOff,
 				Partial:         tc.partial,
 				FallbackPartial: tc.fallbackPartial,
 			}
