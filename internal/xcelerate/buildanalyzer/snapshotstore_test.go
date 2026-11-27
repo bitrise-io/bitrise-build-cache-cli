@@ -114,7 +114,7 @@ func TestSnapshotBuildDB_PruneOldest(t *testing.T) {
 }
 
 // TestListSnapshots_SortedByIterationDesc checks the returned slice is in the
-// order downstream callers (B.2 pick) expect: newest iteration first.
+// order downstream callers expect: newest iteration first.
 func TestListSnapshots_SortedByIterationDesc(t *testing.T) {
 	storeRoot := t.TempDir()
 	hex := "d3b07384d113edec49eaa6238ad5ff00"

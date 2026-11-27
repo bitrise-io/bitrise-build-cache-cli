@@ -17,7 +17,7 @@ import (
 	"time"
 )
 
-// ReadReport decompresses a .xcactivitylog and returns a v0 Report with one
+// ReadReport decompresses a .xcactivitylog and returns a Report with one
 // Task per IDEActivityLogCommandInvocationSection found in the log.
 func ReadReport(path string) (Report, error) {
 	f, err := os.Open(path)
@@ -102,10 +102,9 @@ const (
 )
 
 // AttachDiagnostics walks report.Tasks and populates Task.Diagnostics from the
-// sources selected by mode. derivedDataPath is reserved for the `.dia` reader
-// which has to resolve per-task .dia paths under `Build/Intermediates.noindex`;
-// v3 ships with that reader deferred so the argument is currently unused but
-// the signature is stable for the next phase. See docs/xcode-build-analyzer.md.
+// sources selected by mode. derivedDataPath is reserved for a `.dia` reader,
+// which would resolve per-task .dia paths under `Build/Intermediates.noindex`;
+// it is unused until one exists. See docs/xcode-build-analyzer.md.
 //
 // Idempotent: calling it a second time overwrites Diagnostics in place.
 func AttachDiagnostics(report *Report, derivedDataPath string, mode DiagMode) {
@@ -212,9 +211,8 @@ func JoinManifest(report *Report, manifest Manifest) {
 		task.Planned = true
 		task.ManifestKey = hit.manifestKey
 		task.Priority = hit.priority
-		// Override v0's first-word tool heuristic with the manifest's llbuild
-		// tool label — `linker`, `swift-driver-compilation`, `shell`, etc.
-		// The manifest value is canonical; v0's extractTool is a prefix hack.
+		// The manifest's llbuild tool label (`linker`, `shell`, …) is canonical;
+		// extractTool only guesses from the signature's first word.
 		task.Tool = hit.cmd.Tool
 		task.Inputs = hit.cmd.Inputs
 		task.Outputs = hit.cmd.Outputs
@@ -502,8 +500,8 @@ func extractSwiftSubEventTarget(taskKey string) string {
 
 // Private — SLF parse
 
-// commandInvocationClass is the one class name whose instances the v0
-// analyzer surfaces. Other sections (Preparation, BuildOperation, Target
+// commandInvocationClass is the one class name whose instances become
+// Tasks. Other sections (Preparation, BuildOperation, Target
 // dependency graph) are structurally the same SLF layout but carry no
 // executed-task payload — their commandDetail is a label, not a cmdline.
 const commandInvocationClass = "IDEActivityLogCommandInvocationSection"
@@ -526,8 +524,7 @@ const createBuildDescriptionDetail = "CreateBuildDescription"
 // IDECommandLineBuildLog or IDEActivityLogCommandInvocationSection).
 // Attachments and diagnostics are classRef to OTHER classes; those are not
 // section boundaries and get swallowed into the current buffer, where the
-// longest string still surfaces as commandDetail. A later schema-driven
-// walker is v1 scope.
+// longest string still surfaces as commandDetail.
 func parseReport(body []byte) (Report, error) {
 	rd, err := newSLFReader(body)
 	if err != nil {
@@ -675,8 +672,7 @@ func (s *parseState) flush() {
 
 // taskFromFields pulls the Task payload out of a buffered field window. The
 // window may include tokens from nested attachments; the lift is heuristic
-// (first-string→title, second→signature, first-double→started, …) and good
-// enough for v0.
+// (first-string→title, second→signature, first-double→started, …).
 func taskFromFields(fields []token) (Task, bool) {
 	var (
 		strs    []string
@@ -795,8 +791,8 @@ func extractTool(signature string) string {
 }
 
 // extractErrors pulls `error:` lines out of a commandDetail blob. Xcode
-// embeds compiler stderr verbatim in the emittedOutputText field, which v0
-// collapses into commandDetail via the longest-string heuristic.
+// embeds compiler stderr verbatim in the emittedOutputText field, which the
+// longest-string heuristic collapses into commandDetail.
 func extractErrors(blob string) []string {
 	if blob == "" {
 		return nil

@@ -2,7 +2,7 @@ package buildanalyzer
 
 // Severity is the compiler-diagnostic severity surfaced on Task.Diagnostics.
 // Values map 1:1 to clang / swiftc's "note", "warning", "error", "fatal"
-// labels (clang also emits "remark", folded under "note" for v3).
+// labels (clang also emits "remark", folded under "note").
 type Severity string
 
 const (
@@ -30,8 +30,8 @@ type FixIt struct {
 	Replacement string `json:"replacement,omitempty"`
 }
 
-// Diagnostic is one compiler-emitted message attached to a Task. v3 populates
-// it from two sources with equal shape so downstream consumers (pretty
+// Diagnostic is one compiler-emitted message attached to a Task, populated
+// from two sources with equal shape so downstream consumers (pretty
 // renderer, future BE push) don't branch on origin:
 //
 //   - stderr fallback: lifts `path:line:col: severity: message` from the

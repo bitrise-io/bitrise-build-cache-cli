@@ -8,7 +8,7 @@ import (
 )
 
 // RenderDot writes a Graphviz `digraph` representation of report to out.
-// Nodes: green=ran, grey=planned-not-ran. Tasks the v2 classifier marks
+// Nodes: green=ran, grey=planned-not-ran. Tasks the classifier marks
 // `ran-this-build` get a slightly bolder border so the warm path still reads
 // as skipped-cheap and the "actually re-ran" tasks pop.
 //
@@ -108,7 +108,7 @@ func dotFill(task Task) string {
 	return "#B4F8B4" // green — ran
 }
 
-// dotPenwidth bolds the border of tasks the v2 classifier marks
+// dotPenwidth bolds the border of tasks the classifier marks
 // `ran-this-build`, so the actually-executed path stands out against the
 // typically-dominant skipped-up-to-date background on warm builds.
 func dotPenwidth(task Task) string {

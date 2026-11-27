@@ -518,7 +518,7 @@ func TestJoinManifest_MatchesByDescription_OverridesTool_FillsIO(t *testing.T) {
 		Tasks: []buildanalyzer.Task{
 			{
 				Key:  "Ld /Foo normal arm64 (in target 'Foo' from project 'Foo')",
-				Tool: "Ld", // v0 first-word heuristic
+				Tool: "Ld", // first-word heuristic
 				Ran:  true,
 			},
 		},
@@ -541,7 +541,7 @@ func TestJoinManifest_MatchesByDescription_OverridesTool_FillsIO(t *testing.T) {
 	require.Len(t, report.Tasks, 1, "no planned-only tasks appended; the only descripted command matched")
 	assert.True(t, report.Tasks[0].Planned)
 	assert.True(t, report.Tasks[0].Ran)
-	assert.Equal(t, "linker", report.Tasks[0].Tool, "manifest tool wins over v0's first-word heuristic")
+	assert.Equal(t, "linker", report.Tasks[0].Tool, "manifest tool wins over the first-word heuristic")
 	assert.Equal(t, []string{"Foo.o"}, report.Tasks[0].Inputs)
 	assert.Equal(t, []string{"/Foo"}, report.Tasks[0].Outputs)
 }
@@ -812,7 +812,7 @@ func TestReadReport_RealSample(t *testing.T) {
 }
 
 // TestReadJoinClassify_EndToEnd chains Read → JoinManifest → Classify against
-// an in-memory fixture so the v2 pipeline is proven end-to-end without a real
+// an in-memory fixture so the whole pipeline is proven end-to-end without a real
 // DerivedData tree. The fixture pins one of each ExecutionReason bucket.
 func TestReadJoinClassify_EndToEnd(t *testing.T) {
 	// Report seeded as-if ReadReport returned three ran tasks (two match the

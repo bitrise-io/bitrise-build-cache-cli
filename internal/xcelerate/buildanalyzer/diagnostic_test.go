@@ -77,7 +77,7 @@ func TestAttachDiagnostics_Stderr_ForcesStderrExtraction(t *testing.T) {
 }
 
 func TestAttachDiagnostics_Dia_NoReader_SkipsSilently(t *testing.T) {
-	// `.dia` reader is deferred in v3 — the mode is accepted but produces
+	// There is no `.dia` reader yet — the mode is accepted but produces
 	// no diagnostics. Documented in docs/xcode-build-analyzer.md.
 	report := buildanalyzer.Report{
 		Tasks: []buildanalyzer.Task{{
@@ -88,7 +88,7 @@ func TestAttachDiagnostics_Dia_NoReader_SkipsSilently(t *testing.T) {
 	buildanalyzer.AttachDiagnostics(&report, "", buildanalyzer.DiagModeDia)
 
 	assert.Empty(t, report.Tasks[0].Diagnostics,
-		"dia mode is a no-op in v3; forcing it must NOT fall through to stderr")
+		"dia mode is a no-op; forcing it must NOT fall through to stderr")
 }
 
 func TestAttachDiagnostics_Idempotent(t *testing.T) {

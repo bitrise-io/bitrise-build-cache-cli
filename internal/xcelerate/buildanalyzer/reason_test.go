@@ -198,7 +198,7 @@ func itoaForTest(i int) string {
 	return string(buf[pos:])
 }
 
-// TestClassify_PriorSignatureDiff_DetectsChange verifies B.2's signature
+// TestClassify_PriorSignatureDiff_DetectsChange verifies the signature
 // change signal: a current rule with signature BB vs a prior rule with
 // signature AA under the same key sets SignatureChanged + PriorSignature.
 func TestClassify_PriorSignatureDiff_DetectsChange(t *testing.T) {
@@ -278,7 +278,7 @@ func TestClassify_PriorSignatureDiff_UnchangedKeepsFlags(t *testing.T) {
 }
 
 // TestClassify_NoPriorRulesPreservesSingleSnapshotBehavior ensures Classify
-// stays idempotent against the pre-B.2 shape when PriorRules is nil —
+// keeps the single-snapshot shape when PriorRules is nil —
 // SignatureChanged / PriorSignature never leak into the output, and
 // ExecutionReason mirrors the four-bucket contract.
 func TestClassify_NoPriorRulesPreservesSingleSnapshotBehavior(t *testing.T) {

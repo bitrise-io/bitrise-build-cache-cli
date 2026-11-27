@@ -1,14 +1,12 @@
 // Package buildanalyzer post-mortem reads Xcode build artifacts and reports
-// what ran. v0 reads only the gzipped .xcactivitylog and emits a flat list
-// of executed command sections. Phases v1+ fold in the llbuild manifest,
-// build.db signature diff, and clang .dia diagnostics — see
+// what ran: executed command sections from the gzipped .xcactivitylog, joined
+// with the llbuild manifest and build.db when present — see
 // docs/xcode-build-analyzer.md.
 package buildanalyzer
 
 import "time"
 
-// Task is a single IDEActivityLogCommandInvocationSection, trimmed to the
-// fields v0 can reliably lift from the log alone. v1 extends it with
+// Task is a single IDEActivityLogCommandInvocationSection, extended with
 // manifest-sourced Planned/Ran/Inputs/Outputs when a manifest join succeeds.
 type Task struct {
 	// Key is the section signature — the stable identifier Xcode and llbuild
@@ -19,7 +17,7 @@ type Task struct {
 	// clause (preparation / compute-graph sections).
 	Target string `json:"target,omitempty"`
 	// Tool is a best-effort first-word of the signature (`Ld`, `SwiftCompile`,
-	// `CompileC`, …). v1's JoinManifest overrides this with the manifest's
+	// `CompileC`, …). JoinManifest overrides this with the manifest's
 	// `tool` field when a Command match is found — that value is llbuild's
 	// internal tool label (`swift-driver-compilation`, `linker`, `shell`, …)
 	// and is more canonical than the signature prefix heuristic.
@@ -59,7 +57,7 @@ type Task struct {
 	// Dependency edges reference.
 	ManifestKey string `json:"manifestKey,omitempty"`
 
-	// ExecutionReason is populated by Classify (v2) from the build.db join.
+	// ExecutionReason is populated by Classify from the build.db join.
 	// Empty when no build.db was read; see ExecutionReason constants for the
 	// four buckets.
 	ExecutionReason ExecutionReason `json:"executionReason,omitempty"`
@@ -76,7 +74,7 @@ type Task struct {
 	// joined).
 	Signature string `json:"signature,omitempty"`
 
-	// Diagnostics are the structured compiler messages v3 attaches via
+	// Diagnostics are the structured compiler messages attached via
 	// AttachDiagnostics — stderr-extracted today, `.dia`-sourced once that
 	// reader ships. One record per `file:line:col: severity: message`
 	// header. Empty when the task emitted no recognizable diagnostics.
@@ -103,7 +101,7 @@ type Task struct {
 
 	// SignatureChanged is true when a prior snapshot held this rule with a
 	// different serialized rule Value than the current one. Only populated
-	// when Snapshot.PriorRules is present — B.2's signature-diff signal.
+	// when Snapshot.PriorRules is present.
 	// Lets the operator distinguish "ran because an input flipped" from
 	// "ran because something upstream re-ran".
 	SignatureChanged bool `json:"signatureChanged,omitempty"`
@@ -158,7 +156,7 @@ type BuildMeta struct {
 	BuildDescriptionHash string `json:"buildDescriptionHash,omitempty"`
 }
 
-// Dependency is a directed edge in the task graph, derived by v1 from the
+// Dependency is a directed edge in the task graph, derived from the
 // manifest commands' input/output file paths: when Command A lists file F as
 // an output and Command B lists F as an input, B depends on A and the join
 // emits `Dependency{From: A.Key, To: B.Key}`.
@@ -205,8 +203,8 @@ const (
 	PartialBuildPlanMissing PartialReason = "build-plan-missing"
 )
 
-// Report is the JSON shape rendered by `xcode analyze`. v0 fills Build +
-// Tasks from the xcactivitylog; v1's JoinManifest extends Tasks in place with
+// Report is the JSON shape rendered by `xcode analyze`. Build and Tasks come
+// from the xcactivitylog; JoinManifest extends Tasks in place with
 // Planned/Ran/Inputs/Outputs, appends planned-only Tasks (Ran=false), and
 // populates Dependencies.
 type Report struct {

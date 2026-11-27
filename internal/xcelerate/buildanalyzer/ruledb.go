@@ -17,7 +17,7 @@ import (
 // RuleResult is one joined row from `key_names` × `rule_results`.
 //
 // Field semantics discovered by inspecting a real Xcode 26 build.db on disk
-// (see docs/xcode-build-analyzer.md v2 notes):
+// (see the build.db section of docs/xcode-build-analyzer.md):
 //   - Key is the raw llbuild rule-key, which for commands is the manifest
 //     command name prefixed with a one-byte rule-kind tag — `C` for a
 //     Command rule, `N` for a Node (file / virtual node) rule. The reader
@@ -35,7 +35,7 @@ import (
 //     column is stored as SQLite INTEGER but the underlying bytes are the raw
 //     signature; we marshal to big-endian bytes so a hex string in the Task
 //     JSON renders consistently.
-//   - Value is the opaque llbuild rule-value blob; v2 does not interpret it.
+//   - Value is the opaque llbuild rule-value blob, not interpreted here.
 type RuleResult struct {
 	Key          string
 	Iteration    int64
@@ -50,7 +50,7 @@ type RuleResult struct {
 // the current build's monotonically-growing counter, used by Classify to split
 // ReasonRanThisBuild vs. ReasonSkippedUpToDate on the Xcode 26 schema where
 // `rule_results.built_at` turned out to be an iteration counter, not a
-// timestamp (see docs/xcode-build-analyzer.md v2 notes).
+// timestamp (see the build.db section of docs/xcode-build-analyzer.md).
 //
 // Deps is the per-rule upstream adjacency — for each rule key, the list of
 // rule keys it depends on. Xcode 26 does NOT ship a separate
@@ -72,8 +72,7 @@ type Snapshot struct {
 	// snapshot, when one is available (populated by ReadSnapshotPair /
 	// PickSnapshotForLog). Classify uses it to tell new-task from
 	// signature-changed on top of the single-snapshot buckets. Nil when no
-	// prior snapshot was found — the classifier preserves its pre-B.2
-	// behavior in that case.
+	// prior snapshot was found, leaving only the single-snapshot buckets.
 	PriorRules map[string]RuleResult
 }
 
@@ -83,7 +82,7 @@ type Snapshot struct {
 // `.xcbuilddata` sibling inside it — so we return
 // `<derivedData>/Build/Intermediates.noindex/XCBuildData/build.db` directly.
 // Empty + nil error signals "no DB to read against" (clean project or wrong
-// DerivedData path) so the CLI can soft-fall-back to v1 output.
+// DerivedData path) so the CLI can fall back to a report without execution reasons.
 func LocateBuildDB(derivedData string) (string, error) {
 	path := filepath.Join(derivedData, "Build", "Intermediates.noindex", "XCBuildData", "build.db")
 

@@ -17,11 +17,10 @@ const changeCauseKeysLimit = 10
 // observed in real Xcode manifests.
 const gateWalkHopCap = 3
 
-// ExecutionReason is the v2 bucket a task falls into once joined against the
-// build.db Snapshot. The six values extend the original four-bucket split
-// with B.2's `new-task` promotion and the follow-up `re-evaluated-cached`
-// branch introduced to tell "llbuild re-checked this rule" from "llbuild
-// actually invoked the command".
+// ExecutionReason is the bucket a task falls into once joined against the
+// build.db Snapshot. `new-task` needs a prior snapshot; `re-evaluated-cached`
+// tells "llbuild re-checked this rule" from "llbuild actually invoked the
+// command".
 type ExecutionReason string
 
 const (
@@ -49,9 +48,9 @@ const (
 	ReasonUnclassified ExecutionReason = "unclassified"
 	// ReasonNewTask — the task appears in the current snapshot but had no
 	// matching rule in the prior one. Populated only when Snapshot.PriorRules
-	// is available (B.2's historical path). Refines what would otherwise
-	// collapse into ReasonCold (no current row) or ReasonRanThisBuild (row
-	// matched but we didn't know it was brand-new).
+	// is available. Refines what would otherwise collapse into ReasonCold
+	// (no current row) or ReasonRanThisBuild (row matched but we didn't know
+	// it was brand-new).
 	ReasonNewTask ExecutionReason = "new-task"
 )
 

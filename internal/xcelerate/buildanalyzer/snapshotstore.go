@@ -174,8 +174,8 @@ func ListSnapshots(storeRoot, buildHex string) ([]SnapshotMeta, error) {
 
 // locateBuildHex returns the hex basename of the most-recently-modified
 // `*.xcbuilddata` directory under derivedData/XCBuildData. Mirrors the picker
-// LocateManifest uses so B.1 and the manifest join agree on which build we're
-// looking at when multiple xcbuilddata siblings coexist.
+// LocateManifest uses so snapshots and the manifest join agree on which build
+// we're looking at when multiple xcbuilddata siblings coexist.
 func locateBuildHex(derivedData string) (string, error) {
 	root := filepath.Join(derivedData, "Build", "Intermediates.noindex", "XCBuildData")
 
