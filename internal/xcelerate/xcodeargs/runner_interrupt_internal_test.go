@@ -3,10 +3,13 @@
 package xcodeargs
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"strconv"
 	"syscall"
 	"testing"
 	"time"
@@ -77,6 +80,81 @@ func TestStartWithInterruptForwarding_ForwardsTheSignalToTheCommand(t *testing.T
 	}
 
 	require.NoError(t, runInterruptChild(t), "the command must die from the forwarded SIGTERM while the wrapper survives it")
+}
+
+// A signal that lands after xcodebuild is reaped, while a descendant holds its output open, ends the wrapper.
+func TestRun_SignalWhileDrainingOutputEndsTheWrapper(t *testing.T) {
+	const holderPIDFile = "holder.pid"
+	handoff := os.Getenv(outputHandoffEnv)
+
+	switch os.Getenv(interruptChildEnv) {
+	case "xcodebuild":
+		holder := exec.CommandContext(context.Background(), "sleep", "30")
+		holder.Stdout = os.Stdout
+		if err := holder.Start(); err != nil {
+			os.Exit(3)
+		}
+		_ = os.WriteFile(filepath.Join(handoff, holderPIDFile), []byte(strconv.Itoa(holder.Process.Pid)), 0o600)
+		_ = os.WriteFile(filepath.Join(handoff, childPIDFile), []byte(strconv.Itoa(os.Getpid())), 0o600)
+		os.Exit(0)
+	case "1":
+		t.Setenv(interruptChildEnv, "xcodebuild")
+		runner := newChildRunner(&lineLog{})
+		runner.outputDrainTimeout = 10 * time.Second
+		go func() {
+			pidFile := filepath.Join(handoff, childPIDFile)
+			waitForFile(pidFile)
+			pid, _ := os.ReadFile(pidFile)
+			waitReaped(t, string(pid))
+			_ = syscall.Kill(os.Getpid(), syscall.SIGTERM)
+		}()
+		runner.Run(context.Background(), []string{"-test.run=^" + t.Name() + "$"})
+		os.Exit(0)
+	}
+
+	handoff = t.TempDir()
+	t.Setenv(outputHandoffEnv, handoff)
+	t.Cleanup(func() {
+		if pid, err := os.ReadFile(filepath.Join(handoff, holderPIDFile)); err == nil {
+			if n, err := strconv.Atoi(string(pid)); err == nil {
+				_ = syscall.Kill(n, syscall.SIGKILL)
+			}
+		}
+	})
+
+	start := time.Now()
+	requireKilledBySIGTERM(t, runInterruptChild(t))
+	assert.Less(t, time.Since(start), 5*time.Second, "the signal must end the wrapper before the drain timeout")
+}
+
+// Signals after the forwarded one are dropped while the command still runs.
+func TestStartWithInterruptForwarding_DropsLaterSignalsWhileTheCommandRuns(t *testing.T) {
+	if os.Getenv(interruptChildEnv) == "1" {
+		runner := &DefaultRunner{logger: log.NewLogger()}
+		cmd := exec.CommandContext(context.Background(), "sh", "-c", `trap "" TERM; echo ready; sleep 1`)
+		ready, err := cmd.StdoutPipe()
+		if err != nil {
+			os.Exit(3)
+		}
+		stop, err := runner.startWithInterruptForwarding(context.Background(), cmd)
+		if err != nil {
+			os.Exit(3)
+		}
+		if _, err := bufio.NewReader(ready).ReadString('\n'); err != nil {
+			os.Exit(3)
+		}
+
+		_ = syscall.Kill(os.Getpid(), syscall.SIGTERM)
+		time.Sleep(200 * time.Millisecond)
+		_ = syscall.Kill(os.Getpid(), syscall.SIGTERM)
+		if err := cmd.Wait(); err != nil {
+			os.Exit(4)
+		}
+		stop()
+		os.Exit(0)
+	}
+
+	require.NoError(t, runInterruptChild(t), "the wrapper must survive signals while the command runs")
 }
 
 // runInterruptChild re-executes the calling test in a child process with interruptChildEnv set.

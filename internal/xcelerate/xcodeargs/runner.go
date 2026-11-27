@@ -55,6 +55,8 @@ type DefaultRunner struct {
 // defaultOutputDrainTimeout bounds reading xcodebuild's output after it exits.
 const defaultOutputDrainTimeout = 5 * time.Second
 
+const shutdownGracePeriod = 15 * time.Second
+
 const maxLineSize = 10 * 1024 * 1024
 
 var casErrorLineRegex = regexp.MustCompile(`(?i)\bCAS error\b`)
@@ -192,38 +194,7 @@ func (runner *DefaultRunner) startWithInterruptForwarding(ctx context.Context, c
 	go func() {
 		defer close(done)
 
-		var code os.Signal
-		select {
-		case <-ctx.Done():
-			return
-		case code = <-sig:
-		}
-
-		// Shutdown signal with grace period of 15 seconds
-		shutdownCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-
-		go func() {
-			defer cancel()
-			select {
-			case <-ctx.Done():
-				return
-			case <-shutdownCtx.Done():
-			}
-
-			if errors.Is(shutdownCtx.Err(), context.DeadlineExceeded) {
-				runner.logger.Errorf("Graceful shutdown timed out... forcing exit.")
-				killErr := cmd.Process.Kill()
-				if killErr != nil {
-					runner.logger.Errorf("Failed to kill process: %+v", killErr)
-				}
-			}
-		}()
-
-		runner.logger.TInfof("Signalling xcodebuild to terminate with code: %s", code.String())
-		err := cmd.Process.Signal(code)
-		if err != nil && !errors.Is(err, os.ErrProcessDone) {
-			runner.logger.Errorf("Graceful shutdown failed: %+v", err)
-		}
+		runner.forwardSignals(ctx, cmd.Process, sig)
 	}()
 
 	return func() {
@@ -231,6 +202,76 @@ func (runner *DefaultRunner) startWithInterruptForwarding(ctx context.Context, c
 		cancelForward()
 		<-done
 	}, nil
+}
+
+// forwardSignals forwards the first signal to process, drops later ones while it lives, and re-raises one on the wrapper once it is reaped.
+func (runner *DefaultRunner) forwardSignals(ctx context.Context, process *os.Process, sig chan os.Signal) {
+	forwarded := false
+	for {
+		code, ok := nextSignal(ctx, sig)
+		if !ok {
+			return
+		}
+
+		probe := code
+		if forwarded {
+			probe = syscall.Signal(0)
+		}
+
+		err := process.Signal(probe)
+		if errors.Is(err, os.ErrProcessDone) {
+			signal.Stop(sig)
+			if s, ok := code.(syscall.Signal); ok {
+				_ = syscall.Kill(os.Getpid(), s)
+			}
+
+			return
+		}
+
+		if forwarded {
+			continue
+		}
+		forwarded = true
+
+		runner.logger.TInfof("Signalling xcodebuild to terminate with code: %s", code.String())
+		if err != nil {
+			runner.logger.Errorf("Graceful shutdown failed: %+v", err)
+		}
+
+		go runner.killAfterGracePeriod(ctx, process)
+	}
+}
+
+// nextSignal prefers a pending signal over cancellation, so one caught while stop runs still ends the wrapper.
+func nextSignal(ctx context.Context, sig <-chan os.Signal) (os.Signal, bool) {
+	select {
+	case code := <-sig:
+		return code, true
+	case <-ctx.Done():
+	}
+
+	select {
+	case code := <-sig:
+		return code, true
+	default:
+		return nil, false
+	}
+}
+
+func (runner *DefaultRunner) killAfterGracePeriod(ctx context.Context, process *os.Process) {
+	grace := time.NewTimer(shutdownGracePeriod)
+	defer grace.Stop()
+
+	select {
+	case <-ctx.Done():
+		return
+	case <-grace.C:
+	}
+
+	runner.logger.Errorf("Graceful shutdown timed out... forcing exit.")
+	if err := process.Kill(); err != nil {
+		runner.logger.Errorf("Failed to kill process: %+v", err)
+	}
 }
 
 func (runner *DefaultRunner) determineXcodeVersionAndBuildNumber(ctx context.Context, xcodebuild string, runStats *RunStats) error {
