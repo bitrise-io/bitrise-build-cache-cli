@@ -20,7 +20,7 @@
       "ran": true,
       "inputs": ["/src/App.swift"],
       "outputs": ["/dd/App.o"],
-      "args": ["swiftc", "-c", "/src/App.swift"],
+      "args": ["swiftc", "-c", "/src/App.swift", "API_TOKEN=s3cr3t"],
       "priority": 3,
       "manifestKey": "P0:target-MyApp:CompileSwift",
       "executionReason": "ran-this-build",

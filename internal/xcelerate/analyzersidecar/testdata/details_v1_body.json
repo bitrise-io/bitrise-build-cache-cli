@@ -31,7 +31,8 @@
         "args": [
           "swiftc",
           "-c",
-          "/src/App.swift"
+          "/src/App.swift",
+          "API_TOKEN=[REDACTED]"
         ],
         "priority": 3,
         "manifestKey": "P0:target-MyApp:CompileSwift",
