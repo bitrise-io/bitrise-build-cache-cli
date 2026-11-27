@@ -57,8 +57,13 @@ func TestKeyValueRedactor_MasksURLUserinfo(t *testing.T) {
 			"https://user:p@ss@host/x",
 			"https://github.com/org/repo.git",
 			"git@github.com:org/repo.git",
+			"https://x-access-token:ghp_x@github.com/o/r.git?ref=main",
+			"https://x-access-token:QUJDREVG=@github.com/o/r",
 		},
-		Errors: []string{"fatal: unable to access 'https://oauth2:glpat-1@gitlab.com/org/repo.git/': 403"},
+		Errors: []string{
+			"fatal: unable to access 'https://oauth2:glpat-1@gitlab.com/org/repo.git/': 403",
+			"clone https://x-access-token:QUJDREVG=@github.com/o/r failed",
+		},
 	}}}
 
 	got := keyValueRedactor{}.Redact(rep)
@@ -69,8 +74,13 @@ func TestKeyValueRedactor_MasksURLUserinfo(t *testing.T) {
 		"https://[REDACTED]@host/x",
 		"https://github.com/org/repo.git",
 		"git@github.com:org/repo.git",
+		"https://[REDACTED]@github.com/o/r.git?ref=main",
+		"https://[REDACTED]@github.com/o/r",
 	}, got.Tasks[0].Args)
-	assert.Equal(t, []string{"fatal: unable to access 'https://[REDACTED]@gitlab.com/org/repo.git/': 403"}, got.Tasks[0].Errors)
+	assert.Equal(t, []string{
+		"fatal: unable to access 'https://[REDACTED]@gitlab.com/org/repo.git/': 403",
+		"clone https://[REDACTED]@github.com/o/r failed",
+	}, got.Tasks[0].Errors)
 }
 
 func TestKeyValueRedactor_LeavesTheInputIntact(t *testing.T) {

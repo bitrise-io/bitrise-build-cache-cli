@@ -60,6 +60,7 @@ func redactEach(values []string, redact func(string) string) []string {
 
 // redactArg masks a secret-keyed argument's VALUE in full, spaces included, and redacts any other argument as text.
 func redactArg(arg string) string {
+	arg = maskURLUserinfo(arg)
 	if masked, ok := maskPair(arg); ok {
 		return masked
 	}
@@ -68,12 +69,15 @@ func redactArg(arg string) string {
 }
 
 func redactText(text string) string {
-	text = keyValueInText.ReplaceAllStringFunc(text, func(pair string) string {
+	return keyValueInText.ReplaceAllStringFunc(maskURLUserinfo(text), func(pair string) string {
 		masked, _ := maskPair(pair)
 
 		return masked
 	})
+}
 
+// maskURLUserinfo runs before KEY=VALUE masking, which would otherwise keep a URL's userinfo as part of the key.
+func maskURLUserinfo(text string) string {
 	return urlUserinfo.ReplaceAllString(text, "${1}"+redactedValue+"@")
 }
 
