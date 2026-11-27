@@ -307,9 +307,8 @@ func TestProducer_NotBeforeSkipsAPreviousBuildsLog(t *testing.T) {
 		{name: "newest log predates the run", offset: time.Second},
 		{name: "newest log sealed just before the run", offset: 300 * time.Millisecond},
 		{name: "newest log written during the run", offset: -time.Second, wantRuns: 1},
-		{name: "whole-second mtime predates the run", coarse: true, offset: 2 * time.Second},
+		{name: "whole-second mtime predates the run", coarse: true, offset: time.Second},
 		{name: "whole-second mtime of a log sealed in the run's second", coarse: true, offset: 700 * time.Millisecond, wantRuns: 1},
-		{name: "2 s mtime of a log sealed in the run's 2 s", coarse: true, offset: 1500 * time.Millisecond, wantRuns: 1},
 	}
 
 	for _, tc := range tests {
@@ -318,7 +317,7 @@ func TestProducer_NotBeforeSkipsAPreviousBuildsLog(t *testing.T) {
 			producer, p := newTestProducer(t, run.run)
 			dd := t.TempDir()
 			logs := writeLogs(t, dd, "previous.xcactivitylog")
-			stamp := time.Now().Add(-time.Hour).Truncate(2 * time.Second)
+			stamp := time.Now().Add(-time.Hour).Truncate(time.Second)
 			if !tc.coarse {
 				stamp = stamp.Add(500 * time.Millisecond)
 			}

@@ -29,7 +29,7 @@ type Job struct {
 	// LogPath is the build's xcactivitylog; empty picks the newest one under DerivedData.
 	LogPath     string
 	DerivedData string
-	// NotBefore skips the job when LogPath is empty and the newest log is older, to the second for a whole-second mtime.
+	// NotBefore skips the job when LogPath is empty and the newest log predates it.
 	NotBefore time.Time
 	Scheme    string
 	Command   string
@@ -244,10 +244,10 @@ func newerManifest(derivedData string, logModTime time.Time) bool {
 	return err == nil && modifiedAfter(manifest, logModTime)
 }
 
-// predates compares a whole-second mtime, as HFS+ and FAT (2 s) stamp, at 2 s resolution: the log may have been sealed in notBefore's 2 s.
+// predates compares a whole-second mtime, as HFS+ stamps, against notBefore's second, and any other mtime exactly.
 func predates(mtime, notBefore time.Time) bool {
 	if mtime.Nanosecond() == 0 {
-		notBefore = notBefore.Truncate(2 * time.Second)
+		notBefore = notBefore.Truncate(time.Second)
 	}
 
 	return mtime.Before(notBefore)
