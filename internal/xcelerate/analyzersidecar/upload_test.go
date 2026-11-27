@@ -8,18 +8,17 @@ import (
 	"errors"
 	"io"
 	"os"
-	"path/filepath"
 	"testing"
 	"time"
 
+	utilsMocks "github.com/bitrise-io/go-utils/v2/mocks"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/paths"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/buildanalyzer"
 )
-
-const uploadTestDay = "2026-11-25"
 
 func uploadTestReport() buildanalyzer.Report {
 	return buildanalyzer.Report{
@@ -28,8 +27,12 @@ func uploadTestReport() buildanalyzer.Report {
 	}
 }
 
-func fixedDayWriter(p paths.Paths) *Writer {
-	return &Writer{Paths: p, Clock: func() time.Time { return time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC) }}
+func uploadTestLogger() *utilsMocks.Logger {
+	logger := &utilsMocks.Logger{}
+	logger.On("Infof", mock.Anything, mock.Anything).Return()
+	logger.On("Warnf", mock.Anything, mock.Anything, mock.Anything).Return()
+
+	return logger
 }
 
 // capturingPutter drains each reader it is handed, the way the real client does.
@@ -50,78 +53,41 @@ func capturingPutter(err error) (*detailsPutterMock, *[]byte) {
 	return putter, &sent
 }
 
-func TestUploadingWriter_UploadsTheSidecarFileBytes(t *testing.T) {
-	p := paths.FromHome(t.TempDir())
+func reportRunFn(rep buildanalyzer.Report) func(context.Context, string, buildanalyzer.RunOptions) (buildanalyzer.Report, []error, error) {
+	return func(context.Context, string, buildanalyzer.RunOptions) (buildanalyzer.Report, []error, error) {
+		return rep, nil, nil
+	}
+}
+
+func TestUploader_SendsTheReport(t *testing.T) {
 	putter, sent := capturingPutter(nil)
-	w := &UploadingWriter{Sidecar: fixedDayWriter(p), Client: putter}
+	logger := uploadTestLogger()
+	u := NewUploader(putter, logger)
 
-	require.NoError(t, w.Write(context.Background(), "inv-1", uploadTestReport()))
+	u.Upload(context.Background(), "inv-1", uploadTestReport())
 
-	onDisk, err := os.ReadFile(p.AnalyzerSidecarFile(uploadTestDay, "inv-1"))
-	require.NoError(t, err)
-	assert.Equal(t, string(onDisk), string(*sent))
 	require.Len(t, putter.PutInvocationDetailsCalls(), 1)
 	assert.Equal(t, "inv-1", putter.PutInvocationDetailsCalls()[0].InvocationID)
-}
-
-func TestUploadingWriter_SidecarFailureStreamsTheReport(t *testing.T) {
-	sidecarErr := errors.New("disk full")
-	sidecar := &sidecarFileWriterMock{
-		WriteFileFunc: func(context.Context, string, buildanalyzer.Report) (string, error) { return "", sidecarErr },
-	}
-	putter, sent := capturingPutter(nil)
-	w := &UploadingWriter{Sidecar: sidecar, Client: putter}
-
-	err := w.Write(context.Background(), "inv-1", uploadTestReport())
-
-	require.ErrorIs(t, err, sidecarErr)
-	want, marshalErr := json.Marshal(uploadTestReport())
-	require.NoError(t, marshalErr)
+	want, err := json.Marshal(uploadTestReport())
+	require.NoError(t, err)
 	assert.JSONEq(t, string(want), string(*sent))
+	logger.AssertCalled(t, "Infof", "Invocation details uploaded id=%s", "inv-1")
+	logger.AssertNotCalled(t, "Warnf", mock.Anything, mock.Anything, mock.Anything)
 }
 
-func TestUploadingWriter_UnreadableSidecarStreamsTheReport(t *testing.T) {
-	sidecar := &sidecarFileWriterMock{
-		WriteFileFunc: func(context.Context, string, buildanalyzer.Report) (string, error) {
-			return filepath.Join(t.TempDir(), "gone.analyzer.json"), nil
-		},
-	}
-	putter, sent := capturingPutter(nil)
-	w := &UploadingWriter{Sidecar: sidecar, Client: putter}
+func TestUploader_FailureIsAWarning(t *testing.T) {
+	uploadErr := errors.New("HTTP 404")
+	putter, _ := capturingPutter(uploadErr)
+	logger := uploadTestLogger()
+	u := NewUploader(putter, logger)
 
-	require.NoError(t, w.Write(context.Background(), "inv-1", uploadTestReport()))
+	u.Upload(context.Background(), "inv-1", uploadTestReport())
 
-	assert.Contains(t, string(*sent), "Build Foo")
+	logger.AssertCalled(t, "Warnf", "Invocation details upload failed id=%s: %v", "inv-1", uploadErr)
+	logger.AssertNotCalled(t, "Infof", mock.Anything, mock.Anything)
 }
 
-func TestUploadingWriter_StreamedEncoderStopsWhenClientReturnsEarly(t *testing.T) {
-	putErr := errors.New("refused before reading")
-	sidecar := &sidecarFileWriterMock{
-		WriteFileFunc: func(context.Context, string, buildanalyzer.Report) (string, error) { return "", nil },
-	}
-	putter := &detailsPutterMock{
-		PutInvocationDetailsFunc: func(context.Context, string, io.Reader) error { return putErr },
-	}
-	w := &UploadingWriter{Sidecar: sidecar, Client: putter}
-
-	done := make(chan error, 1)
-	go func() { done <- w.Write(context.Background(), "inv-1", uploadTestReport()) }()
-
-	select {
-	case err := <-done:
-		require.ErrorIs(t, err, putErr)
-	case <-time.After(5 * time.Second):
-		t.Fatal("Write blocked on the encoder goroutine")
-	}
-}
-
-func TestUploadingWriter_UploadHasItsOwnDeadline(t *testing.T) {
-	sidecarPath := filepath.Join(t.TempDir(), "inv-1.analyzer.json")
-	require.NoError(t, os.WriteFile(sidecarPath, []byte(`{}`), 0o600))
-	sidecar := &sidecarFileWriterMock{
-		WriteFileFunc: func(context.Context, string, buildanalyzer.Report) (string, error) { return sidecarPath, nil },
-	}
-
+func TestUploader_UploadHasItsOwnDeadline(t *testing.T) {
 	var (
 		uploadErr      error
 		uploadDeadline time.Time
@@ -134,51 +100,28 @@ func TestUploadingWriter_UploadHasItsOwnDeadline(t *testing.T) {
 			return nil
 		},
 	}
-	w := &UploadingWriter{Sidecar: sidecar, Client: putter}
+	u := NewUploader(putter, uploadTestLogger())
 
 	exhausted, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
 	defer cancel()
 
 	start := time.Now()
-	require.NoError(t, w.Write(exhausted, "inv-1", uploadTestReport()))
+	u.Upload(exhausted, "inv-1", uploadTestReport())
 
 	require.NoError(t, uploadErr, "a parse that used up the caller's deadline must not starve the upload")
 	assert.WithinRange(t, uploadDeadline, start.Add(detailsUploadTimeout), time.Now().Add(detailsUploadTimeout))
 }
 
-func TestUploadingWriter_UploadErrorStillWritesSidecar(t *testing.T) {
-	p := paths.FromHome(t.TempDir())
-	uploadErr := errors.New("HTTP 404")
-	putter, _ := capturingPutter(uploadErr)
-	w := &UploadingWriter{Sidecar: fixedDayWriter(p), Client: putter}
+func TestProducer_SidecarFailureStillUploads(t *testing.T) {
+	producer, _ := newTestProducer(t, reportRunFn(uploadTestReport()))
+	notADir := t.TempDir() + "/home"
+	require.NoError(t, os.WriteFile(notADir, nil, 0o600))
+	producer.Writer.Paths = paths.FromHome(notADir)
+	putter, _ := capturingPutter(nil)
+	producer.Uploader = NewUploader(putter, uploadTestLogger())
+	logs := writeLogs(t, t.TempDir(), "only.xcactivitylog")
 
-	err := w.Write(context.Background(), "inv-1", uploadTestReport())
+	spawnAndWait(t, producer, Job{InvocationID: "inv-1", LogPath: logs[0]})
 
-	require.ErrorIs(t, err, uploadErr)
-	assert.FileExists(t, p.AnalyzerSidecarFile(uploadTestDay, "inv-1"))
-}
-
-func TestUploadingWriter_BothErrorsJoined(t *testing.T) {
-	sidecarErr := errors.New("disk full")
-	uploadErr := errors.New("HTTP 500")
-	sidecar := &sidecarFileWriterMock{
-		WriteFileFunc: func(context.Context, string, buildanalyzer.Report) (string, error) { return "", sidecarErr },
-	}
-	putter, _ := capturingPutter(uploadErr)
-	w := &UploadingWriter{Sidecar: sidecar, Client: putter}
-
-	err := w.Write(context.Background(), "inv-1", uploadTestReport())
-
-	require.ErrorIs(t, err, sidecarErr)
-	require.ErrorIs(t, err, uploadErr)
-}
-
-func TestUploadingWriter_NilClientOnlyWritesSidecar(t *testing.T) {
-	p := paths.FromHome(t.TempDir())
-	w := NewUploadingWriter(p, nil, nil)
-	w.Sidecar = fixedDayWriter(p)
-
-	require.NoError(t, w.Write(context.Background(), "inv-1", uploadTestReport()))
-
-	assert.FileExists(t, p.AnalyzerSidecarFile(uploadTestDay, "inv-1"))
+	require.Len(t, putter.PutInvocationDetailsCalls(), 1)
 }

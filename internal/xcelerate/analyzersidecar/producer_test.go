@@ -382,7 +382,7 @@ func TestProducer_UploadsAPartialReportAsIs(t *testing.T) {
 		return buildanalyzer.Report{Partial: buildanalyzer.PartialNewerBuildData, Unjoined: []string{"build.db"}}, nil, nil
 	})
 	putter, sent := capturingPutter(nil)
-	producer.Writer = &UploadingWriter{Sidecar: fixedDayWriter(p), Client: putter}
+	producer.Uploader = NewUploader(putter, uploadTestLogger())
 	logs := writeLogs(t, t.TempDir(), "only.xcactivitylog")
 
 	spawnAndWait(t, producer, Job{InvocationID: "inv-partial", LogPath: logs[0]})
@@ -390,7 +390,7 @@ func TestProducer_UploadsAPartialReportAsIs(t *testing.T) {
 	require.Len(t, putter.PutInvocationDetailsCalls(), 1)
 	assert.Equal(t, "inv-partial", putter.PutInvocationDetailsCalls()[0].InvocationID)
 	assert.Equal(t, buildanalyzer.PartialNewerBuildData, readSidecar(t, p, "inv-partial").Partial)
-	assert.Contains(t, string(*sent), `"partial": "newer-build-data"`)
+	assert.Contains(t, string(*sent), `"partial":"newer-build-data"`)
 }
 
 func TestProducer_WaitCoversEveryInFlightJob(t *testing.T) {

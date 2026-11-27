@@ -6,7 +6,6 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"sync/atomic"
 	"testing"
 
@@ -36,15 +35,6 @@ func countingDetailsClient(t *testing.T) (*analytics.Client, *atomic.Int32) {
 	return client, &hits
 }
 
-func sidecarFilesFor(t *testing.T, p paths.Paths, invocationID string) []string {
-	t.Helper()
-
-	matches, err := filepath.Glob(p.AnalyzerSidecarFile("*", invocationID))
-	require.NoError(t, err)
-
-	return matches
-}
-
 func TestNewAnalyzerSidecarProducer_uploadsOnlyWhenGateOnAndClientSet(t *testing.T) {
 	cases := map[string]struct {
 		uploadEnabled bool
@@ -63,15 +53,13 @@ func TestNewAnalyzerSidecarProducer_uploadsOnlyWhenGateOnAndClientSet(t *testing
 			if !tc.withClient {
 				client = nil
 			}
-			p := paths.FromHome(t.TempDir())
+			producer := newAnalyzerSidecarProducer(paths.FromHome(t.TempDir()), bundleTestLogger, client, tc.uploadEnabled)
+			if producer.Uploader != nil {
+				producer.Uploader.Upload(context.Background(), "inv-1", buildanalyzer.Report{})
+			}
 
-			producer := newAnalyzerSidecarProducer(p, bundleTestLogger, client, tc.uploadEnabled)
-			require.NoError(t, producer.Writer.Write(context.Background(), "inv-1", buildanalyzer.Report{}))
-
-			_, uploading := producer.Writer.(*analyzersidecar.UploadingWriter)
-			assert.Equal(t, tc.wantUploading, uploading)
+			assert.Equal(t, tc.wantUploading, producer.Uploader != nil)
 			assert.Equal(t, tc.wantRequests, hits.Load())
-			assert.Len(t, sidecarFilesFor(t, p, "inv-1"), 1, "sidecar is written regardless of the gate")
 		})
 	}
 }
@@ -98,9 +86,8 @@ func TestXcodebuildRunner_resolveAnalyzerSidecar_uploadsOnlyWhenGateOn(t *testin
 
 			producer, ok := c.resolveAnalyzerSidecar().(*analyzersidecar.Producer)
 			require.True(t, ok)
-			_, uploading := producer.Writer.(*analyzersidecar.UploadingWriter)
 
-			assert.Equal(t, tc.want, uploading)
+			assert.Equal(t, tc.want, producer.Uploader != nil)
 		})
 	}
 }

@@ -659,11 +659,11 @@ func (c *XcodebuildRunner) resolveAnalyzerSidecar() analyzerSidecarProducer {
 	return newAnalyzerSidecarProducer(p, c.Logger, client, uploadEnabled)
 }
 
-// newAnalyzerSidecarProducer keeps a nil *analytics.Client from reaching UploadingWriter as a non-nil interface.
+// newAnalyzerSidecarProducer keeps a nil *analytics.Client from reaching the Uploader as a non-nil interface.
 func newAnalyzerSidecarProducer(p paths.Paths, logger log.Logger, client *analytics.Client, uploadEnabled bool) *analyzersidecar.Producer {
 	producer := analyzersidecar.NewProducer(p, logger)
 	if uploadEnabled && client != nil {
-		producer.Writer = analyzersidecar.NewUploadingWriter(p, logger, client)
+		producer.Uploader = analyzersidecar.NewUploader(client, logger)
 	}
 
 	return producer

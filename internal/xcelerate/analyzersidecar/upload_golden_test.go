@@ -17,7 +17,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/paths"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/analytics"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/analyzersidecar"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/buildanalyzer"
@@ -56,8 +55,7 @@ func TestUploadingWriter_GoldenV1Body(t *testing.T) {
 			rep := readGoldenReport(t, tc.report)
 			rep.Unjoined = tc.unjoined
 
-			w := analyzersidecar.NewUploadingWriter(paths.FromHome(t.TempDir()), nil, client)
-			require.NoError(t, w.Write(context.Background(), "inv-golden", rep))
+			analyzersidecar.NewUploader(client, log.NewLogger()).Upload(context.Background(), "inv-golden", rep)
 
 			require.Len(t, bodies, 1)
 			assert.Equal(t, "1", headers.Get("Version"))
