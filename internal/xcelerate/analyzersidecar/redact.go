@@ -23,10 +23,8 @@ var sensitiveKeySubstrings = []string{ //nolint:gochecknoglobals
 	"CREDENTIAL",
 }
 
-// sensitiveKeyExceptions match sensitiveKeySubstrings but carry no secret.
-var sensitiveKeyExceptions = map[string]struct{}{ //nolint:gochecknoglobals
-	"BITRISE_SECRET_ENV_KEY_LIST": {},
-}
+// secretEnvKeyList matches sensitiveKeySubstrings but holds env names, not their values.
+const secretEnvKeyList = "BITRISE_SECRET_ENV_KEY_LIST"
 
 var keyValueInText = regexp.MustCompile(`[^\s=]+=\S+`)
 
@@ -89,7 +87,7 @@ func maskPair(pair string) (string, bool) {
 }
 
 func sensitiveKey(key string) bool {
-	if _, excepted := sensitiveKeyExceptions[key]; excepted {
+	if key == secretEnvKeyList {
 		return false
 	}
 
