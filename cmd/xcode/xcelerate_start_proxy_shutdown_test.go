@@ -100,7 +100,7 @@ func TestAwaitProxyShutdown_SweepOverrunSkipsSidecarWait(t *testing.T) {
 	require.Zero(t, sidecars.calls.Load())
 }
 
-func TestAwaitProxyShutdown_TimeSpentBeforeTheCallCountsAgainstTheBudget(t *testing.T) {
+func TestAwaitProxyShutdown_PassedDeadlineReturnsWithoutWaiting(t *testing.T) {
 	sidecars := &gatedWaiter{release: make(chan struct{})}
 
 	returned := runAwaitProxyShutdown(make(chan struct{}), sidecars, -time.Millisecond)
