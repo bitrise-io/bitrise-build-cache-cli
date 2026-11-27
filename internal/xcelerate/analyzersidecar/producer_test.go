@@ -149,7 +149,7 @@ func TestProducer_WritesSidecarForNewestLog(t *testing.T) {
 	assert.Equal(t, "build [MyScheme]", rep.Build.Command)
 }
 
-func TestProducer_SupersededLogIsLogOnly(t *testing.T) {
+func TestProducer_SupersededLogIsPartial(t *testing.T) {
 	run := &fakeRun{}
 	producer, _ := newTestProducer(t, run.run)
 	logs := writeLogs(t, t.TempDir(), "build-a.xcactivitylog", "build-b.xcactivitylog")
@@ -159,10 +159,10 @@ func TestProducer_SupersededLogIsLogOnly(t *testing.T) {
 	calls := run.recorded()
 	require.Len(t, calls, 1)
 	assert.Equal(t, logs[0], calls[0].logPath, "build A keeps its own log")
-	assert.Equal(t, buildanalyzer.PartialNewerBuildData, calls[0].opts.Partial, "build B's manifest and build.db must not be joined")
+	assert.Equal(t, buildanalyzer.PartialNewerBuildData, calls[0].opts.Partial, "build B's build.db must not be joined")
 }
 
-func TestProducer_NewerBuildDataMakesRunLogOnly(t *testing.T) {
+func TestProducer_NewerBuildDataMakesRunPartial(t *testing.T) {
 	tests := []struct {
 		name         string
 		manifestAge  time.Duration
@@ -196,18 +196,20 @@ func TestProducer_NewerBuildDataMakesRunLogOnly(t *testing.T) {
 	}
 }
 
-func TestProducer_NewerManifestWritesLogOnlySidecar(t *testing.T) {
+func TestProducer_PartialSidecarKeepsOnlyItsOwnPlan(t *testing.T) {
 	sample, err := os.ReadFile(filepath.Join("..", "..", "xcactivitylog", "testdata", "sample.xcactivitylog"))
 	require.NoError(t, err)
 	t.Setenv(buildanalyzer.EnvSnapshotRoot, t.TempDir())
 
 	tests := []struct {
 		name        string
-		manifestAge time.Duration
-		wantPartial bool
+		ownPlan     bool
+		dbAge       time.Duration
+		wantPartial buildanalyzer.PartialReason
 	}{
-		{name: "manifest before the log", manifestAge: -time.Second},
-		{name: "manifest after the log", manifestAge: time.Second, wantPartial: true},
+		{name: "own plan", ownPlan: true, dbAge: -time.Second},
+		{name: "own plan, newer build.db", ownPlan: true, dbAge: time.Minute, wantPartial: buildanalyzer.PartialNewerBuildData},
+		{name: "own plan missing", dbAge: -time.Second, wantPartial: buildanalyzer.PartialBuildPlanMissing},
 	}
 
 	for _, tc := range tests {
@@ -218,7 +220,10 @@ func TestProducer_NewerManifestWritesLogOnlySidecar(t *testing.T) {
 			require.NoError(t, os.WriteFile(logs[0], sample, 0o600))
 			logMTime := time.Now().Add(-time.Hour)
 			require.NoError(t, os.Chtimes(logs[0], logMTime, logMTime))
-			writeBuildData(t, dd, logMTime.Add(tc.manifestAge), logMTime.Add(-time.Second))
+			writeBuildData(t, dd, logMTime.Add(time.Second), logMTime.Add(tc.dbAge))
+			if tc.ownPlan {
+				writePlan(t, dd, sampleBuildDescription, testManifest, logMTime.Add(-time.Second))
+			}
 
 			spawnAndWait(t, producer, Job{InvocationID: "inv", LogPath: logs[0]})
 
@@ -228,18 +233,16 @@ func TestProducer_NewerManifestWritesLogOnlySidecar(t *testing.T) {
 			var rep buildanalyzer.Report
 			require.NoError(t, json.Unmarshal(body, &rep))
 			require.NotEmpty(t, rep.Tasks, "the log's tasks are kept either way")
+			assert.Equal(t, tc.wantPartial, rep.Partial)
+			assert.Equal(t, tc.ownPlan, len(rep.Dependencies) > 0, "only the log's own plan is joined")
 
-			if !tc.wantPartial {
+			if tc.wantPartial == "" {
 				assert.NotContains(t, string(body), `"partial"`)
-				assert.NotEmpty(t, rep.Dependencies, "the full report joins the manifest")
 
 				return
 			}
 
-			assert.Equal(t, buildanalyzer.PartialNewerBuildData, rep.Partial)
-			assert.Empty(t, rep.Dependencies)
 			for _, task := range rep.Tasks {
-				assert.False(t, task.Planned, task.Key)
 				assert.Empty(t, task.ExecutionReason, task.Key)
 			}
 		})

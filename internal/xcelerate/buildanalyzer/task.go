@@ -196,18 +196,22 @@ type FileChange struct {
 	SemanticDiff string `json:"semanticDiff,omitempty"`
 }
 
-// PartialReason says why a Report was not joined with the manifest and build.db.
+// PartialReason says why a Report was not joined with build.db, and with the manifest unless it is the log's own.
 type PartialReason string
 
-// PartialNewerBuildData means a later build has since written to the same DerivedData.
-const PartialNewerBuildData PartialReason = "newer-build-data"
+const (
+	// PartialNewerBuildData means a later build has since written to the same DerivedData.
+	PartialNewerBuildData PartialReason = "newer-build-data"
+	// PartialBuildPlanMissing means the plan the log names is no longer in the DerivedData.
+	PartialBuildPlanMissing PartialReason = "build-plan-missing"
+)
 
 // Report is the JSON shape rendered by `xcode analyze`. v0 fills Build +
 // Tasks from the xcactivitylog; v1's JoinManifest extends Tasks in place with
 // Planned/Ran/Inputs/Outputs, appends planned-only Tasks (Ran=false), and
 // populates Dependencies.
 type Report struct {
-	// Partial marks a log-only Report: no manifest or build.db join.
+	// Partial marks a Report without the build.db join, and without the manifest join unless the plan is the log's own.
 	Partial PartialReason `json:"partial,omitempty"`
 
 	Build        BuildMeta    `json:"build"`

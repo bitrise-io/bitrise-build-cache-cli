@@ -4,6 +4,7 @@ package buildanalyzer_test
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	_ "modernc.org/sqlite"
 
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/buildanalyzer"
 )
@@ -188,68 +190,44 @@ func TestRun_ClassifierBailIsWarning_NotFatal(t *testing.T) {
 	require.NotEmpty(t, warnings, "garbled build.db must warn, not fatal")
 }
 
-func TestRun_PartialSkipsManifestAndBuildDB(t *testing.T) {
-	const base = 812533954.0
-
-	body := buildSynthLog(t, "Build Partial", base, base+2, []synthTask{{
-		title:         "Link App",
-		signature:     "Ld /App normal arm64 (in target 'App' from project 'App')",
-		started:       base,
-		stopped:       base + 1,
-		commandDetail: "ld -o /App A.o",
-		uuid:          "FFFFFFFF-BBBB-CCCC-DDDD-EEEEEEEEEEEE",
-		exitCode:      0,
-	}})
-	path := writeSynthLog(t, "partial.xcactivitylog", body)
-
-	dd := t.TempDir()
-	hexDir := filepath.Join(dd, "Build", "Intermediates.noindex", "XCBuildData", "abc.xcbuilddata")
-	require.NoError(t, os.MkdirAll(hexDir, 0o755))
-	manifest := `{"commands":{
-		"CompileA":{"tool":"swift-driver-compilation","description":"Compile A.swift","outputs":["A.o"]},
-		"Ld":{"tool":"linker","description":"Ld /App normal arm64","inputs":["A.o"],"outputs":["/App"]}}}`
-	require.NoError(t, os.WriteFile(filepath.Join(hexDir, "manifest.json"), []byte(manifest), 0o644))
-	bogusDB := filepath.Join(t.TempDir(), "bogus.db")
-	require.NoError(t, os.WriteFile(bogusDB, []byte("not a sqlite file"), 0o644))
-
-	opts := buildanalyzer.RunOptions{DerivedDataPath: dd, ExplicitBuildDB: bogusDB, DiagMode: buildanalyzer.DiagModeOff}
-
-	full, fullWarnings, err := buildanalyzer.Run(context.Background(), path, opts)
-	require.NoError(t, err)
-	require.NotEmpty(t, full.Dependencies, "the full run joins the manifest")
-	require.NotEmpty(t, fullWarnings, "the full run reads build.db")
-	assert.Empty(t, full.Partial)
-
-	opts.Partial = buildanalyzer.PartialNewerBuildData
-	partial, partialWarnings, err := buildanalyzer.Run(context.Background(), path, opts)
-	require.NoError(t, err)
-	assert.Equal(t, buildanalyzer.PartialNewerBuildData, partial.Partial)
-	assert.Empty(t, partialWarnings, "build.db must not be read")
-	assert.Empty(t, partial.Dependencies)
-	require.Len(t, partial.Tasks, 1, "no planned-only tasks from the manifest")
-	assert.False(t, partial.Tasks[0].Planned)
-	assert.Empty(t, partial.Tasks[0].ExecutionReason)
-}
-
-func TestRun_JoinsTheLogsOwnBuildDescription(t *testing.T) {
+func TestRun_PlanAndPartialDecideTheJoins(t *testing.T) {
 	const (
-		base = 812533954.0
-		own  = "aa9ccd877f32332a658e475ae8d30b1c"
+		base  = 812533954.0
+		own   = "aa9ccd877f32332a658e475ae8d30b1c"
+		newer = buildanalyzer.PartialNewerBuildData
+		gone  = buildanalyzer.PartialBuildPlanMissing
+	)
+
+	type plan int
+	const (
+		matched plan = iota
+		missing
+		unnamed
 	)
 
 	tests := []struct {
 		name            string
-		logNames        string
-		ownPlan         bool
+		plan            plan
+		noDerivedData   bool
+		partial         buildanalyzer.PartialReason
 		fallbackPartial buildanalyzer.PartialReason
 		wantPartial     buildanalyzer.PartialReason
 		wantJoined      string
+		wantClassified  bool
 	}{
-		{name: "own plan wins over a newer one", logNames: own, ownPlan: true, fallbackPartial: buildanalyzer.PartialNewerBuildData, wantJoined: "Own"},
-		{name: "own plan missing falls back to partial", logNames: own, fallbackPartial: buildanalyzer.PartialNewerBuildData, wantPartial: buildanalyzer.PartialNewerBuildData},
-		{name: "own plan missing joins the newest", logNames: own, wantJoined: "Newest"},
-		{name: "unnamed plan falls back to partial", ownPlan: true, fallbackPartial: buildanalyzer.PartialNewerBuildData, wantPartial: buildanalyzer.PartialNewerBuildData},
-		{name: "unnamed plan joins the newest", ownPlan: true, wantJoined: "Newest"},
+		{name: "own plan", plan: matched, wantJoined: "Own", wantClassified: true},
+		{name: "own plan ignores the fallback partial", plan: matched, fallbackPartial: newer, wantJoined: "Own", wantClassified: true},
+		{name: "own plan, newer build data", plan: matched, partial: newer, wantPartial: newer, wantJoined: "Own"},
+		{name: "own plan, newer build data and plan", plan: matched, partial: newer, fallbackPartial: newer, wantPartial: newer, wantJoined: "Own"},
+		{name: "own plan missing", plan: missing, wantPartial: gone},
+		{name: "own plan missing, newer plan", plan: missing, fallbackPartial: newer, wantPartial: gone},
+		{name: "own plan missing, newer build data", plan: missing, partial: newer, wantPartial: gone},
+		{name: "own plan missing, newer build data and plan", plan: missing, partial: newer, fallbackPartial: newer, wantPartial: gone},
+		{name: "unnamed plan", plan: unnamed, wantJoined: "Newest", wantClassified: true},
+		{name: "unnamed plan, newer plan", plan: unnamed, fallbackPartial: newer, wantPartial: newer},
+		{name: "unnamed plan, newer build data", plan: unnamed, partial: newer, wantPartial: newer},
+		{name: "unnamed plan, newer build data and plan", plan: unnamed, partial: newer, fallbackPartial: newer, wantPartial: newer},
+		{name: "named plan without DerivedData", plan: missing, noDerivedData: true, wantClassified: true},
 	}
 
 	for _, tc := range tests {
@@ -262,25 +240,33 @@ func TestRun_JoinsTheLogsOwnBuildDescription(t *testing.T) {
 				commandDetail: "swiftc A.swift",
 				uuid:          "ABABABAB-BBBB-CCCC-DDDD-EEEEEEEEEEEE",
 			}}
-			if tc.logNames != "" {
-				tasks = append(tasks, createBuildDescriptionTask(tc.logNames, base))
+			if tc.plan != unnamed {
+				tasks = append(tasks, createBuildDescriptionTask(own, base))
 			}
 			path := writeSynthLog(t, "build.xcactivitylog", buildSynthLog(t, "Build App", base, base+2, tasks))
 
 			dd := t.TempDir()
 			now := time.Now()
-			if tc.ownPlan {
+			if tc.plan != missing {
 				writePlan(t, dd, own, "Own", now.Add(-time.Minute))
 			}
 			writePlan(t, dd, "ffffffffffffffffffffffffffffffff", "Newest", now)
 
-			report, _, err := buildanalyzer.Run(context.Background(), path, buildanalyzer.RunOptions{
+			opts := buildanalyzer.RunOptions{
 				DerivedDataPath: dd,
+				ExplicitBuildDB: writeBuildDB(t),
 				DisableSnapshot: true,
 				DiagMode:        buildanalyzer.DiagModeOff,
+				Partial:         tc.partial,
 				FallbackPartial: tc.fallbackPartial,
-			})
+			}
+			if tc.noDerivedData {
+				opts.DerivedDataPath = ""
+			}
+
+			report, warnings, err := buildanalyzer.Run(context.Background(), path, opts)
 			require.NoError(t, err)
+			require.Empty(t, warnings)
 			assert.Equal(t, tc.wantPartial, report.Partial)
 
 			var joined []string
@@ -288,27 +274,56 @@ func TestRun_JoinsTheLogsOwnBuildDescription(t *testing.T) {
 				if task.Planned {
 					joined = append(joined, task.Key)
 				}
+				assert.Equal(t, tc.wantClassified, task.ExecutionReason != "", task.Key)
 			}
 			if tc.wantJoined == "" {
 				assert.Empty(t, joined)
-
-				return
+				assert.Empty(t, report.Dependencies)
+			} else {
+				assert.Equal(t, []string{tc.wantJoined, tc.wantJoined + "Link"}, joined)
+				assert.NotEmpty(t, report.Dependencies)
 			}
-			assert.Equal(t, []string{tc.wantJoined}, joined)
+
+			body, err := json.Marshal(report)
+			require.NoError(t, err)
+			if tc.wantPartial == "" {
+				assert.NotContains(t, string(body), `"partial"`)
+			}
 		})
 	}
 }
 
-// writePlan writes <dd>'s <hash>.xcbuilddata/manifest.json holding one command keyed key, stamped with mtime.
+// writePlan writes <dd>'s <hash>.xcbuilddata/manifest.json holding commands key and key+"Link", stamped with mtime.
 func writePlan(t *testing.T, dd, hash, key string, mtime time.Time) {
 	t.Helper()
 
 	dir := filepath.Join(dd, "Build", "Intermediates.noindex", "XCBuildData", hash+".xcbuilddata")
 	require.NoError(t, os.MkdirAll(dir, 0o755))
 	manifest := filepath.Join(dir, "manifest.json")
-	body := fmt.Sprintf(`{"commands":{%q:{"tool":"shell","description":"%s task"}}}`, key, key)
+	body := fmt.Sprintf(`{"commands":{
+		%[1]q:{"tool":"shell","description":"%[1]s task","outputs":["%[1]s.o"]},
+		"%[1]sLink":{"tool":"linker","description":"%[1]s link","inputs":["%[1]s.o"]}}}`, key)
 	require.NoError(t, os.WriteFile(manifest, []byte(body), 0o644))
 	require.NoError(t, os.Chtimes(manifest, mtime, mtime))
+}
+
+// writeBuildDB writes an llbuild build.db with no rules, so Classify marks every task cold.
+func writeBuildDB(t *testing.T) string {
+	t.Helper()
+
+	path := filepath.Join(t.TempDir(), "build.db")
+	db, err := sql.Open("sqlite", "file:"+path)
+	require.NoError(t, err)
+	defer db.Close()
+
+	_, err = db.ExecContext(context.Background(), `
+CREATE TABLE info (id INTEGER PRIMARY KEY, version INTEGER, client_version INTEGER, iteration INTEGER);
+CREATE TABLE key_names (id INTEGER PRIMARY KEY, key STRING UNIQUE);
+CREATE TABLE rule_results (key_id INTEGER PRIMARY KEY, value BLOB, signature INTEGER, built_at INTEGER, computed_at INTEGER, start REAL, end REAL, dependencies BLOB);
+INSERT INTO info(id, version, client_version, iteration) VALUES (0, 17, 9, 1);`)
+	require.NoError(t, err)
+
+	return path
 }
 
 func TestReport_PartialIsOmittedFromFullJSON(t *testing.T) {

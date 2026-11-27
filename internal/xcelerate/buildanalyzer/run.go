@@ -1,6 +1,7 @@
 package buildanalyzer
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -32,9 +33,9 @@ type RunOptions struct {
 	Scheme string
 	// Command is copied onto Report.Build.Command.
 	Command string
-	// Partial skips the manifest and build.db stages and is copied onto Report.Partial.
+	// Partial marks a later build's data in the DerivedData; it skips build.db, and the manifest unless it is the log's own.
 	Partial PartialReason
-	// FallbackPartial applies as Partial when the newest manifest stands in for the log's own.
+	// FallbackPartial applies as Partial when the log names no plan and the newest one stands in.
 	FallbackPartial PartialReason
 }
 
@@ -61,7 +62,6 @@ func Run(ctx context.Context, logPath string, opts RunOptions) (Report, []error,
 
 	report.Build.Scheme = opts.Scheme
 	report.Build.Command = opts.Command
-	report.Partial = opts.Partial
 
 	derivedData := opts.DerivedDataPath
 	if derivedData == "" {
@@ -69,24 +69,25 @@ func Run(ctx context.Context, logPath string, opts RunOptions) (Report, []error,
 	}
 
 	manifest := opts.ExplicitManifest
-	if manifest == "" && report.Partial == "" {
+	if manifest == "" {
 		manifest = buildDescriptionManifest(derivedData, report.Build.BuildDescriptionHash)
-		if manifest == "" {
-			report.Partial = opts.FallbackPartial
-		}
 	}
 
-	var warnings []error
-
-	if report.Partial == "" {
-		warnings, err = joinBuildData(ctx, &report, derivedData, manifest, opts)
-		if err != nil {
-			return report, warnings, err
-		}
+	// A partial Report skips build.db, which every plan shares; plans are content-addressed, so the log's own still joins.
+	var joinManifest bool
+	switch {
+	case manifest != "": // the log's own plan, or the caller's
+		report.Partial, joinManifest = opts.Partial, true
+	case report.Build.BuildDescriptionHash != "" && derivedData != "": // the log's plan is gone
+		report.Partial = PartialBuildPlanMissing
+	default: // the newest plan stands in
+		report.Partial = cmp.Or(opts.Partial, opts.FallbackPartial)
+		joinManifest = report.Partial == ""
 	}
 
-	if err := ctx.Err(); err != nil {
-		return report, warnings, fmt.Errorf("buildanalyzer.Run: %w", err)
+	warnings, err := joinBuildData(ctx, &report, derivedData, manifest, joinManifest, opts)
+	if err != nil {
+		return report, warnings, err
 	}
 
 	mode := opts.DiagMode
@@ -103,23 +104,31 @@ func Run(ctx context.Context, logPath string, opts RunOptions) (Report, []error,
 // taking a stderr writer. Both return nil on happy-path or no-source-available;
 // errors flow back as warnings the caller can log or format.
 
-func joinBuildData(ctx context.Context, report *Report, derivedData, manifest string, opts RunOptions) ([]error, error) {
+func joinBuildData(ctx context.Context, report *Report, derivedData, manifest string, joinManifest bool, opts RunOptions) ([]error, error) {
 	var warnings []error
 
 	if err := ctx.Err(); err != nil {
 		return warnings, fmt.Errorf("buildanalyzer.Run: %w", err)
 	}
 
-	if warn := joinManifestStage(report, derivedData, manifest); warn != nil {
-		warnings = append(warnings, warn)
+	if joinManifest {
+		if warn := joinManifestStage(report, derivedData, manifest); warn != nil {
+			warnings = append(warnings, warn)
+		}
 	}
 
 	if err := ctx.Err(); err != nil {
 		return warnings, fmt.Errorf("buildanalyzer.Run: %w", err)
 	}
 
-	if warn := classifyStage(report, derivedData, opts); warn != nil { //nolint:contextcheck // ReadBuildDB owns its own 30s timeout
-		warnings = append(warnings, warn)
+	if report.Partial == "" {
+		if warn := classifyStage(report, derivedData, opts); warn != nil { //nolint:contextcheck // ReadBuildDB owns its own 30s timeout
+			warnings = append(warnings, warn)
+		}
+	}
+
+	if err := ctx.Err(); err != nil {
+		return warnings, fmt.Errorf("buildanalyzer.Run: %w", err)
 	}
 
 	return warnings, nil

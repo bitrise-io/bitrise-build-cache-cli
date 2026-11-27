@@ -161,7 +161,7 @@ func (p *Producer) run(job Job) {
 	}
 
 	if report.Partial != "" {
-		p.debugf("Analyzer sidecar id=%s is log-only (%s)", job.InvocationID, report.Partial)
+		p.debugf("Analyzer sidecar id=%s is partial (%s)", job.InvocationID, report.Partial)
 	}
 
 	for _, w := range warnings {

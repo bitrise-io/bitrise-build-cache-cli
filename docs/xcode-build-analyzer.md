@@ -39,10 +39,23 @@ question has a first-class answer. B.3
 EndWatcher) is deferred to the wrapperless-flow integration where the
 proxy already watches DerivedData for other reasons.
 
-The build hooks' sidecar Reports stay log-only and carry
-`"partial": "newer-build-data"` when a later build has already written to the
-DerivedData (a newer activity log, a manifest newer than the log, or a build.db
-more than 1 s newer): tasks and diagnostics only, no manifest or build.db join.
+A Report carries `"partial": "<reason>"` (absent on a full Report) when the
+DerivedData may hold another build's data. The manifest is the plan the log names
+(`buildDescriptionHash`), or the newest plan when the log names none; build.db
+is shared by every plan.
+
+| Plan | Later build in the DerivedData | `partial` | Manifest joined | build.db joined |
+|---|---|---|---|---|
+| the log's own | no | — | yes | yes |
+| the log's own | yes | `newer-build-data` | yes | no |
+| named, not in the DerivedData | either | `build-plan-missing` | no | no |
+| none named (newest stands in) | no | — | yes | yes |
+| none named (newest stands in) | yes, or the newest plan is newer than the log | `newer-build-data` | no | no |
+
+"Later build" is the build hooks' check: a newer activity log, or a build.db
+more than 1 s newer than the log. `xcode analyze` never makes it, so from the
+CLI only `build-plan-missing` occurs; `--manifest` stands in for the log's own
+plan. A log with no DerivedData to look in is never `build-plan-missing`.
 
 ## Inputs — what Xcode drops on disk for every build
 
