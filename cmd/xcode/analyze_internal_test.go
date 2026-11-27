@@ -139,14 +139,20 @@ func TestRunAnalyze_NotesAPartialReportOnStderr(t *testing.T) {
 	sample, err := os.ReadFile(filepath.Join("..", "..", "internal", "xcactivitylog", "testdata", "sample.xcactivitylog"))
 	require.NoError(t, err)
 
+	readable := func(t *testing.T, path string) { seedTinyLlbuildDB(t, path, 1) }
+	unreadable := func(t *testing.T, path string) {
+		require.NoError(t, os.WriteFile(path, []byte("not a build.db"), 0o600))
+	}
+
 	tests := []struct {
-		name        string
-		noBuildData bool
-		buildDB     bool
-		wantNote    string
+		name         string
+		noBuildData  bool
+		writeBuildDB func(t *testing.T, path string)
+		wantNote     string
 	}{
 		{name: "named plan gone", wantNote: "analyze: partial report (build-plan-missing): manifest and build.db not joined\n"},
-		{name: "named plan gone, unreadable --build-db", buildDB: true, wantNote: "analyze: partial report (build-plan-missing): manifest and build.db not joined\n"},
+		{name: "named plan gone, readable --build-db", writeBuildDB: readable, wantNote: "analyze: partial report (build-plan-missing): manifest not joined\n"},
+		{name: "named plan gone, unreadable --build-db", writeBuildDB: unreadable, wantNote: "analyze: partial report (build-plan-missing): manifest and build.db not joined\n"},
 		{name: "DerivedData without XCBuildData", noBuildData: true},
 	}
 
@@ -168,9 +174,9 @@ func TestRunAnalyze_NotesAPartialReportOnStderr(t *testing.T) {
 			})
 			analyzeFlagActivityLog, analyzeFlagDerivedData, analyzeFlagManifest, analyzeFlagBuildDB = logPath, "", "", ""
 			analyzeFlagOutput, analyzeFlagDiagnostics, analyzeFlagNoSnapshot = outputPretty, "off", true
-			if tc.buildDB {
+			if tc.writeBuildDB != nil {
 				analyzeFlagBuildDB = filepath.Join(t.TempDir(), "build.db")
-				require.NoError(t, os.WriteFile(analyzeFlagBuildDB, []byte("not a build.db"), 0o600))
+				tc.writeBuildDB(t, analyzeFlagBuildDB)
 			}
 
 			var stdout, stderr bytes.Buffer
