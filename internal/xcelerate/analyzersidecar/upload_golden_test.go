@@ -24,7 +24,7 @@ import (
 
 // Pins the v1 wire shape: renaming a buildanalyzer.Report JSON tag, or changing
 // the envelope, must fail here rather than silently reach the backend.
-func TestUploadingWriter_GoldenV1Body(t *testing.T) {
+func TestUploader_GoldenV1Body(t *testing.T) {
 	cases := map[string]struct {
 		report   string
 		body     string
