@@ -8,7 +8,7 @@ import (
 )
 
 // RenderDot writes a Graphviz `digraph` representation of report to out.
-// Nodes: green=ran OK, red=ran failed, grey=planned-not-ran. Tasks the v2
+// Nodes: green=ran, grey=planned-not-ran. Tasks the v2
 // classifier marks `ran-this-build` get a slightly bolder border so the warm
 // path still reads as skipped-cheap and the "actually re-ran" tasks pop.
 //
@@ -80,8 +80,8 @@ func dotID(key string) string {
 }
 
 // dotLabel renders a two-line label: the key (truncated) with an optional
-// priority suffix, then a small metadata line with tool + duration + exit
-// when the task ran.
+// priority suffix, then a small metadata line with tool + duration when the
+// task ran.
 func dotLabel(task Task) string {
 	primary := truncateLabel(task.Key, 80)
 	if task.Priority > 0 {
@@ -95,23 +95,17 @@ func dotLabel(task Task) string {
 	if task.Duration > 0 {
 		suffix = fmt.Sprintf("%s  %s", suffix, task.Duration.Round(1_000_000))
 	}
-	if task.ExitCode != 0 {
-		suffix = fmt.Sprintf("%s  exit=%d", suffix, task.ExitCode)
-	}
 
 	return primary + "\\n" + suffix
 }
 
 // dotFill picks the node color — follows the design-doc palette.
 func dotFill(task Task) string {
-	switch {
-	case !task.Ran:
+	if !task.Ran {
 		return "#D0D0D0" // grey — planned but not executed
-	case task.ExitCode != 0:
-		return "#F8B4B4" // red — ran and failed
-	default:
-		return "#B4F8B4" // green — ran OK
 	}
+
+	return "#B4F8B4" // green — ran
 }
 
 // dotPenwidth bolds the border of tasks the v2 classifier marks

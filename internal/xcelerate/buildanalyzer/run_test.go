@@ -29,7 +29,6 @@ func TestRun_HappyPath_LogOnly_NoManifestOrDB(t *testing.T) {
 		stopped:       base + 1,
 		commandDetail: "swiftc Run.swift",
 		uuid:          "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE",
-		exitCode:      0,
 	}})
 	path := writeSynthLog(t, "run-happy.xcactivitylog", body)
 
@@ -52,7 +51,6 @@ func TestRun_LogOnlyDegrade_ManifestReadErrorIsWarning(t *testing.T) {
 		stopped:       base + 1,
 		commandDetail: "swiftc D.swift",
 		uuid:          "BBBBBBBB-BBBB-CCCC-DDDD-EEEEEEEEEEEE",
-		exitCode:      0,
 	}})
 	path := writeSynthLog(t, "degrade.xcactivitylog", body)
 
@@ -82,7 +80,6 @@ func TestRun_CtxCancelBetweenStages_PropagatesError(t *testing.T) {
 		stopped:       base + 1,
 		commandDetail: "swiftc C.swift",
 		uuid:          "CCCCCCCC-BBBB-CCCC-DDDD-EEEEEEEEEEEE",
-		exitCode:      0,
 	}})
 	path := writeSynthLog(t, "ctx-cancel.xcactivitylog", body)
 
@@ -116,7 +113,6 @@ func TestRun_PopulatesSchemeAndCommandFromOpts(t *testing.T) {
 		stopped:       base + 1,
 		commandDetail: "swiftc S.swift",
 		uuid:          "EEEEEEEE-BBBB-CCCC-DDDD-EEEEEEEEEEEE",
-		exitCode:      0,
 	}})
 	path := writeSynthLog(t, "scheme-opts.xcactivitylog", body)
 
@@ -173,7 +169,6 @@ func TestRun_ClassifierBailIsWarning_NotFatal(t *testing.T) {
 		stopped:       base + 1,
 		commandDetail: "swiftc C.swift",
 		uuid:          "DDDDDDDD-BBBB-CCCC-DDDD-EEEEEEEEEEEE",
-		exitCode:      0,
 	}})
 	path := writeSynthLog(t, "classify-bail.xcactivitylog", body)
 

@@ -18,8 +18,8 @@ func TestRenderDot_EmitsDigraphAndNodeFillColors(t *testing.T) {
 	report := buildanalyzer.Report{
 		Build: buildanalyzer.BuildMeta{Title: "Build Foo"},
 		Tasks: []buildanalyzer.Task{
-			{Key: "CompileA", Tool: "swift", Ran: true, ExitCode: 0, Duration: 200 * time.Millisecond},
-			{Key: "CompileB", Tool: "swift", Ran: true, ExitCode: 1, Duration: 100 * time.Millisecond},
+			{Key: "CompileA", Tool: "swift", Ran: true, Duration: 200 * time.Millisecond},
+			{Key: "CompileB", Tool: "swift", Ran: true, Duration: 100 * time.Millisecond},
 			{Key: "PlannedOnly", Tool: "linker", Ran: false, Planned: true},
 		},
 		Dependencies: []buildanalyzer.Dependency{
@@ -34,8 +34,7 @@ func TestRenderDot_EmitsDigraphAndNodeFillColors(t *testing.T) {
 	assert.True(t, strings.HasPrefix(out, `digraph "Build Foo" {`))
 	assert.True(t, strings.HasSuffix(strings.TrimSpace(out), "}"))
 
-	assert.Contains(t, out, "#B4F8B4", "green fill color present (ran OK task)")
-	assert.Contains(t, out, "#F8B4B4", "red fill color present (ran failed task)")
+	assert.Contains(t, out, "#B4F8B4", "green fill color present (ran task)")
 	assert.Contains(t, out, "#D0D0D0", "grey fill color present (planned-not-ran task)")
 
 	// Node label carries the Task key — confirm via substring, independent of

@@ -36,7 +36,7 @@ var analyzeCmd = &cobra.Command{
 	Short: "Post-mortem of an .xcactivitylog — task list, durations, errors.",
 	Long: `analyze reads a single Xcode .xcactivitylog and emits a flat list of every
 executed command section with its signature (llbuild cache key), target,
-duration, exit code, and any error: lines. See docs/xcode-build-analyzer.md.
+duration, and any error: lines. See docs/xcode-build-analyzer.md.
 
 Pass --xcactivitylog to point at a specific log, or --derived-data to pick
 the most recent Logs/Build/*.xcactivitylog under a DerivedData path. If both
@@ -194,14 +194,13 @@ func renderPretty(out io.Writer, report buildanalyzer.Report) error {
 	}
 
 	for _, task := range report.Tasks {
-		if _, err := fmt.Fprintf(out, "%s %s %10s  %s  %s  %s  exit=%d  %s%s\n",
+		if _, err := fmt.Fprintf(out, "%s %s %10s  %s  %s  %s  %s%s\n",
 			rootCauseMarker(task.RootCause),
 			task.StartedAt.Format("15:04:05.000"),
 			task.Duration,
 			reasonLetter(task.ExecutionReason),
 			upstreamColumn(task),
 			diagnosticsIcon(task.Diagnostics),
-			task.ExitCode,
 			truncate(task.Key, 160),
 			signatureChangeSuffix(task.SignatureChanged),
 		); err != nil {
@@ -325,7 +324,7 @@ func formatTimestamp(s string) string {
 	return s
 }
 
-// reasonLetter returns a single-character column shown before the exit code
+// reasonLetter returns a single-character column
 // in --output=pretty: `C` cold, `R` ran this build, `S` skipped up-to-date,
 // `U` unclassified, `N` new-task (B.2, prior snapshot present and task had no
 // matching prior rule), `V` re-evaluated-cached (rule re-checked by llbuild

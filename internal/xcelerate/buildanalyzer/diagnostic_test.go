@@ -39,13 +39,11 @@ func TestAttachDiagnostics_Auto_UsesStderrPath(t *testing.T) {
 			{
 				Key:           "SwiftCompile normal arm64 Compiling App.swift",
 				Ran:           true,
-				ExitCode:      2,
 				StderrExcerpt: "App.swift:5:9: error: cannot find 'Foo' in scope\nlet x = Foo()\n        ^~~\n",
 			},
 			{
 				Key:           "CompileC main.m",
 				Ran:           true,
-				ExitCode:      0,
 				StderrExcerpt: "",
 			},
 		},

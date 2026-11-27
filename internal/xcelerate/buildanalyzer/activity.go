@@ -681,7 +681,6 @@ func taskFromFields(fields []token) (Task, bool) {
 	var (
 		strs    []string
 		doubles []float64
-		ints    []int64
 	)
 
 	for _, tok := range fields {
@@ -690,9 +689,7 @@ func taskFromFields(fields []token) (Task, bool) {
 			strs = append(strs, tok.strVal)
 		case tokenDouble:
 			doubles = append(doubles, tok.floatVal)
-		case tokenInt:
-			ints = append(ints, tok.intVal)
-		case tokenNil, tokenListHeader, tokenClassName, tokenClassRef, tokenJSONAttachment:
+		case tokenInt, tokenNil, tokenListHeader, tokenClassName, tokenClassRef, tokenJSONAttachment:
 			// irrelevant for the lift
 		}
 	}
@@ -719,18 +716,12 @@ func taskFromFields(fields []token) (Task, bool) {
 		}
 	}
 
-	var exitCode int
-	if len(ints) > 0 {
-		exitCode = int(ints[len(ints)-1])
-	}
-
 	return Task{
 		Key:           signature,
 		Target:        extractTarget(signature),
 		Tool:          extractTool(signature),
 		StartedAt:     absoluteTimeToTime(started),
 		Duration:      durationBetween(started, stopped),
-		ExitCode:      exitCode,
 		StdoutExcerpt: "",
 		StderrExcerpt: "",
 		Errors:        extractErrors(commandDetail),

@@ -26,7 +26,6 @@ type Task struct {
 	Tool          string        `json:"tool,omitempty"`
 	StartedAt     time.Time     `json:"startedAt"`
 	Duration      time.Duration `json:"duration"`
-	ExitCode      int           `json:"exitCode"`
 	StdoutExcerpt string        `json:"stdoutExcerpt,omitempty"`
 	StderrExcerpt string        `json:"stderrExcerpt,omitempty"`
 	Errors        []string      `json:"errors,omitempty"`

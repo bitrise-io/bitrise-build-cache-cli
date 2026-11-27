@@ -144,7 +144,7 @@ func (b *slfBuilder) task(classRef int64, task synthTask) *slfBuilder {
 		b.nilTok()
 	}
 	b.listHeader(0)
-	b.intTok(int64(task.exitCode))
+	b.intTok(0)
 
 	return b
 }
@@ -168,7 +168,6 @@ type synthTask struct {
 	stopped       float64
 	commandDetail string
 	uuid          string
-	exitCode      int
 	// xcbuildSignature is the raw hex-encoded field; empty writes nil.
 	xcbuildSignature string
 }
@@ -206,7 +205,6 @@ func TestReadReport_Synthesized_SingleOKTask(t *testing.T) {
 		stopped:       stop,
 		commandDetail: "builtin-SwiftDriver -- swiftc -module-name CasProbe Foo.swift",
 		uuid:          "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE",
-		exitCode:      0,
 	}})
 	path := writeSynthLog(t, "synth.xcactivitylog", body)
 
@@ -218,7 +216,6 @@ func TestReadReport_Synthesized_SingleOKTask(t *testing.T) {
 	assert.Equal(t, "SwiftCompile normal arm64 Foo.swift (in target 'CasProbe' from project 'CasProbe')", task.Key)
 	assert.Equal(t, "CasProbe", task.Target)
 	assert.Equal(t, "SwiftCompile", task.Tool)
-	assert.Equal(t, 0, task.ExitCode)
 	assert.InDelta(t, 1500*time.Millisecond, task.Duration, float64(10*time.Millisecond))
 	assert.False(t, task.StartedAt.IsZero(), "StartedAt should decode from CF absolute time")
 	assert.Equal(t, "Build CasProbe", report.Build.Title)
@@ -236,7 +233,6 @@ func TestReadReport_Synthesized_MultipleTasks_PreservesOrder(t *testing.T) {
 			stopped:       base + 2,
 			commandDetail: "swiftc A.swift",
 			uuid:          "11111111-1111-1111-1111-111111111111",
-			exitCode:      0,
 		},
 		{
 			title:         "Link Foo",
@@ -245,7 +241,6 @@ func TestReadReport_Synthesized_MultipleTasks_PreservesOrder(t *testing.T) {
 			stopped:       base + 4,
 			commandDetail: "clang -o Foo",
 			uuid:          "22222222-2222-2222-2222-222222222222",
-			exitCode:      0,
 		},
 	})
 	path := writeSynthLog(t, "multi.xcactivitylog", body)
@@ -260,7 +255,7 @@ func TestReadReport_Synthesized_MultipleTasks_PreservesOrder(t *testing.T) {
 	assert.Equal(t, "Foo", report.Tasks[1].Target)
 }
 
-func TestReadReport_Synthesized_NonZeroExitCodeAndErrors(t *testing.T) {
+func TestReadReport_Synthesized_Errors(t *testing.T) {
 	const base = 812533954.0
 
 	body := buildSynthLog(t, "Build Foo", base, base+5, []synthTask{{
@@ -270,7 +265,6 @@ func TestReadReport_Synthesized_NonZeroExitCodeAndErrors(t *testing.T) {
 		stopped:       base + 2,
 		commandDetail: "swiftc Bad.swift\nBad.swift:12:5: error: cannot find 'nope' in scope\nerror: compilation failed",
 		uuid:          "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE",
-		exitCode:      1,
 	}})
 	path := writeSynthLog(t, "fail.xcactivitylog", body)
 
@@ -278,7 +272,6 @@ func TestReadReport_Synthesized_NonZeroExitCodeAndErrors(t *testing.T) {
 	require.NoError(t, err)
 
 	require.Len(t, report.Tasks, 1)
-	assert.Equal(t, 1, report.Tasks[0].ExitCode)
 	assert.Len(t, report.Tasks[0].Errors, 2, "every `error:` line becomes an Errors entry")
 }
 
@@ -524,10 +517,9 @@ func TestJoinManifest_MatchesByDescription_OverridesTool_FillsIO(t *testing.T) {
 		Build: buildanalyzer.BuildMeta{Title: "Build Foo"},
 		Tasks: []buildanalyzer.Task{
 			{
-				Key:      "Ld /Foo normal arm64 (in target 'Foo' from project 'Foo')",
-				Tool:     "Ld", // v0 first-word heuristic
-				ExitCode: 0,
-				Ran:      true,
+				Key:  "Ld /Foo normal arm64 (in target 'Foo' from project 'Foo')",
+				Tool: "Ld", // v0 first-word heuristic
+				Ran:  true,
 			},
 		},
 	}
@@ -814,18 +806,9 @@ func TestReadReport_RealSample(t *testing.T) {
 	assert.NotEmpty(t, report.Tasks, "a CasProbe build produces at least one executed task")
 	assert.Equal(t, "edd98fcade2eb33aa542593a7cd8b696", report.Build.BuildDescriptionHash)
 
-	// The sample is a cache-hot build — every task should finish with exitCode
-	// 0. v0's "last int wins" heuristic can mis-classify a trailing attachment
-	// counter as a non-zero exit code; accept a handful of false positives
-	// without hard-failing so an unrelated schema drift doesn't tank the run.
-	var nonZero int
 	for _, task := range report.Tasks {
 		assert.NotEmpty(t, task.Key, "every task carries a signature")
-		if task.ExitCode != 0 {
-			nonZero++
-		}
 	}
-	assert.Less(t, nonZero, len(report.Tasks)/4, "most tasks on a green build decode as exitCode 0")
 }
 
 // TestReadJoinClassify_EndToEnd chains Read → JoinManifest → Classify against

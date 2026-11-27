@@ -174,7 +174,6 @@ carrying:
 - `commandDetail` — matches the manifest's command description.
 - `timeStartedRecording` / `timeStoppedRecording` — wall-clock.
 - stdout + stderr blobs.
-- `exitCode`.
 - `emittedOutputText` — structured diagnostics (file:line, severity).
 
 The CLI already has a thin reader at `internal/xcactivitylog/reader.go`
@@ -217,7 +216,6 @@ build:
       "tool": "ld",
       "ran": true,
       "duration": "0.42s",
-      "exitCode": 0,
       "inputs":  ["path/a.o", "path/b.o"],
       "outputs": ["Foo.app/Foo"],
       "executionReason": "signature-mismatch",
@@ -230,7 +228,7 @@ build:
 ```
 
 An optional Graphviz `.dot` renderer takes the same report and emits
-the DAG with ran / skipped / failed tasks color-coded.
+the DAG with ran / planned-only tasks color-coded.
 
 Both outputs come from the same internal `Report` struct — adding
 another sink (NDJSON, protobuf for a BE push) is a renderer swap, not
@@ -447,7 +445,7 @@ of executed tasks, already better than `xcodebuild -verbose` greps).
     that annotates Tasks with Planned/Tool/Inputs/Outputs and emits
     `Dependency` edges from the manifest's input/output file-path join.
   - `dot.go` — pure stdlib Graphviz `.dot` renderer (v1); nodes
-    color-coded green/red/grey, with v2's `penwidth` bump for
+    color-coded green/grey, with v2's `penwidth` bump for
     `ran-this-build` borders.
   - `task.go` — the joined `Report` struct + `Task` + `Dependency`.
   - `diagnostic.go` — `Diagnostic` / `Range` / `FixIt` structs + severity
