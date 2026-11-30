@@ -1055,12 +1055,12 @@ step_bundles:
                 fi
 
   update-step:
+    envs:
+      - GITHUB_TOKEN: $STEPLIB_BOT_ACCESS_TOKEN
     steps:
       - script:
           title: Create PR for step update
           run_if: true
-          envs:
-            - GITHUB_TOKEN: $STEPLIB_BOT_ACCESS_TOKEN
           inputs:
             - content: |
                 #!/usr/bin/env bash
