@@ -2,10 +2,9 @@
 # Publish the Homebrew formula to bitrise-io/homebrew-bitrise-build-cache.
 #
 # Decoupled from goreleaser: reads SHA256s from the release's checksums file
-# (written by goreleaser in `release`, downloaded from the GH release in
-# `publish-homebrew`), templates Formula/bitrise-build-cache.rb and pushes it to
-# the tap. This avoids a second goreleaser run, which would rebuild and
-# re-upload the binaries.
+# (see DIST_DIR), templates Formula/bitrise-build-cache.rb and pushes it to the
+# tap. This avoids a second goreleaser run, which would rebuild and re-upload
+# the binaries.
 #
 # Inputs (env):
 #   BITRISE_GIT_TAG   release tag, e.g. v2.6.2 (or pass TAG to override)

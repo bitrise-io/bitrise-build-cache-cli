@@ -268,7 +268,7 @@ workflows:
       tag trigger (that starts `release-and-verify`); for tags older than this
       workflow also pass `commit_hash` of a main commit containing it.
       Latest release only: the tag becomes the tap's formula, so an older tag
-      downgrades brew users.
+      rolls the tap back to it.
     envs:
     - GITHUB_TOKEN: $GIT_BOT_USER_ACCESS_TOKEN
     meta:
