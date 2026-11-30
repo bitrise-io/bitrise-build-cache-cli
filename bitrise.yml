@@ -264,8 +264,11 @@ workflows:
     description: |
       Publish the Homebrew formula for an already released tag, reading the
       checksums from the GitHub release instead of re-running goreleaser.
-      Trigger manually with the release tag when the release workflow's
-      Homebrew step failed.
+      Start with `workflow_id: publish-homebrew` and the tag, never a bare
+      tag trigger (that starts `release-and-verify`); for tags older than this
+      workflow also pass `commit_hash` of a main commit containing it.
+      Latest release only: the tag becomes the tap's formula, so an older tag
+      downgrades brew users.
     envs:
     - GITHUB_TOKEN: $GIT_BOT_USER_ACCESS_TOKEN
     meta:
@@ -282,12 +285,12 @@ workflows:
         - content: |
             #!/usr/bin/env bash
             set -euo pipefail
-            ver="${BITRISE_GIT_TAG:?BITRISE_GIT_TAG must be the release tag}"
-            ver="${ver#v}"
+            tag="${BITRISE_GIT_TAG:?BITRISE_GIT_TAG must be the release tag}"
+            ver="${tag#v}"
             mkdir -p dist
             curl --retry 5 -fsSL -o "dist/bitrise-build-cache_${ver}_checksums.txt" \
-              "https://github.com/bitrise-io/bitrise-build-cache-cli/releases/download/v${ver}/bitrise-build-cache_${ver}_checksums.txt"
-            ./scripts/publish_homebrew_formula.sh
+              "https://github.com/bitrise-io/bitrise-build-cache-cli/releases/download/${tag}/bitrise-build-cache_${ver}_checksums.txt"
+            TAG="$tag" ./scripts/publish_homebrew_formula.sh
 
   rde-mac-local-dx-smoke:
     description: |
