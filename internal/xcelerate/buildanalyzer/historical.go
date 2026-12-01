@@ -9,12 +9,12 @@ import "time"
 // state that build left behind. For a log that finished at T:
 //
 //   - current  = earliest snapshot taken in T's second or later (the post-build
-//                capture that reflects this log's end state). When none exists,
-//                falls back to the newest earlier snapshot (best effort — happens
-//                when the user forgot to snapshot after the build).
+//     capture that reflects this log's end state). When none exists,
+//     falls back to the newest earlier snapshot (best effort — happens
+//     when the user forgot to snapshot after the build).
 //   - prior    = newest snapshot taken before T's second (the previous build's
-//                end state — baseline for signature-diff). Empty when no
-//                pre-log snapshot exists.
+//     end state — baseline for signature-diff). Empty when no
+//     pre-log snapshot exists.
 //
 // Snapshot names carry whole seconds, so a capture in the same second the build
 // finished counts as post-log.
