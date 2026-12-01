@@ -23,7 +23,9 @@ import (
 var (
 	allowedUsers    = []string{"xcodeuser.anon", "vagrant", "runner", "Shared"}
 	userPrefixes    = []string{"/Users/", `\/Users\/`, `USER\=`, `_OWNER\=`, `VERSION_INFO_BUILDER\=`}
-	signingPrefixes = []string{"Development:", "Distribution:", "Developer:", "Developer ID Application:", `Developer\ ID\ Application:`, `DEVELOPMENT_TEAM\=`}
+	allowedTeams    = []string{"FAKETEAMID"}
+	teamPrefixes    = []string{`DEVELOPMENT_TEAM\=`, `application-identifier" = "`, `team-identifier" = `}
+	signingPrefixes = []string{"Development:", "Distribution:", "Developer:", "Application:", "Installer:"}
 	tempDirPrefix   = "/var/folders/"
 	zeroedTempDir   = "00/000000000000000000000000000000"
 	base64JSONRuns  = regexp.MustCompile(`eyJ[A-Za-z0-9+/]+={0,2}`)
@@ -34,8 +36,8 @@ var (
 	}
 )
 
-// personalData returns what follows every user/temp-dir prefix that is not an allowed placeholder,
-// and every signing identity or team ID.
+// personalData returns what follows each user, temp-dir and team prefix unless it is an allowed placeholder,
+// and what follows each signing-certificate prefix, in the body and its decoded eyJ base64 runs.
 func personalData(body []byte) []string {
 	scanned := append([]byte{}, body...)
 	for _, run := range base64JSONRuns.FindAll(body, -1) {
@@ -52,6 +54,10 @@ func personalData(body []byte) []string {
 		}
 
 		found = append(found, unallowedAfter(scanned, enc(tempDirPrefix), []string{zeroedTempDir}, enc)...)
+
+		for _, p := range teamPrefixes {
+			found = append(found, unallowedAfter(scanned, enc(p), allowedTeams, enc)...)
+		}
 
 		for _, p := range signingPrefixes {
 			found = append(found, unallowedAfter(scanned, enc(p), nil, enc)...)
@@ -131,7 +137,13 @@ func TestPersonalData(t *testing.T) {
 		{name: "signing identity leak", body: `Signing Identity:     "Apple Development: Jane Doe (ABCDE12345)"`, want: 1},
 		{name: "escaped signing identity leak", body: `EXPANDED_CODE_SIGN_IDENTITY_NAME\=Developer\ ID\ Application:\ Jane\ Doe\ \(ABCDE12345\)`, want: 1},
 		{name: "hex signing identity leak", body: hexU("iPhone Distribution: Jane Doe (ABCDE12345)"), want: 1},
+		{name: "Mac Developer identity leak", body: `Signing Identity:     "Mac Developer: Jane Doe (ABCDE12345)"`, want: 1},
+		{name: "installer identity leak", body: `3rd Party Mac Developer Installer: Jane Doe (ABCDE12345)`, want: 1},
 		{name: "team ID leak", body: `DEVELOPMENT_TEAM\=ABCDE12345`, want: 1},
+		{name: "placeholder team", body: `DEVELOPMENT_TEAM\=FAKETEAMID`, want: 0},
+		{name: "application-identifier leak", body: `"application-identifier" = "ABCDE12345.com.example.app";`, want: 1},
+		{name: "placeholder application-identifier", body: `"application-identifier" = "FAKETEAMID.";`, want: 0},
+		{name: "team-identifier leak", body: `"com.apple.developer.team-identifier" = ABCDE12345;`, want: 1},
 	}
 
 	for _, tc := range cases {
