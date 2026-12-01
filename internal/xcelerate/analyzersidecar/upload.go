@@ -29,7 +29,7 @@ type redactor interface {
 type Uploader struct {
 	Client detailsPutter
 	// Enabled is asked before every upload; nil means off.
-	Enabled func() bool
+	Enabled  func() bool
 	Redactor redactor
 	Logger   log.Logger
 
@@ -93,7 +93,7 @@ func (u *Uploader) upload(ctx context.Context, invocationID string, rep buildana
 
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), detailsUploadTimeout)
 	defer cancel()
-	defer context.AfterFunc(stop, cancel)()
+	defer context.AfterFunc(stop, cancel)() //nolint:contextcheck // stop only adds the exit deadline to ctx
 
 	err := u.put(ctx, invocationID, rep)
 	switch {

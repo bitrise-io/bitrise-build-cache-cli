@@ -44,7 +44,7 @@ type Job struct {
 // Producer runs buildanalyzer.Run off-thread and writes the Report as a
 // sidecar. Spawn and Wait are safe on a nil Producer.
 type Producer struct {
-	Writer *Writer
+	Writer   *Writer
 	Uploader *Uploader
 	Logger   log.Logger
 
