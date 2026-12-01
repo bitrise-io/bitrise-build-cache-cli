@@ -50,15 +50,15 @@
   "parameters" : {
     "action" : "indexbuild",
     "arenaInfo" : {
-      "buildIntermediatesPath" : "/Users/dev/Library/Developer/Xcode/DerivedData/Nuke-bbfuubskjhzklpaacenggcvbtkql/Index.noindex/Build/Intermediates.noindex",
-      "buildProductsPath" : "/Users/dev/Library/Developer/Xcode/DerivedData/Nuke-bbfuubskjhzklpaacenggcvbtkql/Index.noindex/Build/Products",
+      "buildIntermediatesPath" : "/Users/dev/Library/Developer/Xcode/DerivedData/Nuke-fixture/Index.noindex/Build/Intermediates.noindex",
+      "buildProductsPath" : "/Users/dev/Library/Developer/Xcode/DerivedData/Nuke-fixture/Index.noindex/Build/Products",
       "derivedDataPath" : "/Users/dev/Library/Developer/Xcode/DerivedData",
-      "indexDataStoreFolderPath" : "/Users/dev/Library/Developer/Xcode/DerivedData/Nuke-bbfuubskjhzklpaacenggcvbtkql/Index.noindex/DataStore",
+      "indexDataStoreFolderPath" : "/Users/dev/Library/Developer/Xcode/DerivedData/Nuke-fixture/Index.noindex/DataStore",
       "indexEnableDataStore" : true,
-      "indexPCHPath" : "/Users/dev/Library/Developer/Xcode/DerivedData/Nuke-bbfuubskjhzklpaacenggcvbtkql/Index.noindex/PrecompiledHeaders",
-      "indexRegularBuildIntermediatesPath" : "/Users/dev/Library/Developer/Xcode/DerivedData/Nuke-bbfuubskjhzklpaacenggcvbtkql/Build/Intermediates.noindex",
-      "indexRegularBuildProductsPath" : "/Users/dev/Library/Developer/Xcode/DerivedData/Nuke-bbfuubskjhzklpaacenggcvbtkql/Build/Products",
-      "pchPath" : "/Users/dev/Library/Developer/Xcode/DerivedData/Nuke-bbfuubskjhzklpaacenggcvbtkql/Index.noindex/Build/Intermediates.noindex/PrecompiledHeaders"
+      "indexPCHPath" : "/Users/dev/Library/Developer/Xcode/DerivedData/Nuke-fixture/Index.noindex/PrecompiledHeaders",
+      "indexRegularBuildIntermediatesPath" : "/Users/dev/Library/Developer/Xcode/DerivedData/Nuke-fixture/Build/Intermediates.noindex",
+      "indexRegularBuildProductsPath" : "/Users/dev/Library/Developer/Xcode/DerivedData/Nuke-fixture/Build/Products",
+      "pchPath" : "/Users/dev/Library/Developer/Xcode/DerivedData/Nuke-fixture/Index.noindex/Build/Intermediates.noindex/PrecompiledHeaders"
     },
     "configurationName" : "Debug",
     "overrides" : {

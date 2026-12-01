@@ -31,13 +31,13 @@
       "targetArchitecture" : "arm64"
     },
     "arenaInfo" : {
-      "buildIntermediatesPath" : "/Users/dev/Library/Developer/Xcode/DerivedData/Nuke-bbfuubskjhzklpaacenggcvbtkql/Build/Intermediates.noindex",
-      "buildProductsPath" : "/Users/dev/Library/Developer/Xcode/DerivedData/Nuke-bbfuubskjhzklpaacenggcvbtkql/Build/Products",
+      "buildIntermediatesPath" : "/Users/dev/Library/Developer/Xcode/DerivedData/Nuke-fixture/Build/Intermediates.noindex",
+      "buildProductsPath" : "/Users/dev/Library/Developer/Xcode/DerivedData/Nuke-fixture/Build/Products",
       "derivedDataPath" : "/Users/dev/Library/Developer/Xcode/DerivedData",
-      "indexDataStoreFolderPath" : "/Users/dev/Library/Developer/Xcode/DerivedData/Nuke-bbfuubskjhzklpaacenggcvbtkql/Index.noindex/DataStore",
+      "indexDataStoreFolderPath" : "/Users/dev/Library/Developer/Xcode/DerivedData/Nuke-fixture/Index.noindex/DataStore",
       "indexEnableDataStore" : true,
-      "indexPCHPath" : "/Users/dev/Library/Developer/Xcode/DerivedData/Nuke-bbfuubskjhzklpaacenggcvbtkql/Index.noindex/PrecompiledHeaders",
-      "pchPath" : "/Users/dev/Library/Developer/Xcode/DerivedData/Nuke-bbfuubskjhzklpaacenggcvbtkql/Build/Intermediates.noindex/PrecompiledHeaders"
+      "indexPCHPath" : "/Users/dev/Library/Developer/Xcode/DerivedData/Nuke-fixture/Index.noindex/PrecompiledHeaders",
+      "pchPath" : "/Users/dev/Library/Developer/Xcode/DerivedData/Nuke-fixture/Build/Intermediates.noindex/PrecompiledHeaders"
     },
     "configurationName" : "Debug",
     "overrides" : {
