@@ -4,8 +4,10 @@ package xcactivitylog_test
 
 import (
 	"bytes"
+	"compress/gzip"
 	"encoding/base64"
 	"encoding/hex"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -81,13 +83,14 @@ func TestFixtures_NoPersonalData(t *testing.T) {
 
 	for _, e := range entries {
 		t.Run(e.Name(), func(t *testing.T) {
-			var body []byte
-			if filepath.Ext(e.Name()) == ".xcactivitylog" {
-				body = readFixture(t, e.Name())
-			} else {
-				raw, readErr := os.ReadFile(filepath.Join("testdata", e.Name()))
-				require.NoError(t, readErr)
-				body = raw
+			body, err := os.ReadFile(filepath.Join("testdata", e.Name()))
+			require.NoError(t, err)
+
+			if bytes.HasPrefix(body, []byte{0x1f, 0x8b}) {
+				gz, gzErr := gzip.NewReader(bytes.NewReader(body))
+				require.NoError(t, gzErr)
+				body, err = io.ReadAll(gz)
+				require.NoError(t, err)
 			}
 
 			assert.Empty(t, personalData(body))
