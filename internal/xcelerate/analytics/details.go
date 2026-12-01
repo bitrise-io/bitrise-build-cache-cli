@@ -18,12 +18,12 @@ const (
 )
 
 type detailsEnvelope struct {
-	SchemaVersion int             `json:"schemaVersion"`
-	Report        json.RawMessage `json:"report"`
+	SchemaVersion int `json:"schemaVersion"`
+	Report        any `json:"report"`
 }
 
 // PutInvocationDetails gzips report in the versioned envelope.
-func (c *Client) PutInvocationDetails(ctx context.Context, invocationID string, report json.RawMessage) error {
+func (c *Client) PutInvocationDetails(ctx context.Context, invocationID string, report any) error {
 	requestURL := fmt.Sprintf("%s/invocations/%s/%s", c.baseURL, invocationID, invocationDetailsPath)
 	c.logger.Debugf("Sending invocation details to: %s", requestURL)
 
@@ -54,17 +54,12 @@ func (c *Client) PutInvocationDetails(ctx context.Context, invocationID string, 
 	return nil
 }
 
-func gzipDetailsEnvelope(report json.RawMessage) ([]byte, error) {
-	envelope, err := json.Marshal(detailsEnvelope{SchemaVersion: detailsSchemaVersion, Report: report})
-	if err != nil {
-		return nil, fmt.Errorf("marshal: %w", err)
-	}
-
+func gzipDetailsEnvelope(report any) ([]byte, error) {
 	var buf bytes.Buffer
 	zw := gzip.NewWriter(&buf)
 
-	if _, err := zw.Write(envelope); err != nil {
-		return nil, fmt.Errorf("gzip: %w", err)
+	if err := json.NewEncoder(zw).Encode(detailsEnvelope{SchemaVersion: detailsSchemaVersion, Report: report}); err != nil {
+		return nil, fmt.Errorf("encode: %w", err)
 	}
 
 	if err := zw.Close(); err != nil {

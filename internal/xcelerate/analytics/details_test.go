@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
-	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -57,7 +56,7 @@ func TestClient_PutInvocationDetails_SendsGzippedVersionedEnvelope(t *testing.T)
 	client, err := analytics.NewClient(srv.URL, func() string { return "tok" }, log.NewLogger())
 	require.NoError(t, err)
 
-	require.NoError(t, client.PutInvocationDetails(context.Background(), "inv-1", json.RawMessage(`{"build":{"title":"App"}}`)))
+	require.NoError(t, client.PutInvocationDetails(context.Background(), "inv-1", map[string]any{"build": map[string]any{"title": "App"}}))
 
 	require.Len(t, *reqs, 1)
 	got := (*reqs)[0]
@@ -67,7 +66,7 @@ func TestClient_PutInvocationDetails_SendsGzippedVersionedEnvelope(t *testing.T)
 	assert.Equal(t, "application/json", got.headers.Get("Content-Type"))
 	assert.Equal(t, "1", got.headers.Get("Version"))
 	assert.Equal(t, "Bearer tok", got.headers.Get("Authorization"))
-	assert.Equal(t, `{"schemaVersion":1,"report":{"build":{"title":"App"}}}`, string(gunzip(t, got.body)))
+	assert.Equal(t, `{"schemaVersion":1,"report":{"build":{"title":"App"}}}`+"\n", string(gunzip(t, got.body)))
 }
 
 func TestClient_PutInvocationDetails_RetryReplaysTheSameBody(t *testing.T) {
@@ -75,19 +74,19 @@ func TestClient_PutInvocationDetails_RetryReplaysTheSameBody(t *testing.T) {
 	client, err := analytics.NewClient(srv.URL, nil, log.NewLogger())
 	require.NoError(t, err)
 
-	require.NoError(t, client.PutInvocationDetails(context.Background(), "inv-1", json.RawMessage(`{}`)))
+	require.NoError(t, client.PutInvocationDetails(context.Background(), "inv-1", struct{}{}))
 
 	require.Len(t, *reqs, 2)
 	assert.Equal(t, (*reqs)[0].body, (*reqs)[1].body)
-	assert.Equal(t, `{"schemaVersion":1,"report":{}}`, string(gunzip(t, (*reqs)[1].body)))
+	assert.Equal(t, `{"schemaVersion":1,"report":{}}`+"\n", string(gunzip(t, (*reqs)[1].body)))
 }
 
-func TestClient_PutInvocationDetails_InvalidReportSendsNothing(t *testing.T) {
+func TestClient_PutInvocationDetails_UnencodableReportSendsNothing(t *testing.T) {
 	srv, reqs := newDetailsServer(t, http.StatusOK)
 	client, err := analytics.NewClient(srv.URL, nil, log.NewLogger())
 	require.NoError(t, err)
 
-	require.Error(t, client.PutInvocationDetails(context.Background(), "inv-1", json.RawMessage(`{"truncated":`)))
+	require.Error(t, client.PutInvocationDetails(context.Background(), "inv-1", make(chan int)))
 	assert.Empty(t, *reqs)
 }
 
@@ -96,7 +95,7 @@ func TestClient_PutInvocationDetails_Non2xxIsError(t *testing.T) {
 	client, err := analytics.NewClient(srv.URL, nil, log.NewLogger())
 	require.NoError(t, err)
 
-	err = client.PutInvocationDetails(context.Background(), "inv-1", json.RawMessage(`{}`))
+	err = client.PutInvocationDetails(context.Background(), "inv-1", struct{}{})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "HTTP 404")
 }
@@ -109,6 +108,6 @@ func TestClient_PutInvocationDetails_HonorsCanceledContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	require.Error(t, client.PutInvocationDetails(ctx, "inv-1", json.RawMessage(`{}`)))
+	require.Error(t, client.PutInvocationDetails(ctx, "inv-1", struct{}{}))
 	assert.Empty(t, *reqs)
 }

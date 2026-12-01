@@ -5,7 +5,6 @@ package analyzersidecar
 
 import (
 	"context"
-	"encoding/json"
 	"sync"
 )
 
@@ -19,7 +18,7 @@ var _ detailsPutter = &detailsPutterMock{}
 //
 //		// make and configure a mocked detailsPutter
 //		mockeddetailsPutter := &detailsPutterMock{
-//			PutInvocationDetailsFunc: func(ctx context.Context, invocationID string, report json.RawMessage) error {
+//			PutInvocationDetailsFunc: func(ctx context.Context, invocationID string, report any) error {
 //				panic("mock out the PutInvocationDetails method")
 //			},
 //		}
@@ -30,7 +29,7 @@ var _ detailsPutter = &detailsPutterMock{}
 //	}
 type detailsPutterMock struct {
 	// PutInvocationDetailsFunc mocks the PutInvocationDetails method.
-	PutInvocationDetailsFunc func(ctx context.Context, invocationID string, report json.RawMessage) error
+	PutInvocationDetailsFunc func(ctx context.Context, invocationID string, report any) error
 
 	// calls tracks calls to the methods.
 	calls struct {
@@ -41,18 +40,18 @@ type detailsPutterMock struct {
 			// InvocationID is the invocationID argument value.
 			InvocationID string
 			// Report is the report argument value.
-			Report json.RawMessage
+			Report any
 		}
 	}
 	lockPutInvocationDetails sync.RWMutex
 }
 
 // PutInvocationDetails calls PutInvocationDetailsFunc.
-func (mock *detailsPutterMock) PutInvocationDetails(ctx context.Context, invocationID string, report json.RawMessage) error {
+func (mock *detailsPutterMock) PutInvocationDetails(ctx context.Context, invocationID string, report any) error {
 	callInfo := struct {
 		Ctx          context.Context
 		InvocationID string
-		Report       json.RawMessage
+		Report       any
 	}{
 		Ctx:          ctx,
 		InvocationID: invocationID,
@@ -77,12 +76,12 @@ func (mock *detailsPutterMock) PutInvocationDetails(ctx context.Context, invocat
 func (mock *detailsPutterMock) PutInvocationDetailsCalls() []struct {
 	Ctx          context.Context
 	InvocationID string
-	Report       json.RawMessage
+	Report       any
 } {
 	var calls []struct {
 		Ctx          context.Context
 		InvocationID string
-		Report       json.RawMessage
+		Report       any
 	}
 	mock.lockPutInvocationDetails.RLock()
 	calls = mock.calls.PutInvocationDetails
