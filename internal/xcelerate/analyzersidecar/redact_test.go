@@ -51,9 +51,10 @@ func TestKeyValueRedactor_MasksSecretKeyedValues(t *testing.T) {
 
 func TestKeyValueRedactor_MasksDeclaredSecretValues(t *testing.T) {
 	envs := map[string]string{
-		"BITRISE_SECRET_ENV_KEY_LIST": "MAPS_SDK_KEY, GH_PAT,SHORT,MISSING,EMPTY",
+		"BITRISE_SECRET_ENV_KEY_LIST": "MAPS_SDK_KEY, GH_PAT,KEYCHAIN_PASS,SHORT,MISSING,EMPTY",
 		"MAPS_SDK_KEY":                "AIzaFAKE123",
-		"GH_PAT":                      "ghp_fake456",
+		"KEYCHAIN_PASS":               "password",
+		"GH_PAT":                      "ghp_fake456\n",
 		"SHORT":                       "abc",
 		"EMPTY":                       "",
 		"APP_NAME":                    "MyApp",
@@ -67,8 +68,9 @@ func TestKeyValueRedactor_MasksDeclaredSecretValues(t *testing.T) {
 			"FASTLANE_SESSION=s1",
 			"-DAPP_NAME=MyApp",
 			"-Iabc/include",
+			"-Dmy_password=hunter 2",
 		},
-		Errors: []string{"error: 401 for Authorization: Bearer ghp_fake456"},
+		Errors: []string{"error: 401 for Authorization: Bearer ghp_fake456", "error: bad -Dmy_password=hunter2"},
 	}}}
 
 	got := newKeyValueRedactor(envs).Redact(rep)
@@ -81,8 +83,9 @@ func TestKeyValueRedactor_MasksDeclaredSecretValues(t *testing.T) {
 		"FASTLANE_SESSION=[REDACTED]",
 		"-DAPP_NAME=MyApp",
 		"-Iabc/include",
+		"-Dmy_[REDACTED]=[REDACTED]",
 	}, got.Tasks[0].Args)
-	assert.Equal(t, []string{"error: 401 for Authorization: Bearer [REDACTED]"}, got.Tasks[0].Errors)
+	assert.Equal(t, []string{"error: 401 for Authorization: Bearer [REDACTED]", "error: bad -Dmy_[REDACTED]=[REDACTED]"}, got.Tasks[0].Errors)
 }
 
 func TestKeyValueRedactor_MasksTheLongerOfOverlappingSecrets(t *testing.T) {

@@ -39,11 +39,10 @@ type keyValueRedactor struct {
 	secretValues []string
 }
 
-// newKeyValueRedactor declares the values of the envs named in BITRISE_SECRET_ENV_KEY_LIST as secrets.
 func newKeyValueRedactor(envs map[string]string) keyValueRedactor {
 	var values []string
 	for name := range strings.SplitSeq(envs[secretEnvKeyList], ",") {
-		if v := envs[strings.TrimSpace(name)]; len(v) >= minSecretValueLen {
+		if v := strings.TrimSpace(envs[strings.TrimSpace(name)]); len(v) >= minSecretValueLen {
 			values = append(values, v)
 		}
 	}
@@ -72,7 +71,7 @@ func (r keyValueRedactor) redactEach(values []string, redact func(string) string
 
 	out := make([]string, len(values))
 	for i, v := range values {
-		out[i] = redact(r.maskSecretValues(v))
+		out[i] = r.maskSecretValues(redact(v))
 	}
 
 	return out
@@ -93,11 +92,15 @@ func redactArg(arg string) string {
 		return masked
 	}
 
-	return redactText(arg)
+	return maskPairsInText(arg)
 }
 
 func redactText(text string) string {
-	return keyValueInText.ReplaceAllStringFunc(maskURLUserinfo(text), func(pair string) string {
+	return maskPairsInText(maskURLUserinfo(text))
+}
+
+func maskPairsInText(text string) string {
+	return keyValueInText.ReplaceAllStringFunc(text, func(pair string) string {
 		masked, _ := maskPair(pair)
 
 		return masked
