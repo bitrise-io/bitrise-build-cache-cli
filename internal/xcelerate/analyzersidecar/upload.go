@@ -36,8 +36,9 @@ type Uploader struct {
 	Logger   log.Logger
 }
 
-func NewUploader(client detailsPutter, enabled func() bool, logger log.Logger) *Uploader {
-	return &Uploader{Client: client, Enabled: enabled, Logger: logger}
+// NewUploader also masks the values of the envs named in BITRISE_SECRET_ENV_KEY_LIST.
+func NewUploader(client detailsPutter, enabled func() bool, envs map[string]string, logger log.Logger) *Uploader {
+	return &Uploader{Client: client, Enabled: enabled, Redactor: newKeyValueRedactor(envs), Logger: logger}
 }
 
 // Upload logs its outcome instead of returning it.

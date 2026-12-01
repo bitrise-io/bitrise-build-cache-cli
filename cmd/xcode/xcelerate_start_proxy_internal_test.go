@@ -399,6 +399,21 @@ func Test_newAnalyticsBundle_detailsUploadFollowsConfigOrEnv(t *testing.T) {
 	}
 }
 
+func Test_newAnalyticsBundle_masksDeclaredSecretValues(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	envs := map[string]string{
+		xcelerate.EnvDetailsUpload:    "1",
+		"BITRISE_SECRET_ENV_KEY_LIST": "MAPS_SDK_KEY",
+		"MAPS_SDK_KEY":                wiringTestSecret,
+	}
+	ap := live.Default(bundleTestLogger).Bind(map[string]string{})
+
+	b := newAnalyticsBundle(context.Background(), xcelerate.Config{AuthConfig: auth.Credential{Token: "t", WorkspaceID: "w"}}, envs, noopCommandFunc, bundleTestLogger, ap)
+	require.NotNil(t, b.analyzerSidecars.Uploader)
+
+	assertSecretMasked(t, b.analyzerSidecars.Uploader)
+}
+
 func Test_liveDetailsUploadGate_warnsWhenTheConfigIsUnreadable(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	logger := newBundleTestLogger()

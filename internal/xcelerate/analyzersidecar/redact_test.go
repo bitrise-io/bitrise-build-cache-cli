@@ -49,6 +49,53 @@ func TestKeyValueRedactor_MasksSecretKeyedValues(t *testing.T) {
 	assert.Equal(t, []string{"error: rejected GITHUB_TOKEN=[REDACTED] and CONFIG=Debug in /src/TokenStore.swift", "error: bad --api-key=[REDACTED]"}, got.Tasks[0].Errors)
 }
 
+func TestKeyValueRedactor_MasksDeclaredSecretValues(t *testing.T) {
+	envs := map[string]string{
+		"BITRISE_SECRET_ENV_KEY_LIST": "MAPS_SDK_KEY, GH_PAT,SHORT,MISSING,EMPTY",
+		"MAPS_SDK_KEY":                "AIzaFAKE123",
+		"GH_PAT":                      "ghp_fake456",
+		"SHORT":                       "abc",
+		"EMPTY":                       "",
+		"APP_NAME":                    "MyApp",
+	}
+	rep := buildanalyzer.Report{Tasks: []buildanalyzer.Task{{
+		Args: []string{
+			`-DMAPS_SDK_KEY=@"AIzaFAKE123"`,
+			"--auth-token",
+			"ghp_fake456",
+			"MATCH_KEYCHAIN_PASSPHRASE=hunter22",
+			"FASTLANE_SESSION=s1",
+			"-DAPP_NAME=MyApp",
+			"-Iabc/include",
+		},
+		Errors: []string{"error: 401 for Authorization: Bearer ghp_fake456"},
+	}}}
+
+	got := newKeyValueRedactor(envs).Redact(rep)
+
+	assert.Equal(t, []string{
+		`-DMAPS_SDK_KEY=@"[REDACTED]"`,
+		"--auth-token",
+		"[REDACTED]",
+		"MATCH_KEYCHAIN_PASSPHRASE=[REDACTED]",
+		"FASTLANE_SESSION=[REDACTED]",
+		"-DAPP_NAME=MyApp",
+		"-Iabc/include",
+	}, got.Tasks[0].Args)
+	assert.Equal(t, []string{"error: 401 for Authorization: Bearer [REDACTED]"}, got.Tasks[0].Errors)
+}
+
+func TestKeyValueRedactor_MasksTheLongerOfOverlappingSecrets(t *testing.T) {
+	envs := map[string]string{
+		"BITRISE_SECRET_ENV_KEY_LIST": "PART,WHOLE",
+		"PART":                        "s3cr3t",
+		"WHOLE":                       "s3cr3t-suffix",
+	}
+	rep := buildanalyzer.Report{Tasks: []buildanalyzer.Task{{Args: []string{"x=s3cr3t-suffix"}}}}
+
+	assert.Equal(t, []string{"x=[REDACTED]"}, newKeyValueRedactor(envs).Redact(rep).Tasks[0].Args)
+}
+
 func TestKeyValueRedactor_MasksURLUserinfo(t *testing.T) {
 	rep := buildanalyzer.Report{Tasks: []buildanalyzer.Task{{
 		Args: []string{
@@ -108,7 +155,7 @@ func TestProducer_UploadsTheRedactedReportAndKeepsTheSidecarIntact(t *testing.T)
 	rep.Tasks[0].Args = []string{"/usr/bin/ld", "API_TOKEN=s3cr3t"}
 	producer, p := newTestProducer(t, reportRunFn(rep))
 	putter, sent := capturingPutter(nil)
-	producer.Uploader = NewUploader(putter, uploadOn, uploadTestLogger())
+	producer.Uploader = NewUploader(putter, uploadOn, nil, uploadTestLogger())
 	logs := writeLogs(t, t.TempDir(), "only.xcactivitylog")
 
 	spawnAndWait(t, producer, Job{InvocationID: "inv-1", LogPath: logs[0]})
@@ -124,9 +171,20 @@ type stubRedactor struct{ out buildanalyzer.Report }
 
 func (s stubRedactor) Redact(buildanalyzer.Report) buildanalyzer.Report { return s.out }
 
+func TestUploader_MasksTheValuesOfDeclaredSecretEnvs(t *testing.T) {
+	putter, sent := capturingPutter(nil)
+	envs := map[string]string{"BITRISE_SECRET_ENV_KEY_LIST": "MAPS_SDK_KEY", "MAPS_SDK_KEY": "AIzaFAKE123"}
+	rep := uploadTestReport()
+	rep.Tasks[0].Args = []string{`-DMAPS_SDK_KEY=@"AIzaFAKE123"`}
+
+	NewUploader(putter, uploadOn, envs, uploadTestLogger()).Upload(context.Background(), "inv-1", rep)
+
+	assert.NotContains(t, string(*sent), "AIzaFAKE123")
+}
+
 func TestUploader_UsesTheInjectedRedactor(t *testing.T) {
 	putter, sent := capturingPutter(nil)
-	u := NewUploader(putter, uploadOn, uploadTestLogger())
+	u := NewUploader(putter, uploadOn, nil, uploadTestLogger())
 	u.Redactor = stubRedactor{out: buildanalyzer.Report{Build: buildanalyzer.BuildMeta{Title: "swapped"}}}
 
 	u.Upload(context.Background(), "inv-1", uploadTestReport())

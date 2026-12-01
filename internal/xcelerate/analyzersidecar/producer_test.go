@@ -382,7 +382,7 @@ func TestProducer_UploadsAPartialReportAsIs(t *testing.T) {
 		return buildanalyzer.Report{Partial: buildanalyzer.PartialNewerBuildData, Unjoined: []string{"build.db"}}, nil, nil
 	})
 	putter, sent := capturingPutter(nil)
-	producer.Uploader = NewUploader(putter, uploadOn, uploadTestLogger())
+	producer.Uploader = NewUploader(putter, uploadOn, nil, uploadTestLogger())
 	logs := writeLogs(t, t.TempDir(), "only.xcactivitylog")
 
 	spawnAndWait(t, producer, Job{InvocationID: "inv-partial", LogPath: logs[0]})

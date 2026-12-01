@@ -3,7 +3,10 @@
 package xcode
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -35,6 +38,57 @@ func countingDetailsClient(t *testing.T) (*analytics.Client, *atomic.Int32) {
 	return client, &hits
 }
 
+func capturingDetailsClient(t *testing.T) (*analytics.Client, *[]byte) {
+	t.Helper()
+
+	var body []byte
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		zr, err := gzip.NewReader(r.Body)
+		if assert.NoError(t, err) {
+			body, err = io.ReadAll(zr)
+			assert.NoError(t, err)
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(srv.Close)
+
+	client, err := analytics.NewClient(srv.URL, nil, bundleTestLogger)
+	require.NoError(t, err)
+
+	return client, &body
+}
+
+const wiringTestSecret = "AIzaFAKE123"
+
+func secretArgReport() buildanalyzer.Report {
+	return buildanalyzer.Report{Tasks: []buildanalyzer.Task{{Args: []string{`-DMAPS_SDK_KEY=@"` + wiringTestSecret + `"`}}}}
+}
+
+func assertSecretMasked(t *testing.T, uploader *analyzersidecar.Uploader) {
+	t.Helper()
+
+	client, body := capturingDetailsClient(t)
+	uploader.Client = client
+
+	uploader.Upload(context.Background(), "inv-1", secretArgReport())
+
+	require.NotEmpty(t, *body)
+	assert.False(t, bytes.Contains(*body, []byte(wiringTestSecret)), "declared secret value reached the upload: %s", *body)
+}
+
+func TestXcodebuildRunner_resolveAnalyzerSidecar_masksDeclaredSecretValues(t *testing.T) {
+	t.Setenv(xcelerate.EnvDetailsUpload, "1")
+	t.Setenv("BITRISE_SECRET_ENV_KEY_LIST", "MAPS_SDK_KEY")
+	t.Setenv("MAPS_SDK_KEY", wiringTestSecret)
+	c := &XcodebuildRunner{Logger: bundleTestLogger, Paths: paths.FromHome(t.TempDir())}
+
+	producer, ok := c.resolveAnalyzerSidecar().(*analyzersidecar.Producer)
+	require.True(t, ok)
+	require.NotNil(t, producer.Uploader)
+
+	assertSecretMasked(t, producer.Uploader)
+}
+
 func TestNewAnalyzerSidecarProducer_uploadsWhileTheGateIsOn(t *testing.T) {
 	cases := map[string]struct {
 		gate         bool
@@ -52,7 +106,7 @@ func TestNewAnalyzerSidecarProducer_uploadsWhileTheGateIsOn(t *testing.T) {
 			if !tc.withClient {
 				client = nil
 			}
-			producer := newAnalyzerSidecarProducer(paths.FromHome(t.TempDir()), bundleTestLogger, client, func() bool { return tc.gate })
+			producer := newAnalyzerSidecarProducer(paths.FromHome(t.TempDir()), bundleTestLogger, client, nil, func() bool { return tc.gate })
 			if producer.Uploader != nil {
 				producer.Uploader.Upload(context.Background(), "inv-1", buildanalyzer.Report{})
 			}

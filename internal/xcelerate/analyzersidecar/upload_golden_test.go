@@ -55,7 +55,7 @@ func TestUploader_GoldenV1Body(t *testing.T) {
 			rep := readGoldenReport(t, tc.report)
 			rep.Unjoined = tc.unjoined
 
-			analyzersidecar.NewUploader(client, func() bool { return true }, log.NewLogger()).Upload(context.Background(), "inv-golden", rep)
+			analyzersidecar.NewUploader(client, func() bool { return true }, nil, log.NewLogger()).Upload(context.Background(), "inv-golden", rep)
 
 			require.Len(t, bodies, 1)
 			assert.Equal(t, "1", headers.Get("Version"))

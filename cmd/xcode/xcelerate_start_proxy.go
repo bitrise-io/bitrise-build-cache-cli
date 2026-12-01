@@ -349,7 +349,7 @@ func newAnalyticsBundle(
 		b.healthPath = pathResolver.EnrichmentHealthFile()
 		b.homeDir = pathResolver.Home
 		b.sessionsDir = pathResolver.XcelerateSessionsDir()
-		b.analyzerSidecars = newAnalyzerSidecarProducer(pathResolver, logger, client, liveDetailsUploadGate(envProvider, logger))
+		b.analyzerSidecars = newAnalyzerSidecarProducer(pathResolver, logger, client, envProvider, liveDetailsUploadGate(envProvider, logger))
 	}
 
 	return b

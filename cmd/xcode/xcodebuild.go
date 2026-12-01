@@ -653,16 +653,16 @@ func (c *XcodebuildRunner) resolveAnalyzerSidecar() analyzerSidecarProducer {
 
 	config := c.Config
 
-	return newAnalyzerSidecarProducer(p, c.Logger, client, func() bool {
+	return newAnalyzerSidecarProducer(p, c.Logger, client, envs, func() bool {
 		return xcelerate.ResolveDetailsUpload(config, envs, c.Logger)
 	})
 }
 
 // newAnalyzerSidecarProducer keeps a nil *analytics.Client from reaching the Uploader as a non-nil interface.
-func newAnalyzerSidecarProducer(p paths.Paths, logger log.Logger, client *analytics.Client, uploadEnabled func() bool) *analyzersidecar.Producer {
+func newAnalyzerSidecarProducer(p paths.Paths, logger log.Logger, client *analytics.Client, envs map[string]string, uploadEnabled func() bool) *analyzersidecar.Producer {
 	producer := analyzersidecar.NewProducer(p, logger)
 	if client != nil {
-		producer.Uploader = analyzersidecar.NewUploader(client, uploadEnabled, logger)
+		producer.Uploader = analyzersidecar.NewUploader(client, uploadEnabled, envs, logger)
 	}
 
 	return producer
