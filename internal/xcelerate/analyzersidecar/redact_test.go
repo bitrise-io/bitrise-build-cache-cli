@@ -180,9 +180,11 @@ func TestUploader_MasksTheValuesOfDeclaredSecretEnvs(t *testing.T) {
 	rep := uploadTestReport()
 	rep.Tasks[0].Args = []string{`-DMAPS_SDK_KEY=@"AIzaFAKE123"`}
 
-	NewUploader(putter, uploadOn, envs, uploadTestLogger()).Upload(context.Background(), "inv-1", rep)
+	logger := uploadTestLogger()
+	NewUploader(putter, uploadOn, envs, logger).Upload(context.Background(), "inv-1", rep)
 
 	assert.NotContains(t, string(*sent), "AIzaFAKE123")
+	logger.AssertCalled(t, "Debugf", "Invocation details: masking %d declared secret values", 1)
 }
 
 func TestUploader_UsesTheInjectedRedactor(t *testing.T) {

@@ -223,6 +223,8 @@ a re-parse.
 way), also uploads a redacted copy of each invocation's report. A
 running proxy re-reads the config before every upload but reads the env
 override from its own environment, so a later shell `export` misses it.
+The same goes for the secret values it masks: only those named in its
+own start environment's `BITRISE_SECRET_ENV_KEY_LIST`.
 
 On shutdown the proxy has 3 s from the signal for its final sweep,
 analysis and uploads. Uploads still running ~250 ms before that deadline

@@ -40,7 +40,12 @@ type Uploader struct {
 
 // NewUploader also masks the values of the envs named in BITRISE_SECRET_ENV_KEY_LIST.
 func NewUploader(client detailsPutter, enabled func() bool, envs map[string]string, logger log.Logger) *Uploader {
-	return &Uploader{Client: client, Enabled: enabled, Redactor: newKeyValueRedactor(envs), Logger: logger}
+	r := newKeyValueRedactor(envs)
+	if logger != nil {
+		logger.Debugf("Invocation details: masking %d declared secret values", len(r.secretValues))
+	}
+
+	return &Uploader{Client: client, Enabled: enabled, Redactor: r, Logger: logger}
 }
 
 // StopBy cuts off uploads still running at deadline and skips any that start after it.
