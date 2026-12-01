@@ -322,6 +322,9 @@ type sidecarStatsHandler struct {
 	// gopsutil-driven process introspection.
 	derivedDataPathFromEntries func(entries []AncestryEntry) string
 
+	// Injectable for the same reason as derivedDataPathFromEntries.
+	parentInvocationIDFromEntries func(entries []AncestryEntry) string
+
 	// wrapperSessionActive returns true when p.currentSession != nil at
 	// TagConn time; derivation skips in that case because the wrapper already
 	// owns the InvocationID.

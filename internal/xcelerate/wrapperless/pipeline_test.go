@@ -4,6 +4,8 @@ package wrapperless_test
 
 import (
 	"context"
+	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -209,4 +211,69 @@ func TestPipeline_SlowPUTDoesNotBlockProxyStamp(t *testing.T) {
 
 	ids := proxy.snapshot()
 	require.GreaterOrEqual(t, len(ids), 3, "proxy must be reseated for build 2 while enriched PUT is still blocked")
+}
+
+func TestPipeline_RelationCarriesPerBuildParent(t *testing.T) {
+	putter := &recordingPutter{}
+	relMock := &InvocationRelationPutterMock{}
+	alloc := wrapperless.NewAllocator("h", 42, 1_000)
+
+	p := &wrapperless.Pipeline{
+		HomeDir:   t.TempDir(),
+		Allocator: alloc,
+		Proxy:     &fakeProxy{},
+		Emitter:   &wrapperless.Emitter{Client: putter, RelationClient: relMock, DrainInterval: time.Hour},
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	require.NoError(t, p.Start(ctx))
+
+	builds := []struct{ hex, scheme, parent string }{
+		{"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "BuildA", "parent-A"},
+		{"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "BuildB", "parent-B"},
+		{"cccccccccccccccccccccccccccccccc", "BuildC", ""},
+	}
+	for i, b := range builds {
+		alloc.PushStart(wrapperless.Start{At: time.Unix(int64(10*i), 0), BuildRequestHex: b.hex, Action: wrapperless.PrimaryActionBuild})
+		p.RegisterPeer(os.Getpid(), wrapperless.AncestryCLI, 1, b.parent)
+		alloc.PushEnd(wrapperless.End{
+			At:               time.Unix(int64(10*i+1), 0),
+			Scheme:           b.scheme,
+			Action:           wrapperless.PrimaryActionBuild,
+			UniqueIdentifier: b.hex,
+			Success:          true,
+		})
+	}
+
+	require.Eventually(t, func() bool {
+		n := 0
+		for _, c := range putter.snapshot() {
+			if c.Success {
+				n++
+			}
+		}
+
+		return n == len(builds)
+	}, 2*time.Second, 5*time.Millisecond)
+	p.Close()
+
+	childByScheme := map[string]string{}
+	for _, c := range putter.snapshot() {
+		for _, b := range builds {
+			if strings.Contains(c.Command, b.scheme) {
+				childByScheme[b.scheme] = c.InvocationID
+			}
+		}
+	}
+
+	parentByChild := map[string]string{}
+	for _, c := range relMock.PutInvocationRelationCalls() {
+		parentByChild[c.Rel.ChildInvocationID] = c.Rel.ParentInvocationID
+	}
+
+	assert.Equal(t, map[string]string{
+		childByScheme["BuildA"]: "parent-A",
+		childByScheme["BuildB"]: "parent-B",
+	}, parentByChild, "each relation carries its own build's parent; a parentless build sends none")
 }

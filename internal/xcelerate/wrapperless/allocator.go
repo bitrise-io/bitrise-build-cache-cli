@@ -84,6 +84,7 @@ func NewAllocator(hostname string, proxyPID int, proxyStartMS int64) *Allocator 
 func (a *Allocator) PushStart(s Start) { a.push(TimelineEvent{Kind: EventKindStart, Start: s}) }
 func (a *Allocator) PushEnd(e End)     { a.push(TimelineEvent{Kind: EventKindEnd, End: e}) }
 func (a *Allocator) PushQuit(q Quit)   { a.push(TimelineEvent{Kind: EventKindQuit, Quit: q}) }
+func (a *Allocator) PushPeer(p Peer)   { a.push(TimelineEvent{Kind: EventKindPeer, Peer: p}) }
 
 func (a *Allocator) push(ev TimelineEvent) {
 	select {
@@ -125,6 +126,18 @@ func (a *Allocator) Handle(ev TimelineEvent) {
 		a.onEnd(ev.End)
 	case EventKindQuit:
 		a.onQuit(ev.Quit)
+	case EventKindPeer:
+		a.onPeer(ev.Peer)
+	}
+}
+
+// Last peer wins, empty included, so a prior build's tail peer cannot leak its parent.
+func (a *Allocator) onPeer(p Peer) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	if a.open != nil {
+		a.open.ParentInvocationID = p.ParentInvocationID
 	}
 }
 

@@ -48,9 +48,9 @@ type Pipeline struct {
 }
 
 type putJob struct {
-	phase   Phase
-	bucket  Bucket
-	hitRate float32
+	phase  Phase
+	bucket Bucket
+	hits   HitStats
 }
 
 const (
@@ -198,7 +198,7 @@ func (p *Pipeline) putWorker(queue chan putJob, done chan struct{}) {
 			}
 		case PhaseEnriched:
 			if p.Emitter != nil {
-				p.Emitter.EmitEnriched(job.bucket, job.hitRate)
+				p.Emitter.EmitEnriched(job.bucket, job.hits)
 			}
 		}
 	}
@@ -232,7 +232,7 @@ func (p *Pipeline) directEmit(job putJob) {
 	case PhaseSlim:
 		p.Emitter.EmitSlim(job.bucket)
 	case PhaseEnriched:
-		p.Emitter.EmitEnriched(job.bucket, job.hitRate)
+		p.Emitter.EmitEnriched(job.bucket, job.hits)
 	}
 }
 
@@ -241,11 +241,7 @@ func (p *Pipeline) persistJob(job putJob) {
 		return
 	}
 
-	p.Emitter.persistPending(Payload{
-		Phase:   job.phase,
-		Bucket:  job.bucket,
-		HitRate: job.hitRate,
-	})
+	p.Emitter.persistPending(newPayload(job.phase, job.bucket, job.hits))
 }
 
 func (p *Pipeline) flushQueueToPending(q chan putJob) {
@@ -278,9 +274,13 @@ func (p *Pipeline) debugf(format string, args ...any) {
 	p.Logger.Debugf(format, args...)
 }
 
-// RegisterPeer feeds a peer PID into the QuitWatcher. Callers (the proxy)
-// invoke this on each TagConn so the pipeline learns whom to watch.
-func (p *Pipeline) RegisterPeer(pid int, ancestry Ancestry, startTimeMS int64) {
+// RegisterPeer feeds a peer PID into the QuitWatcher and its parent invocation
+// into the open bucket. Callers (the proxy) invoke this on each TagConn.
+func (p *Pipeline) RegisterPeer(pid int, ancestry Ancestry, startTimeMS int64, parentInvocationID string) {
+	if p.Allocator != nil {
+		p.Allocator.PushPeer(Peer{ParentInvocationID: parentInvocationID})
+	}
+
 	if p.QuitWatcher == nil {
 		return
 	}
@@ -327,7 +327,7 @@ func (p *Pipeline) onBucketReady(b Bucket) {
 		p.debugf("Pipeline: cancel state unknown for %s (outcome=%v), keeping manifest outcome", b.XCActivityLogPath, logMetrics.Outcome)
 	}
 
-	p.enqueue(putJob{phase: PhaseEnriched, bucket: b, hitRate: computeHitRate(b, logMetrics)})
+	p.enqueue(putJob{phase: PhaseEnriched, bucket: b, hits: computeHitStats(b, logMetrics)})
 }
 
 func hostAndSelf() (string, int, int64) {

@@ -33,6 +33,7 @@ import (
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/wrapperless"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/xcodeversion"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/xcresult"
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/pkg/common/childstats"
 	remoteexecution "github.com/bitrise-io/bitrise-build-cache-cli/v3/proto/build/bazel/remote/execution/v2"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/proto/kv_storage"
 )
@@ -258,6 +259,7 @@ func StartXcodeCacheProxy(
 type analyticsBundle struct {
 	client           *analytics.Client
 	authProvider     *live.Bound
+	tokenSupplier    func() string
 	metadata         configcommon.CacheConfigMetadata
 	pending          *enrichment.Store
 	handledManifests *enrichment.HandledManifestStore
@@ -297,10 +299,11 @@ func newAnalyticsBundle(
 	}
 
 	b := &analyticsBundle{
-		client:       client,
-		authProvider: authProvider,
-		metadata:     configcommon.NewMetadata(envProvider, invocationUsername(envProvider), commandFunc, utils.DefaultOsProxy{}, logger),
-		logger:       logger,
+		client:        client,
+		authProvider:  authProvider,
+		tokenSupplier: tokenSupplier,
+		metadata:      configcommon.NewMetadata(envProvider, invocationUsername(envProvider), commandFunc, utils.DefaultOsProxy{}, logger),
+		logger:        logger,
 	}
 
 	if version, buildNumber, err := xcodeversion.Resolve(ctx, config.OriginalXcodebuildPath, commandFunc); err != nil {
@@ -576,31 +579,7 @@ func maybeStartWrapperlessPipeline(
 		return nil
 	}
 
-	parentInvocationID := envProvider["BITRISE_INVOCATION_ID"]
-
-	emitter := &wrapperless.Emitter{
-		Client:              bundle.client,
-		Auth:                bundle.authProvider.Get(ctx),
-		Metadata:            bundle.metadata,
-		XcodeVersion:        bundle.xcodeVersion,
-		XcodeBuildNumber:    bundle.xcodeBuildNumber,
-		Logger:              logger,
-		PendingSlimPath:     resolver.WrapperlessPendingSlimPath(),
-		PendingEnrichedPath: resolver.WrapperlessPendingEnrichedPath(),
-		// Minted here because the `ensureWatcher` gate — which normally mints
-		// it on the enricher path — is off under wrapperless.
-		LocalLogAppender:   invocationlog.Default(logger),
-		ParentInvocationID: parentInvocationID,
-	}
-	if bundle.healthPath != "" {
-		// Reuse the enricher's health.json so `doctor` observes the same health
-		// rhythm regardless of which flow (wrapper, enricher, wrapperless)
-		// emitted the row.
-		emitter.Health = &enrichment.HealthWriter{Path: bundle.healthPath}
-	}
-	if parentInvocationID != "" {
-		emitter.RelationClient = buildRelationClient(ctx, bundle, envProvider, logger)
-	}
+	emitter := newWrapperlessEmitter(ctx, bundle, resolver, envProvider, logger)
 
 	seenStore := &wrapperless.HandledManifestStore{Path: resolver.WrapperlessHandledManifestsPath()}
 
@@ -632,20 +611,79 @@ func maybeStartWrapperlessPipeline(
 	return pipeline
 }
 
-// buildRelationClient mirrors the wrapper's resolveRelationAPI: multiplatform
-// client wired to the current credential via GradleToken. Auth resolution
-// errors are ignored so the client is still built — matches the existing
-// tokenSupplier in newAnalyticsBundle, where a late auth hiccup surfaces as a
-// server-side 401 rather than a silently disabled analytics path.
-func buildRelationClient(
+func newWrapperlessEmitter(
 	ctx context.Context,
 	bundle *analyticsBundle,
+	resolver paths.Paths,
 	envProvider map[string]string,
 	logger log.Logger,
-) wrapperless.InvocationRelationPutter {
-	cred, origin, _ := bundle.authProvider.Resolve(context.WithoutCancel(ctx))
+) *wrapperless.Emitter {
+	emitter := &wrapperless.Emitter{
+		Client:              bundle.client,
+		Auth:                bundle.authProvider.Get(ctx),
+		Metadata:            bundle.metadata,
+		XcodeVersion:        bundle.xcodeVersion,
+		XcodeBuildNumber:    bundle.xcodeBuildNumber,
+		Logger:              logger,
+		PendingSlimPath:     resolver.WrapperlessPendingSlimPath(),
+		PendingEnrichedPath: resolver.WrapperlessPendingEnrichedPath(),
+		// Minted here because the `ensureWatcher` gate — which normally mints
+		// it on the enricher path — is off under wrapperless.
+		LocalLogAppender: invocationlog.Default(logger),
+		RelationClient:   buildRelationClient(bundle, envProvider, logger),
+		ChildStats:       childStatsLedger{},
+	}
+	if bundle.healthPath != "" {
+		// Reuse the enricher's health.json so `doctor` observes the same health
+		// rhythm regardless of which flow (wrapper, enricher, wrapperless)
+		// emitted the row.
+		emitter.Health = &enrichment.HealthWriter{Path: bundle.healthPath}
+	}
 
-	client, _ := multiplatform.NewClient(configcommon.MultiplatformAnalyticsURL(envProvider), authpkg.GradleToken(cred, origin), logger)
+	return emitter
+}
 
-	return client
+func buildRelationClient(bundle *analyticsBundle, envProvider map[string]string, logger log.Logger) wrapperless.InvocationRelationPutter {
+	if bundle.tokenSupplier == nil {
+		return nil
+	}
+
+	return relationPutter{
+		baseURL: configcommon.MultiplatformAnalyticsURL(envProvider),
+		token:   bundle.tokenSupplier,
+		logger:  logger,
+	}
+}
+
+// relationPutter resolves the token per PUT: the proxy outlives expiring
+// credentials.
+type relationPutter struct {
+	baseURL string
+	token   func() string
+	logger  log.Logger
+}
+
+func (r relationPutter) PutInvocationRelation(rel multiplatform.InvocationRelation) error {
+	client, err := multiplatform.NewClient(r.baseURL, r.token(), r.logger)
+	if err != nil {
+		return fmt.Errorf("create multiplatform analytics client: %w", err)
+	}
+
+	return client.PutInvocationRelation(rel) //nolint:wrapcheck // emitter logs it with parent/child context
+}
+
+type childStatsLedger struct{}
+
+func (childStatsLedger) WriteChildStats(s wrapperless.ChildStats) error {
+	//nolint:wrapcheck // emitter logs it with parent/child context
+	return childstats.NewWriter().Write(childstats.Entry{
+		ChildInvocationID:  s.ChildInvocationID,
+		ParentInvocationID: s.ParentInvocationID,
+		BuildTool:          "xcode",
+		HitRate:            s.HitStats.Rate,
+		Hits:               s.HitStats.Hits,
+		Total:              s.HitStats.Total,
+		BenchmarkPhase:     s.BenchmarkPhase,
+		Failed:             s.Failed,
+	})
 }

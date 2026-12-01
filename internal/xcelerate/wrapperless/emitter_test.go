@@ -8,15 +8,20 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	utilsMocks "github.com/bitrise-io/go-utils/v2/mocks"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/analytics/multiplatform"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/blobstats"
+	configcommon "github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/config/common"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/invocations"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/analytics"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/enrichment"
@@ -77,7 +82,7 @@ func TestEmitter_SlimThenEnrichedSameID(t *testing.T) {
 
 	b := newBucket()
 	e.EmitSlim(b)
-	e.EmitEnriched(b, 0.75)
+	e.EmitEnriched(b, wrapperless.HitStats{Rate: 0.75})
 
 	calls := putter.snapshot()
 	require.Len(t, calls, 2)
@@ -129,7 +134,7 @@ func TestEmitter_EnrichedPersistsOnFailure(t *testing.T) {
 	}
 
 	b := newBucket()
-	e.EmitEnriched(b, 0.42)
+	e.EmitEnriched(b, wrapperless.HitStats{Rate: 0.42})
 
 	body, err := os.ReadFile(path) //nolint:gosec // test file
 	require.NoError(t, err)
@@ -158,7 +163,7 @@ func TestEmitter_DrainReplaysPendingAndClearsFile(t *testing.T) {
 		Client:              putter,
 		PendingEnrichedPath: path,
 	}
-	seed.EmitEnriched(newBucket(), 0.5)
+	seed.EmitEnriched(newBucket(), wrapperless.HitStats{Rate: 0.5})
 
 	// New emitter with succeeding client — drain should replay + clear.
 	ok := &recordingPutter{}
@@ -238,7 +243,7 @@ func TestEmitter_DrainAgesOutStaleEntries(t *testing.T) {
 func TestEmitter_NilClientIsNoop(t *testing.T) {
 	e := &wrapperless.Emitter{}
 	e.EmitSlim(newBucket())
-	e.EmitEnriched(newBucket(), 1.0)
+	e.EmitEnriched(newBucket(), wrapperless.HitStats{Rate: 1.0})
 }
 
 type recordingAppender struct {
@@ -272,7 +277,7 @@ func TestEmitter_EmitEnriched_TicksHealthOnSuccess(t *testing.T) {
 		Health: hw,
 	}
 
-	e.EmitEnriched(newBucket(), 0.5)
+	e.EmitEnriched(newBucket(), wrapperless.HitStats{Rate: 0.5})
 
 	snap, err := enrichment.LoadHealth(hw.Path)
 	require.NoError(t, err)
@@ -295,7 +300,7 @@ func TestEmitter_EmitEnriched_TicksHealthOnFailure(t *testing.T) {
 		Health: hw,
 	}
 
-	e.EmitEnriched(newBucket(), 0.5)
+	e.EmitEnriched(newBucket(), wrapperless.HitStats{Rate: 0.5})
 
 	snap, err := enrichment.LoadHealth(hw.Path)
 	require.NoError(t, err)
@@ -314,7 +319,7 @@ func TestEmitter_EmitEnriched_AppendsLocalLog(t *testing.T) {
 	}
 
 	b := newBucket()
-	e.EmitEnriched(b, 0.75)
+	e.EmitEnriched(b, wrapperless.HitStats{Rate: 0.75})
 
 	recs := appender.snapshot()
 	require.Len(t, recs, 1, "successful enriched PUT must append exactly one local-log record")
@@ -335,7 +340,7 @@ func TestEmitter_EmitEnriched_LocalLogOmittedOnFailure(t *testing.T) {
 		LocalLogAppender: appender,
 	}
 
-	e.EmitEnriched(newBucket(), 0.5)
+	e.EmitEnriched(newBucket(), wrapperless.HitStats{Rate: 0.5})
 
 	assert.Empty(t, appender.snapshot(), "failed PUT must not reach the local log")
 }
@@ -353,7 +358,7 @@ func TestEmitter_EmitEnriched_CancelledMapsToWireAndLocalLog(t *testing.T) {
 	b.Success = true
 	b.SuccessKnown = true
 
-	e.EmitEnriched(b, 0.5)
+	e.EmitEnriched(b, wrapperless.HitStats{Rate: 0.5})
 
 	calls := putter.snapshot()
 	require.Len(t, calls, 1)
@@ -374,7 +379,7 @@ func TestEmitter_EmitEnriched_NonCancelled_OmitsCancelled(t *testing.T) {
 	putter := &recordingPutter{}
 	e := &wrapperless.Emitter{Client: putter}
 
-	e.EmitEnriched(newBucket(), 0.5)
+	e.EmitEnriched(newBucket(), wrapperless.HitStats{Rate: 0.5})
 
 	calls := putter.snapshot()
 	require.Len(t, calls, 1)
@@ -411,7 +416,7 @@ func TestEmitter_EmitEnriched_BuildFailedKeepsOriginalError(t *testing.T) {
 	b.Success = false
 	b.SuccessKnown = true
 
-	e.EmitEnriched(b, 0)
+	e.EmitEnriched(b, wrapperless.HitStats{})
 
 	calls := putter.snapshot()
 	require.Len(t, calls, 1)
@@ -419,76 +424,114 @@ func TestEmitter_EmitEnriched_BuildFailedKeepsOriginalError(t *testing.T) {
 	assert.Equal(t, "xcode build failed", calls[0].Error, "non-cancel failure must keep the original message")
 }
 
+func parentedBucket(parent string) wrapperless.Bucket {
+	b := newBucket()
+	b.ParentInvocationID = parent
+
+	return b
+}
+
 func TestEmitter_EmitEnriched_FiresRelationOnSuccess(t *testing.T) {
 	relMock := &InvocationRelationPutterMock{}
+	now := time.Unix(500, 0)
 	e := &wrapperless.Emitter{
-		Client:             &recordingPutter{},
-		RelationClient:     relMock,
-		ParentInvocationID: "parent-inv-id",
+		Client:         &recordingPutter{},
+		RelationClient: relMock,
+		Now:            func() time.Time { return now },
 	}
 
-	b := newBucket()
-	e.EmitEnriched(b, 0.75)
+	b := parentedBucket("parent-inv-id")
+	e.EmitEnriched(b, wrapperless.HitStats{Rate: 0.75})
+	e.Stop()
 
 	calls := relMock.PutInvocationRelationCalls()
 	require.Len(t, calls, 1, "a successful enriched PUT with a known parent must emit exactly one relation")
 
-	rel := calls[0].Rel
-	assert.Equal(t, "parent-inv-id", rel.ParentInvocationID)
-	assert.Equal(t, b.InvocationID, rel.ChildInvocationID)
-	assert.Equal(t, "xcode", rel.BuildTool)
-	assert.False(t, rel.InvocationDate.IsZero())
+	assert.Equal(t, multiplatform.InvocationRelation{
+		ParentInvocationID: "parent-inv-id",
+		ChildInvocationID:  b.InvocationID,
+		InvocationDate:     now,
+		BuildTool:          "xcode",
+	}, calls[0].Rel)
 }
 
-func TestEmitter_EmitEnriched_SkipsRelationWhenParentUnknown(t *testing.T) {
+func TestEmitter_EmitEnriched_SkipsParentReportingWhenParentUnknown(t *testing.T) {
 	relMock := &InvocationRelationPutterMock{}
+	statsMock := &ChildStatsWriterMock{}
 	putter := &recordingPutter{}
 	e := &wrapperless.Emitter{
 		Client:         putter,
 		RelationClient: relMock,
+		ChildStats:     statsMock,
 	}
 
-	e.EmitEnriched(newBucket(), 0.5)
+	e.EmitEnriched(newBucket(), wrapperless.HitStats{Rate: 0.5})
+	e.Stop()
 
-	// Positive side: the enriched PUT must have reached the putter — cross-asserts
-	// that the skip is "no parent" not "emitter bailed early".
 	require.Len(t, putter.snapshot(), 1, "enriched PUT must still fire even without a parent")
-	assert.Empty(t, relMock.PutInvocationRelationCalls(), "no parent env ⇒ no relation call")
+	assert.Empty(t, relMock.PutInvocationRelationCalls(), "no parent ⇒ no relation call")
+	assert.Empty(t, statsMock.WriteChildStatsCalls(), "no parent ⇒ no child stats entry")
 }
 
 func TestEmitter_EmitEnriched_SkipsRelationWhenClientNil(t *testing.T) {
 	putter := &recordingPutter{}
+	statsMock := &ChildStatsWriterMock{}
 	e := &wrapperless.Emitter{
-		Client:             putter,
-		ParentInvocationID: "parent-inv-id",
+		Client:     putter,
+		ChildStats: statsMock,
 	}
 
 	assert.NotPanics(t, func() {
-		e.EmitEnriched(newBucket(), 0.5)
+		e.EmitEnriched(parentedBucket("parent-inv-id"), wrapperless.HitStats{Rate: 0.5})
+		e.Stop()
 	}, "nil RelationClient must be silently skipped, not panic")
 
-	// Cross-asserts the enriched PUT reached the putter; a regression that
-	// short-circuited before the PUT would also not panic, hiding the bug.
 	assert.Len(t, putter.snapshot(), 1, "enriched PUT must still fire when RelationClient is nil")
+	assert.Len(t, statsMock.WriteChildStatsCalls(), 1, "child stats do not depend on the relation client")
 }
 
-func TestEmitter_EmitEnriched_SkipsRelationWhenEnrichedPUTFails(t *testing.T) {
+func TestEmitter_EmitEnriched_WritesChildStatsOnSuccess(t *testing.T) {
+	statsMock := &ChildStatsWriterMock{}
+	e := &wrapperless.Emitter{
+		Client:     &recordingPutter{},
+		ChildStats: statsMock,
+		Metadata:   configcommon.CacheConfigMetadata{BenchmarkPhase: "warmup"},
+	}
+
+	b := parentedBucket("parent-inv-id")
+	b.Success = false
+	hs := wrapperless.HitStats{Rate: 0.75, Hits: 3, Total: 4}
+	e.EmitEnriched(b, hs)
+
+	calls := statsMock.WriteChildStatsCalls()
+	require.Len(t, calls, 1)
+	assert.Equal(t, wrapperless.ChildStats{
+		ParentInvocationID: "parent-inv-id",
+		ChildInvocationID:  b.InvocationID,
+		HitStats:           hs,
+		BenchmarkPhase:     "warmup",
+		Failed:             true,
+	}, calls[0].Stats)
+}
+
+func TestEmitter_EmitEnriched_SkipsParentReportingWhenEnrichedPUTFails(t *testing.T) {
 	relMock := &InvocationRelationPutterMock{}
+	statsMock := &ChildStatsWriterMock{}
 	dir := t.TempDir()
 	path := filepath.Join(dir, "pending-enriched.ndjson")
 	e := &wrapperless.Emitter{
 		Client:              failingPutter{},
 		RelationClient:      relMock,
-		ParentInvocationID:  "parent-inv-id",
+		ChildStats:          statsMock,
 		PendingEnrichedPath: path,
 	}
 
-	e.EmitEnriched(newBucket(), 0.5)
+	e.EmitEnriched(parentedBucket("parent-inv-id"), wrapperless.HitStats{Rate: 0.5})
+	e.Stop()
 
 	assert.Empty(t, relMock.PutInvocationRelationCalls(), "a failed enriched PUT must not emit a relation")
+	assert.Empty(t, statsMock.WriteChildStatsCalls(), "a failed enriched PUT must not write child stats")
 
-	// Positive side: the pending row landed on the ledger — proves the emitter
-	// reached the persist path rather than bailing before the PUT.
 	_, err := os.Stat(path)
 	assert.NoError(t, err, "failing enriched PUT must persist a pending row")
 }
@@ -497,6 +540,14 @@ func TestEmitter_EmitEnriched_RelationErrorOnlyWarns(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "pending-enriched.ndjson")
 
+	logger := &utilsMocks.Logger{}
+	for _, method := range []string{"Debugf", "Warnf"} {
+		args := []any{}
+		for range 6 {
+			args = append(args, mock.Anything)
+			logger.On(method, args...).Return().Maybe()
+		}
+	}
 	relMock := &InvocationRelationPutterMock{
 		PutInvocationRelationFunc: func(_ multiplatform.InvocationRelation) error {
 			return errors.New("relation 500")
@@ -506,61 +557,162 @@ func TestEmitter_EmitEnriched_RelationErrorOnlyWarns(t *testing.T) {
 	e := &wrapperless.Emitter{
 		Client:              putter,
 		RelationClient:      relMock,
-		ParentInvocationID:  "parent-inv-id",
 		PendingEnrichedPath: path,
+		Logger:              logger,
 	}
 
-	e.EmitEnriched(newBucket(), 0.5)
+	b := parentedBucket("parent-inv-id")
+	e.EmitEnriched(b, wrapperless.HitStats{Rate: 0.5})
+	e.Stop()
 
-	// Cross-asserts the enriched PUT reached the putter first, so the "no pending"
-	// outcome below reflects success-then-relation-failure, not a bailed emitter.
-	require.Len(t, putter.snapshot(), 1, "enriched PUT must land before the relation attempt")
+	require.Len(t, putter.snapshot(), 1)
 	require.Len(t, relMock.PutInvocationRelationCalls(), 1)
+	logger.AssertCalled(t, "Warnf", "wrapperless relation PUT parent=%s child=%s failed: %s", "parent-inv-id", b.InvocationID, mock.Anything)
 
 	_, err := os.Stat(path)
 	assert.True(t, os.IsNotExist(err), "a failed relation PUT must not re-persist the enriched row — the BE invocation row is already saved")
 }
 
-func TestEmitter_DrainPath_DoesNotFireRelation(t *testing.T) {
+func TestEmitter_EmitEnriched_SlowRelationDoesNotBlockEmit(t *testing.T) {
+	release := make(chan struct{})
+	relMock := &InvocationRelationPutterMock{
+		PutInvocationRelationFunc: func(_ multiplatform.InvocationRelation) error {
+			<-release
+
+			return nil
+		},
+	}
+	e := &wrapperless.Emitter{
+		Client:         &recordingPutter{},
+		RelationClient: relMock,
+		RelationWait:   20 * time.Millisecond,
+	}
+
+	emitted := make(chan struct{})
+	go func() {
+		e.EmitEnriched(parentedBucket("parent-inv-id"), wrapperless.HitStats{Rate: 0.5})
+		close(emitted)
+	}()
+
+	select {
+	case <-emitted:
+	case <-time.After(time.Second):
+		t.Fatal("EmitEnriched blocked on the relation PUT")
+	}
+
+	stopped := make(chan struct{})
+	go func() {
+		e.Stop()
+		close(stopped)
+	}()
+
+	select {
+	case <-stopped:
+	case <-time.After(time.Second):
+		t.Fatal("Stop must give up on a stuck relation after RelationWait")
+	}
+
+	close(release)
+}
+
+// The drained row carries the parent it was persisted with, not the draining
+// emitter's state: the ledger may come from an earlier proxy or build.
+func TestEmitter_DrainPath_ReportsPersistedParent(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "pending-enriched.ndjson")
 
-	// Seed a pending enriched entry via the failing putter path.
 	seed := &wrapperless.Emitter{
 		Client:              &recordingPutter{fails: 10},
 		PendingEnrichedPath: path,
 	}
-	seed.EmitEnriched(newBucket(), 0.5)
+	hs := wrapperless.HitStats{Rate: 0.5, Hits: 1, Total: 2}
+	seed.EmitEnriched(parentedBucket("persisted-parent"), hs)
+	seed.EmitEnriched(newBucket(), hs)
 
 	relMock := &InvocationRelationPutterMock{}
+	statsMock := &ChildStatsWriterMock{}
 	drainPutter := &recordingPutter{}
 	e := &wrapperless.Emitter{
 		Client:              drainPutter,
 		RelationClient:      relMock,
-		ParentInvocationID:  "parent-inv-id",
+		ChildStats:          statsMock,
 		PendingEnrichedPath: path,
-		DrainInterval:       10 * time.Millisecond,
+		DrainInterval:       time.Hour,
+	}
+
+	e.Start(context.Background())
+	require.Eventually(t, func() bool {
+		_, err := os.Stat(path)
+
+		return os.IsNotExist(err)
+	}, time.Second, 5*time.Millisecond, "drain must replay and clear the pending file")
+	e.Stop()
+
+	require.Len(t, drainPutter.snapshot(), 2)
+
+	rels := relMock.PutInvocationRelationCalls()
+	require.Len(t, rels, 1, "only the parented row reports to a parent")
+	assert.Equal(t, "persisted-parent", rels[0].Rel.ParentInvocationID)
+
+	stats := statsMock.WriteChildStatsCalls()
+	require.Len(t, stats, 1)
+	assert.Equal(t, "persisted-parent", stats[0].Stats.ParentInvocationID)
+	assert.Equal(t, hs, stats[0].Stats.HitStats, "hit counts must survive the ledger round-trip")
+}
+
+func TestEmitter_StopInterruptsDrain(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "pending-enriched.ndjson")
+
+	seed := &wrapperless.Emitter{
+		Client:              &recordingPutter{fails: 10},
+		PendingEnrichedPath: path,
+	}
+	seed.EmitEnriched(newBucket(), wrapperless.HitStats{})
+	seed.EmitEnriched(newBucket(), wrapperless.HitStats{})
+
+	putter := &gatedPutter{entered: make(chan struct{}, 2), release: make(chan struct{})}
+	e := &wrapperless.Emitter{
+		Client:              putter,
+		PendingEnrichedPath: path,
+		DrainInterval:       time.Hour,
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
 	e.Start(ctx)
-	defer e.Stop()
+	<-putter.entered
+	cancel()
+	close(putter.release)
 
-	deadline := time.Now().Add(1 * time.Second)
-	for time.Now().Before(deadline) {
-		if _, err := os.Stat(path); os.IsNotExist(err) {
-			break
-		}
-		time.Sleep(5 * time.Millisecond)
+	stopped := make(chan struct{})
+	go func() {
+		e.Stop()
+		close(stopped)
+	}()
+
+	select {
+	case <-stopped:
+	case <-time.After(time.Second):
+		t.Fatal("Stop must not wait for the whole ledger to replay")
 	}
 
-	_, err := os.Stat(path)
-	require.True(t, os.IsNotExist(err), "drain must replay and clear the pending file")
+	assert.Equal(t, int32(1), putter.calls.Load(), "no PUT after cancellation")
 
-	// Positive side: the drain did replay the pending row through the putter;
-	// cross-asserts that "no relation" reflects the drain path staying analytics-only,
-	// not the drain never running.
-	assert.NotEmpty(t, drainPutter.snapshot(), "drain must have replayed the pending enriched row")
-	assert.Empty(t, relMock.PutInvocationRelationCalls(), "the drain re-emit path must stay analytics-only")
+	body, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, 1, strings.Count(string(body), "\n"), "the unreplayed line stays on the ledger")
+}
+
+type gatedPutter struct {
+	entered chan struct{}
+	release chan struct{}
+	calls   atomic.Int32
+}
+
+func (g *gatedPutter) PutInvocation(_ analytics.Invocation) error {
+	g.calls.Add(1)
+	g.entered <- struct{}{}
+	<-g.release
+
+	return nil
 }

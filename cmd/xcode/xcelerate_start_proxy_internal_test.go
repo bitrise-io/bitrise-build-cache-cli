@@ -4,6 +4,9 @@ package xcode
 
 import (
 	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"testing"
 	"time"
@@ -20,6 +23,8 @@ import (
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/paths"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/enrichment"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/proxy"
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/wrapperless"
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/pkg/common/childstats"
 )
 
 //nolint:gochecknoglobals // reused across all bundle-facing internal tests
@@ -49,6 +54,12 @@ func noopCommandFunc(_ string, _ ...string) (string, error) { return "", nil }
 func newBundleForTest(t *testing.T, home string, xcodebuildPath string) *analyticsBundle {
 	t.Helper()
 
+	return newBundleForTestWithEnvs(t, home, xcodebuildPath, map[string]string{})
+}
+
+func newBundleForTestWithEnvs(t *testing.T, home string, xcodebuildPath string, envs map[string]string) *analyticsBundle {
+	t.Helper()
+
 	// Point HOME at a temp dir so paths.Default() succeeds under test.
 	t.Setenv("HOME", home)
 
@@ -60,9 +71,9 @@ func newBundleForTest(t *testing.T, home string, xcodebuildPath string) *analyti
 		OriginalXcodebuildPath: xcodebuildPath,
 	}
 
-	ap := live.Default(bundleTestLogger).Bind(map[string]string{})
+	ap := live.Default(bundleTestLogger).Bind(envs)
 
-	return newAnalyticsBundle(context.Background(), cfg, map[string]string{}, noopCommandFunc, bundleTestLogger, ap)
+	return newAnalyticsBundle(context.Background(), cfg, envs, noopCommandFunc, bundleTestLogger, ap)
 }
 
 func Test_newAnalyticsBundle_populatesFieldsHappyPath(t *testing.T) {
@@ -293,32 +304,82 @@ func Test_slimInvocationEmitter_EmitSlim_noPendingStore_doesNotPanic(t *testing.
 	assert.True(t, os.IsNotExist(err), "pending file must not exist when b.pending is nil")
 }
 
-func Test_buildRelationClient_returnsClientWhenAuthResolves(t *testing.T) {
-	home := t.TempDir()
-	b := newBundleForTest(t, home, "")
-
+func Test_buildRelationClient_usesMultiplatformURLAndEnvCredential(t *testing.T) {
 	envs := map[string]string{
+		"BITRISE_BUILD_CACHE_AUTH_TOKEN":      "env-token",
+		"BITRISE_BUILD_CACHE_WORKSPACE_ID":    "env-ws",
 		"BITRISE_BUILD_CACHE_SERVICES_DOMAIN": "bitrise.dev",
 	}
+	b := newBundleForTestWithEnvs(t, t.TempDir(), "", envs)
 
-	client := buildRelationClient(context.Background(), b, envs, bundleTestLogger)
-	require.NotNil(t, client, "a resolvable auth bundle must produce a relation client")
+	client := buildRelationClient(b, envs, bundleTestLogger)
 
-	mpc, ok := client.(*multiplatform.Client)
-	require.True(t, ok, "wiring must return a *multiplatform.Client so the base URL is observable")
-	assert.Equal(t, "https://multiplatform-analytics.services.bitrise.dev", mpc.BaseURL())
+	rp, ok := client.(relationPutter)
+	require.True(t, ok)
+	assert.Equal(t, "https://multiplatform-analytics.services.bitrise.dev", rp.baseURL)
+	assert.Equal(t, "env-ws:env-token", rp.token())
 }
 
-func Test_maybeStartWrapperlessPipeline_disabledWhenFlagOff(t *testing.T) {
-	// Sanity: the flag gate short-circuits before anything is touched.
+func Test_buildRelationClient_nilWithoutTokenSupplier(t *testing.T) {
+	assert.Nil(t, buildRelationClient(&analyticsBundle{}, map[string]string{}, bundleTestLogger))
+}
+
+func Test_relationPutter_resolvesTokenPerPUT(t *testing.T) {
+	var auths []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		auths = append(auths, r.Header.Get("Authorization"))
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(srv.Close)
+
+	token := "first"
+	rp := relationPutter{baseURL: srv.URL, token: func() string { return token }, logger: bundleTestLogger}
+	rel := multiplatform.InvocationRelation{ParentInvocationID: "p", ChildInvocationID: "c", BuildTool: "xcode"}
+
+	require.NoError(t, rp.PutInvocationRelation(rel))
+	token = "rotated"
+	require.NoError(t, rp.PutInvocationRelation(rel))
+
+	assert.Equal(t, []string{"Bearer first", "Bearer rotated"}, auths)
+}
+
+func Test_newWrapperlessEmitter_wiresParentReporting(t *testing.T) {
 	home := t.TempDir()
-	b := newBundleForTest(t, home, "")
+	envs := map[string]string{"BITRISE_BUILD_CACHE_AUTH_TOKEN": "t", "BITRISE_BUILD_CACHE_WORKSPACE_ID": "w"}
+	b := newBundleForTestWithEnvs(t, home, "", envs)
+	resolver := paths.FromHome(home)
 
-	wrapperlessPipelineEnabled = false
-	t.Cleanup(func() { wrapperlessPipelineEnabled = false })
+	e := newWrapperlessEmitter(context.Background(), b, resolver, envs, bundleTestLogger)
 
-	got := maybeStartWrapperlessPipeline(context.Background(), b, nil, map[string]string{"BITRISE_INVOCATION_ID": "parent"}, bundleTestLogger)
-	assert.Nil(t, got, "flag off ⇒ no pipeline, regardless of env or bundle")
+	assert.NotNil(t, e.RelationClient, "relation client must not depend on the proxy's own env")
+	assert.Equal(t, childStatsLedger{}, e.ChildStats)
+	assert.Equal(t, resolver.WrapperlessPendingEnrichedPath(), e.PendingEnrichedPath)
+}
+
+func Test_childStatsLedger_writesParentLedgerEntry(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+
+	require.NoError(t, childStatsLedger{}.WriteChildStats(wrapperless.ChildStats{
+		ParentInvocationID: "parent",
+		ChildInvocationID:  "child",
+		HitStats:           wrapperless.HitStats{Rate: 0.75, Hits: 3, Total: 4},
+		BenchmarkPhase:     "warmup",
+		Failed:             true,
+	}))
+
+	summary, err := childstats.NewAggregator("parent").Compute()
+	require.NoError(t, err)
+	assert.Equal(t, 1, summary.ChildCount)
+	assert.Equal(t, int64(3), summary.TotalHits)
+	assert.Equal(t, int64(4), summary.TotalCount)
+	assert.Equal(t, 1, summary.ByTool["xcode"].Count)
+
+	body, err := os.ReadFile(childstats.LedgerPath("parent", "child"))
+	require.NoError(t, err)
+	var entry childstats.Entry
+	require.NoError(t, json.Unmarshal(body, &entry))
+	assert.Equal(t, "warmup", entry.BenchmarkPhase)
+	assert.True(t, entry.Failed)
 }
 
 func Test_resolveInactivityTimeout(t *testing.T) {

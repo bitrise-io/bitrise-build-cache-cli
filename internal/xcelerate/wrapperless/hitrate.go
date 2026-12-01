@@ -4,7 +4,15 @@ import (
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcactivitylog"
 )
 
-// computeHitRate picks the enriched row's hit rate across three tiers,
+// HitStats is the enriched row's hit rate plus the counts it was derived
+// from, which the parent's child-stats ledger weights by.
+type HitStats struct {
+	Rate  float32
+	Hits  int64
+	Total int64
+}
+
+// computeHitStats picks the enriched row's hit rate across three tiers,
 // highest priority wins:
 //
 //  1. blob — proxy CAS GETs
@@ -23,25 +31,27 @@ import (
 // attempts — RecordMiss() bumps MissCount only, leaving OpCount at zero. So
 // the denominator is OpCount + MissCount, matching the wrapper's
 // hits / (hits + misses) formula.
-func computeHitRate(bucket Bucket, logMetrics xcactivitylog.Metrics) float32 {
-	var hr float32
+func computeHitStats(bucket Bucket, logMetrics xcactivitylog.Metrics) HitStats {
+	var hs HitStats
+
+	fromCounts := func(hits, total int64) {
+		if total > 0 {
+			hs = HitStats{Rate: float32(hits) / float32(total), Hits: hits, Total: total}
+		}
+	}
 
 	if bs := bucket.BlobStats; bs != nil {
-		if total := bs.Download.OpCount + bs.Download.MissCount; total > 0 {
-			hr = float32(bs.Download.OpCount) / float32(total)
-		}
+		fromCounts(bs.Download.OpCount, bs.Download.OpCount+bs.Download.MissCount)
 		if bs.KV != nil {
-			if total := bs.KV.Download.OpCount + bs.KV.Download.MissCount; total > 0 {
-				hr = float32(bs.KV.Download.OpCount) / float32(total)
-			}
+			fromCounts(bs.KV.Download.OpCount, bs.KV.Download.OpCount+bs.KV.Download.MissCount)
 		}
 	}
 
 	if logMetrics.Total > 0 {
-		hr = logMetrics.HitRate
+		hs = HitStats{Rate: logMetrics.HitRate, Hits: int64(logMetrics.Hits), Total: int64(logMetrics.Total)}
 	}
 
-	return hr
+	return hs
 }
 
 func readBucketLog(bucket Bucket) xcactivitylog.Metrics {

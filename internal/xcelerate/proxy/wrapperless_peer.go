@@ -8,7 +8,7 @@ import (
 // only RegisterPeer is exercised from here (on TagConn). Full lifecycle lives
 // in cmd/xcode where the pipeline is constructed.
 type WrapperlessPipeline interface {
-	RegisterPeer(pid int, ancestry wrapperless.Ancestry, startTimeMS int64)
+	RegisterPeer(pid int, ancestry wrapperless.Ancestry, startTimeMS int64, parentInvocationID string)
 }
 
 // SetWrapperlessPipeline wires the opt-in pipeline into the sidecar stats
@@ -41,9 +41,9 @@ func classifyAncestryKind(entries []AncestryEntry) (wrapperless.Ancestry, int, i
 	return wrapperless.AncestryUnknown, 0, 0
 }
 
-// registerWrapperlessPeer feeds the peer's anchorable ancestor into the
-// pipeline's QuitWatcher. No-op when the pipeline is not wired or the ancestry
-// has no anchorable kind.
+// registerWrapperlessPeer feeds the peer's anchorable ancestor and parent
+// invocation into the pipeline. No-op when the pipeline is not wired or the
+// ancestry has no anchorable kind.
 func (h *sidecarStatsHandler) registerWrapperlessPeer(entries []AncestryEntry) {
 	if h.wrapperlessPipeline == nil || len(entries) == 0 {
 		return
@@ -54,5 +54,10 @@ func (h *sidecarStatsHandler) registerWrapperlessPeer(entries []AncestryEntry) {
 		return
 	}
 
-	h.wrapperlessPipeline.RegisterPeer(pid, kind, startMS)
+	var parent string
+	if h.parentInvocationIDFromEntries != nil {
+		parent = h.parentInvocationIDFromEntries(entries)
+	}
+
+	h.wrapperlessPipeline.RegisterPeer(pid, kind, startMS, parent)
 }

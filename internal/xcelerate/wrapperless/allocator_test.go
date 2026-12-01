@@ -688,3 +688,42 @@ func TestAllocator_IDEBackground_SkipsWhenNoActivity(t *testing.T) {
 	defer mu.Unlock()
 	assert.Empty(t, buckets, "no activity + no open bucket → no IDE-background emission")
 }
+
+func TestAllocator_PeerParentStampsOpenBucket(t *testing.T) {
+	var buckets []Bucket
+	a, _ := newTestAllocator(t, func(b Bucket) { buckets = append(buckets, b) })
+	a.Init()
+
+	build := func(hex, scheme string, parents ...string) {
+		a.Handle(TimelineEvent{Kind: EventKindStart, Start: Start{At: time.Unix(1, 0), BuildRequestHex: hex, Action: PrimaryActionBuild}})
+		for _, p := range parents {
+			a.Handle(TimelineEvent{Kind: EventKindPeer, Peer: Peer{ParentInvocationID: p}})
+		}
+		a.Handle(TimelineEvent{Kind: EventKindEnd, End: End{At: time.Unix(2, 0), Scheme: scheme, Action: PrimaryActionBuild, UniqueIdentifier: hex, Success: true}})
+	}
+
+	build("aaaa", "A", "parent-A")
+	// Tail peer of build A lands on the spec that build B's Start discards.
+	a.Handle(TimelineEvent{Kind: EventKindPeer, Peer: Peer{ParentInvocationID: "parent-A"}})
+	build("bbbb", "B")
+	build("cccc", "C", "parent-A", "parent-C")
+	build("dddd", "D", "parent-D", "")
+
+	require.Len(t, buckets, 4)
+	assert.Equal(t, "parent-A", buckets[0].ParentInvocationID)
+	assert.Empty(t, buckets[1].ParentInvocationID, "a previous build's parent must not leak into a build without peers")
+	assert.Equal(t, "parent-C", buckets[2].ParentInvocationID, "last peer wins")
+	assert.Empty(t, buckets[3].ParentInvocationID, "a parentless peer clears the parent")
+}
+
+func TestAllocator_PeerParentSurvivesSpecPromotion(t *testing.T) {
+	var buckets []Bucket
+	a, _ := newTestAllocator(t, func(b Bucket) { buckets = append(buckets, b) })
+	a.Init()
+
+	a.Handle(TimelineEvent{Kind: EventKindPeer, Peer: Peer{ParentInvocationID: "parent-warm"}})
+	a.Handle(TimelineEvent{Kind: EventKindEnd, End: End{At: time.Unix(2, 0), Scheme: "Warm", Action: PrimaryActionBuild, UniqueIdentifier: "WARM", Success: true}})
+
+	require.Len(t, buckets, 1)
+	assert.Equal(t, "parent-warm", buckets[0].ParentInvocationID)
+}

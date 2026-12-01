@@ -20,3 +20,16 @@ func TestEmitter_StartStopBackToBack(t *testing.T) {
 		e.Stop()
 	}
 }
+
+func TestEmitter_StopWithoutStart(t *testing.T) {
+	e := &wrapperless.Emitter{Client: &recordingPutter{}}
+	e.Stop()
+}
+
+func TestEmitter_DoubleStartDoubleStop(t *testing.T) {
+	e := &wrapperless.Emitter{Client: &recordingPutter{}, DrainInterval: time.Hour}
+	e.Start(context.Background())
+	e.Start(context.Background())
+	e.Stop()
+	e.Stop()
+}

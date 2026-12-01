@@ -220,13 +220,14 @@ func (p *Proxy) installSidecar(opts SidecarOptions) {
 	}
 
 	p.sidecarStats = &sidecarStatsHandler{
-		listener:                   opts.Listener,
-		registry:                   p.sessionRegistry,
-		writer:                     newSidecarWriter(opts.Dir, p.logger),
-		peerAncestryEntries:        resolver,
-		derivedDataPathFromEntries: peerDerivedDataPath,
-		wrapperSessionActive:       p.wrapperSessionActive,
-		buildRequestResolver:       opts.BuildRequestResolver,
+		listener:                      opts.Listener,
+		registry:                      p.sessionRegistry,
+		writer:                        newSidecarWriter(opts.Dir, p.logger),
+		peerAncestryEntries:           resolver,
+		derivedDataPathFromEntries:    peerDerivedDataPath,
+		parentInvocationIDFromEntries: peerParentInvocationID,
+		wrapperSessionActive:          p.wrapperSessionActive,
+		buildRequestResolver:          opts.BuildRequestResolver,
 	}
 
 	p.perConnFlushTimer = time.AfterFunc(perConnIdleThreshold, p.firePerConnFlush)

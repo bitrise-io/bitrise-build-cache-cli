@@ -26,6 +26,7 @@ import (
 
 //go:generate moq -stub -out invocation_putter_mock_test.go -pkg wrapperless_test . InvocationPutter
 //go:generate moq -stub -out invocation_relation_putter_mock_test.go -pkg wrapperless_test . InvocationRelationPutter
+//go:generate moq -stub -out child_stats_writer_mock_test.go -pkg wrapperless_test . ChildStatsWriter
 
 type InvocationPutter interface {
 	PutInvocation(inv analytics.Invocation) error
@@ -33,6 +34,19 @@ type InvocationPutter interface {
 
 type InvocationRelationPutter interface {
 	PutInvocationRelation(rel multiplatform.InvocationRelation) error
+}
+
+// ChildStats is one xcode child's entry in its parent's local hit-rate ledger.
+type ChildStats struct {
+	ParentInvocationID string
+	ChildInvocationID  string
+	HitStats           HitStats
+	BenchmarkPhase     string
+	Failed             bool
+}
+
+type ChildStatsWriter interface {
+	WriteChildStats(stats ChildStats) error
 }
 
 type Phase string
@@ -43,8 +57,10 @@ const (
 )
 
 const (
-	defaultDrainInterval = 30 * time.Second
-	defaultMaxPendingAge = 30 * 24 * time.Hour
+	defaultDrainInterval  = 30 * time.Second
+	defaultMaxPendingAge  = 30 * 24 * time.Hour
+	defaultRelationWait   = 5 * time.Second
+	relationBuildToolName = "xcode"
 )
 
 // Payload is the wrapperless emitter's single row representation; Phase
@@ -54,7 +70,17 @@ type Payload struct {
 	Phase       Phase     `json:"phase"`
 	Bucket      Bucket    `json:"bucket"`
 	HitRate     float32   `json:"hitRate"`
+	Hits        int64     `json:"hits,omitempty"`
+	Total       int64     `json:"total,omitempty"`
 	PersistedAt time.Time `json:"persistedAt,omitempty"`
+}
+
+func newPayload(phase Phase, bucket Bucket, hs HitStats) Payload {
+	return Payload{Phase: phase, Bucket: bucket, HitRate: hs.Rate, Hits: hs.Hits, Total: hs.Total}
+}
+
+func (p Payload) hitStats() HitStats {
+	return HitStats{Rate: p.HitRate, Hits: p.Hits, Total: p.Total}
 }
 
 // Emitter owns the two-phase PUT path. Slim arms the row the moment a Start
@@ -74,13 +100,12 @@ type Emitter struct {
 	MaxPendingAge       time.Duration
 	Now                 func() time.Time
 
-	// ParentInvocationID is BITRISE_INVOCATION_ID captured at proxy boot;
-	// empty disables the relation PUT after an enriched row lands.
-	ParentInvocationID string
-
-	// RelationClient issues the parent→child relation PUT after a successful
-	// enriched row; nil disables (RDE / local dev / tests without plumbing).
+	// nil disables.
 	RelationClient InvocationRelationPutter
+	// nil disables.
+	ChildStats ChildStatsWriter
+	// Stop's bound on in-flight relation PUTs; 0 → defaultRelationWait.
+	RelationWait time.Duration
 
 	// Health, when non-nil, ticks around the enriched PUT (nil disables).
 	Health *enrichment.HealthWriter
@@ -95,6 +120,10 @@ type Emitter struct {
 	drainMu     sync.Mutex
 	drainCancel context.CancelFunc
 	drainDone   chan struct{}
+
+	relationMu      sync.Mutex
+	relationStopped bool
+	relations       sync.WaitGroup
 }
 
 func (e *Emitter) now() time.Time {
@@ -114,7 +143,7 @@ func (e *Emitter) EmitSlim(bucket Bucket) {
 
 	if err := e.Client.PutInvocation(inv); err != nil {
 		e.logWarn("wrapperless slim PUT %s failed: %s", inv.InvocationID, err)
-		e.persistPending(Payload{Phase: PhaseSlim, Bucket: bucket})
+		e.persistPending(newPayload(PhaseSlim, bucket, HitStats{}))
 
 		return
 	}
@@ -122,47 +151,118 @@ func (e *Emitter) EmitSlim(bucket Bucket) {
 	e.logDebug("Emitter: slim PUT id=%s scheme=%s", inv.InvocationID, bucket.Scheme)
 }
 
-func (e *Emitter) EmitEnriched(bucket Bucket, hitRate float32) {
+func (e *Emitter) EmitEnriched(bucket Bucket, hs HitStats) {
 	if e == nil || e.Client == nil {
 		return
 	}
 
-	inv := e.buildInvocation(bucket, PhaseEnriched, hitRate)
+	inv := e.buildInvocation(bucket, PhaseEnriched, hs.Rate)
 
 	enrichment.TickAttempt(e.Health, e.Logger, e.now())
 
 	if err := e.Client.PutInvocation(inv); err != nil {
 		e.logWarn("wrapperless enriched PUT %s failed: %s", inv.InvocationID, err)
 		enrichment.TickFailure(e.Health, e.Logger, e.now(), err)
-		e.persistPending(Payload{Phase: PhaseEnriched, Bucket: bucket, HitRate: hitRate})
+		e.persistPending(newPayload(PhaseEnriched, bucket, hs))
 
 		return
 	}
 
 	enrichment.TickSuccess(e.Health, e.Logger, e.now(), true)
 
-	e.appendLocalLog(bucket, inv, hitRate)
+	e.appendLocalLog(bucket, inv, hs.Rate)
 
-	e.sendRelation(inv.InvocationID)
+	e.reportToParent(bucket, hs)
 
 	e.logDebug("Emitter: enriched PUT id=%s scheme=%s bytes=%d hitRate=%.2f cancelled=%t",
-		inv.InvocationID, bucket.Scheme, snapshotBytes(bucket.BlobStats), hitRate, bucket.Cancelled)
+		inv.InvocationID, bucket.Scheme, snapshotBytes(bucket.BlobStats), hs.Rate, bucket.Cancelled)
 }
 
-func (e *Emitter) sendRelation(childInvocationID string) {
-	if e.ParentInvocationID == "" || e.RelationClient == nil {
+// The relation PUT runs off-goroutine so a slow endpoint cannot stall the serial put worker.
+func (e *Emitter) reportToParent(bucket Bucket, hs HitStats) {
+	parent := bucket.ParentInvocationID
+	if parent == "" {
+		return
+	}
+
+	e.writeChildStats(parent, bucket, hs)
+
+	if e.RelationClient == nil {
 		return
 	}
 
 	rel := multiplatform.InvocationRelation{
-		ParentInvocationID: e.ParentInvocationID,
-		ChildInvocationID:  childInvocationID,
+		ParentInvocationID: parent,
+		ChildInvocationID:  bucket.InvocationID,
 		InvocationDate:     e.now(),
-		BuildTool:          "xcode",
+		BuildTool:          relationBuildToolName,
 	}
 
+	e.relationMu.Lock()
+	tracked := !e.relationStopped
+	if tracked {
+		e.relations.Add(1)
+	}
+	e.relationMu.Unlock()
+
+	go func() {
+		if tracked {
+			defer e.relations.Done()
+		}
+
+		e.sendRelation(rel)
+	}()
+}
+
+func (e *Emitter) sendRelation(rel multiplatform.InvocationRelation) {
 	if err := e.RelationClient.PutInvocationRelation(rel); err != nil {
-		e.logWarn("wrapperless relation PUT parent=%s child=%s failed: %s", e.ParentInvocationID, childInvocationID, err)
+		e.logWarn("wrapperless relation PUT parent=%s child=%s failed: %s", rel.ParentInvocationID, rel.ChildInvocationID, err)
+
+		return
+	}
+
+	e.logDebug("Emitter: relation PUT parent=%s child=%s", rel.ParentInvocationID, rel.ChildInvocationID)
+}
+
+func (e *Emitter) writeChildStats(parent string, bucket Bucket, hs HitStats) {
+	if e.ChildStats == nil {
+		return
+	}
+
+	stats := ChildStats{
+		ParentInvocationID: parent,
+		ChildInvocationID:  bucket.InvocationID,
+		HitStats:           hs,
+		BenchmarkPhase:     e.Metadata.BenchmarkPhase,
+		Failed:             bucket.SuccessKnown && !bucket.Success,
+	}
+
+	if err := e.ChildStats.WriteChildStats(stats); err != nil {
+		e.logWarn("wrapperless child stats parent=%s child=%s failed: %s", parent, bucket.InvocationID, err)
+	}
+}
+
+// Relation PUTs issued after this stay untracked, best-effort.
+func (e *Emitter) waitRelations() {
+	e.relationMu.Lock()
+	e.relationStopped = true
+	e.relationMu.Unlock()
+
+	wait := e.RelationWait
+	if wait <= 0 {
+		wait = defaultRelationWait
+	}
+
+	done := make(chan struct{})
+	go func() {
+		e.relations.Wait()
+		close(done)
+	}()
+
+	select {
+	case <-done:
+	case <-time.After(wait):
+		e.logWarn("wrapperless relation PUTs still in flight after %s; abandoning", wait)
 	}
 }
 
@@ -200,6 +300,8 @@ func (e *Emitter) Stop() {
 	if done != nil {
 		<-done
 	}
+
+	e.waitRelations()
 }
 
 func (e *Emitter) drainLoop(ctx context.Context, done chan struct{}) {
@@ -211,8 +313,8 @@ func (e *Emitter) drainLoop(ctx context.Context, done chan struct{}) {
 	}
 
 	// Opportunistic drain on start; catches whatever a prior proxy left behind.
-	e.drainPending(PhaseSlim)
-	e.drainPending(PhaseEnriched)
+	e.drainPending(ctx, PhaseSlim)
+	e.drainPending(ctx, PhaseEnriched)
 
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
@@ -222,8 +324,8 @@ func (e *Emitter) drainLoop(ctx context.Context, done chan struct{}) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			e.drainPending(PhaseSlim)
-			e.drainPending(PhaseEnriched)
+			e.drainPending(ctx, PhaseSlim)
+			e.drainPending(ctx, PhaseEnriched)
 		}
 	}
 }
@@ -239,7 +341,7 @@ func (e *Emitter) pendingPath(phase Phase) string {
 	return ""
 }
 
-func (e *Emitter) drainPending(phase Phase) {
+func (e *Emitter) drainPending(ctx context.Context, phase Phase) {
 	path := e.pendingPath(phase)
 	if path == "" {
 		return
@@ -286,6 +388,12 @@ func (e *Emitter) drainPending(phase Phase) {
 			continue
 		}
 
+		if ctx.Err() != nil {
+			kept = append(kept, p)
+
+			continue
+		}
+
 		inv := e.buildInvocation(p.Bucket, p.Phase, p.HitRate)
 		if err := e.Client.PutInvocation(inv); err != nil {
 			kept = append(kept, p)
@@ -297,6 +405,7 @@ func (e *Emitter) drainPending(phase Phase) {
 
 		if p.Phase == PhaseEnriched {
 			e.appendLocalLog(p.Bucket, inv, p.HitRate)
+			e.reportToParent(p.Bucket, p.hitStats())
 		}
 	}
 	_ = f.Close()
