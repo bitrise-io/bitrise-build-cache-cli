@@ -19,19 +19,21 @@ import (
 
 //nolint:gochecknoglobals // read-only
 var (
-	allowedUsers   = []string{"xcodeuser.anon", "vagrant", "runner", "Shared"}
-	userPrefixes   = []string{"/Users/", `\/Users\/`, `USER\=`, `_OWNER\=`, `VERSION_INFO_BUILDER\=`}
-	tempDirPrefix  = "/var/folders/"
-	zeroedTempDir  = "00/000000000000000000000000000000"
-	base64JSONRuns = regexp.MustCompile(`eyJ[A-Za-z0-9+/]+={0,2}`)
-	encodings      = []func(string) string{
+	allowedUsers    = []string{"xcodeuser.anon", "vagrant", "runner", "Shared"}
+	userPrefixes    = []string{"/Users/", `\/Users\/`, `USER\=`, `_OWNER\=`, `VERSION_INFO_BUILDER\=`}
+	signingPrefixes = []string{"Development:", "Distribution:", "Developer:", "Developer ID Application:", `Developer\ ID\ Application:`, `DEVELOPMENT_TEAM\=`}
+	tempDirPrefix   = "/var/folders/"
+	zeroedTempDir   = "00/000000000000000000000000000000"
+	base64JSONRuns  = regexp.MustCompile(`eyJ[A-Za-z0-9+/]+={0,2}`)
+	encodings       = []func(string) string{
 		func(s string) string { return s },
 		func(s string) string { return strings.ToUpper(hex.EncodeToString([]byte(s))) },
 		func(s string) string { return hex.EncodeToString([]byte(s)) },
 	}
 )
 
-// personalData returns what follows every user/temp-dir prefix that is not an allowed placeholder.
+// personalData returns what follows every user/temp-dir prefix that is not an allowed placeholder,
+// and every signing identity or team ID.
 func personalData(body []byte) []string {
 	scanned := append([]byte{}, body...)
 	for _, run := range base64JSONRuns.FindAll(body, -1) {
@@ -48,6 +50,10 @@ func personalData(body []byte) []string {
 		}
 
 		found = append(found, unallowedAfter(scanned, enc(tempDirPrefix), []string{zeroedTempDir}, enc)...)
+
+		for _, p := range signingPrefixes {
+			found = append(found, unallowedAfter(scanned, enc(p), nil, enc)...)
+		}
 	}
 
 	return found
@@ -118,6 +124,11 @@ func TestPersonalData(t *testing.T) {
 		{name: "zeroed temp dir", body: "/var/folders/" + zeroedTempDir + "/T/x", want: 0},
 		{name: "temp dir leak", body: "/var/folders/3d/abcdefghijklmnopqrstuvwxyz0123/T/x", want: 1},
 		{name: "hex temp dir leak", body: hexU("/var/folders/3d/abcdefghijklmnopqrstuvwxyz0123/T/x"), want: 1},
+		{name: "unsigned identity", body: `Signing Identity:     "Sign to Run Locally" CODE_SIGN_IDENTITY_NO\=Apple\ Development`, want: 0},
+		{name: "signing identity leak", body: `Signing Identity:     "Apple Development: Jane Doe (ABCDE12345)"`, want: 1},
+		{name: "escaped signing identity leak", body: `EXPANDED_CODE_SIGN_IDENTITY_NAME\=Developer\ ID\ Application:\ Jane\ Doe\ \(ABCDE12345\)`, want: 1},
+		{name: "hex signing identity leak", body: hexU("iPhone Distribution: Jane Doe (ABCDE12345)"), want: 1},
+		{name: "team ID leak", body: `DEVELOPMENT_TEAM\=ABCDE12345`, want: 1},
 	}
 
 	for _, tc := range cases {
