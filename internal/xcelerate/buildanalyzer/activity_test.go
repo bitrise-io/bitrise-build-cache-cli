@@ -863,7 +863,7 @@ func TestReadJoinClassify_EndToEnd(t *testing.T) {
 		},
 	}
 
-	buildanalyzer.Classify(&report, snap)
+	require.NoError(t, buildanalyzer.Classify(t.Context(), &report, snap))
 
 	// Count by reason.
 	counts := map[buildanalyzer.ExecutionReason]int{}
@@ -917,7 +917,7 @@ func TestReadJoinClassify_AttributionEndToEnd(t *testing.T) {
 		},
 	}
 
-	buildanalyzer.Classify(&report, snap)
+	require.NoError(t, buildanalyzer.Classify(t.Context(), &report, snap))
 
 	var ranCount, rootCount int
 	for _, task := range report.Tasks {

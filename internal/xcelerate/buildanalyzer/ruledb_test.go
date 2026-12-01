@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	_ "modernc.org/sqlite"
 )
@@ -25,7 +26,7 @@ func TestReadBuildDB_InMemoryJoin(t *testing.T) {
 		{keyID: 3, key: "N/tmp/Foo.swift", builtAt: 5, start: 100.1, signature: 1},
 	}, 5)
 
-	snap, err := ReadBuildDB(path)
+	snap, err := ReadBuildDB(t.Context(), path)
 	require.NoError(t, err)
 	require.Equal(t, int64(5), snap.Iteration)
 	require.Len(t, snap.Rules, 3)
@@ -54,7 +55,7 @@ func TestReadBuildDB_MissingInfoRow(t *testing.T) {
 		{keyID: 1, key: "CA", builtAt: 1, start: 1.0, signature: 42},
 	}, 0)
 
-	snap, err := ReadBuildDB(path)
+	snap, err := ReadBuildDB(t.Context(), path)
 	require.NoError(t, err)
 	require.Equal(t, int64(0), snap.Iteration)
 	require.Len(t, snap.Rules, 1)
@@ -73,7 +74,7 @@ func TestReadBuildDB_ParsesDependenciesBLOB(t *testing.T) {
 		{keyID: 3, key: "N/tmp/Bar.o", builtAt: 5, start: 1, signature: 333, depIDs: []int64{2}},
 	}, 5)
 
-	snap, err := ReadBuildDB(path)
+	snap, err := ReadBuildDB(t.Context(), path)
 	require.NoError(t, err)
 	require.NotNil(t, snap.Deps)
 
@@ -91,7 +92,7 @@ func TestReadBuildDB_DropsUnknownDepIDs(t *testing.T) {
 		{keyID: 1, key: "CA", builtAt: 1, start: 1, signature: 1, depIDs: []int64{999}},
 	}, 1)
 
-	snap, err := ReadBuildDB(path)
+	snap, err := ReadBuildDB(t.Context(), path)
 	require.NoError(t, err)
 	// 999 isn't a known key, so the adjacency entry drops to empty →
 	// filtered out of the map entirely.
@@ -183,3 +184,32 @@ CREATE TABLE rule_results (key_id INTEGER PRIMARY KEY, value BLOB, signature INT
 	return path
 }
 
+
+// TestReadBuildDB_ReadsUncheckpointedWAL: a writer still holding the DB keeps
+// its commits in build.db-wal, which an immutable open would not see.
+func TestReadBuildDB_ReadsUncheckpointedWAL(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "build.db")
+	writeLlbuildFixture(t, path, 3, []srcRow{{keyID: 1, key: "CA"}})
+
+	writer, err := sql.Open("sqlite", "file:"+path)
+	require.NoError(t, err)
+	writer.SetMaxOpenConns(1)
+	t.Cleanup(func() { _ = writer.Close() })
+
+	for _, stmt := range []string{
+		"PRAGMA journal_mode=WAL",
+		"PRAGMA wal_autocheckpoint=0",
+		"UPDATE info SET iteration = 4",
+		"INSERT INTO key_names(id, key) VALUES (2, 'CB')",
+		"INSERT INTO rule_results(key_id, value, signature, built_at, computed_at, start, end, dependencies) VALUES (2, x'00', 42, 4, 4, 0, 0.01, NULL)",
+	} {
+		_, err := writer.ExecContext(t.Context(), stmt)
+		require.NoError(t, err, stmt)
+	}
+
+	snap, err := ReadBuildDB(t.Context(), path)
+
+	require.NoError(t, err)
+	assert.Equal(t, int64(4), snap.Iteration)
+	assert.Contains(t, snap.Rules, "CB")
+}

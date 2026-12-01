@@ -2,7 +2,6 @@ package buildanalyzer
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -67,16 +66,11 @@ func DefaultSnapshotRoot() string {
 // the same way it does on analyze.
 //
 // Copy strategy: `VACUUM INTO` via modernc.org/sqlite. Verified on a real
-// Kickstarter build.db (40 MB, WAL-mode) with the read-only+immutable DSN —
-// iteration preserved, rule_results row count matches, snapshot ~8% smaller
-// (37 MB) from the on-disk defrag VACUUM does. Compared to a raw file copy,
-// VACUUM INTO:
-//   - Produces a WAL-free, journal-free single file (the analyzer's
-//     ReadBuildDB opens with `mode=ro&immutable=1` and expects no sidecars).
-//   - Handles the hot-source case: if Xcode is mid-build, a plain file copy
-//     races the writer; VACUUM INTO takes a read lock and serializes cleanly.
-//   - Is atomic from the caller's side — SQLite builds the destination in a
-//     temp file and renames.
+// Kickstarter build.db (40 MB) — iteration preserved, rule_results row count
+// matches, snapshot ~8% smaller (37 MB) from the on-disk defrag VACUUM does.
+// Compared to a raw file copy, VACUUM INTO produces a journal-free single file
+// and is atomic from the caller's side — SQLite builds the destination in a
+// temp file and renames.
 //
 // If VACUUM INTO ever fails on a future SQLite+WAL combo the CLI should surface
 // the error rather than silently cut over; a `.backup` fallback is tracked but
@@ -127,8 +121,7 @@ func SnapshotBuildDB(derivedData, storeRoot string) (string, error) {
 	return dst, nil
 }
 
-// ListSnapshots returns the retained snapshots for buildHex sorted descending
-// by iteration (newer first), then descending by timestamp as tiebreaker.
+// ListSnapshots returns the retained snapshots for buildHex, newest first.
 // Returns an empty slice when the directory does not exist.
 func ListSnapshots(storeRoot, buildHex string) ([]SnapshotMeta, error) {
 	dir := filepath.Join(storeRoot, buildHex)
@@ -159,13 +152,7 @@ func ListSnapshots(storeRoot, buildHex string) ([]SnapshotMeta, error) {
 		out = append(out, meta)
 	}
 
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].Iteration != out[j].Iteration {
-			return out[i].Iteration > out[j].Iteration
-		}
-
-		return out[i].Timestamp.After(out[j].Timestamp)
-	})
+	sortSnapshots(out)
 
 	return out, nil
 }
@@ -221,11 +208,9 @@ func locateBuildHex(derivedData string) (string, error) {
 // Separate from ReadBuildDB to avoid eagerly materialising every rule row just
 // to name the snapshot file.
 func readIterationForSnapshot(path string) (int64, error) {
-	dsn := "file:" + path + "?mode=ro&immutable=1"
-
-	db, err := sql.Open("sqlite", dsn)
+	db, err := openBuildDB(path)
 	if err != nil {
-		return 0, fmt.Errorf("open %s: %w", path, err)
+		return 0, err
 	}
 	defer db.Close()
 
@@ -247,11 +232,9 @@ func vacuumInto(src, dst string) error {
 		return fmt.Errorf("remove stale snapshot %s: %w", dst, err)
 	}
 
-	dsn := "file:" + src + "?mode=ro&immutable=1"
-
-	db, err := sql.Open("sqlite", dsn)
+	db, err := openBuildDB(src)
 	if err != nil {
-		return fmt.Errorf("open %s: %w", src, err)
+		return err
 	}
 	defer db.Close()
 
@@ -274,8 +257,7 @@ func vacuumInto(src, dst string) error {
 }
 
 // pruneSnapshots deletes older snapshots so no build-hex dir keeps more than
-// maxSnapshotsPerBuild entries. Sort order matches ListSnapshots (iteration
-// desc, timestamp desc) — oldest get removed first.
+// maxSnapshotsPerBuild entries; oldest get removed first.
 func pruneSnapshots(dir string) error {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -302,13 +284,7 @@ func pruneSnapshots(dir string) error {
 		return nil
 	}
 
-	sort.Slice(metas, func(i, j int) bool {
-		if metas[i].Iteration != metas[j].Iteration {
-			return metas[i].Iteration > metas[j].Iteration
-		}
-
-		return metas[i].Timestamp.After(metas[j].Timestamp)
-	})
+	sortSnapshots(metas)
 
 	for _, meta := range metas[maxSnapshotsPerBuild:] {
 		if err := os.Remove(meta.Path); err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -317,6 +293,17 @@ func pruneSnapshots(dir string) error {
 	}
 
 	return nil
+}
+
+// sortSnapshots orders newest first. Iteration only breaks ties: Clean Build Folder resets it.
+func sortSnapshots(metas []SnapshotMeta) {
+	sort.Slice(metas, func(i, j int) bool {
+		if !metas[i].Timestamp.Equal(metas[j].Timestamp) {
+			return metas[i].Timestamp.After(metas[j].Timestamp)
+		}
+
+		return metas[i].Iteration > metas[j].Iteration
+	})
 }
 
 // snapshotRegex parses the <iter>-<unix>.db filename shape.

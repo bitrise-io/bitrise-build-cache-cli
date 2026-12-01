@@ -1,8 +1,10 @@
 package buildanalyzer
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"sort"
 	"strings"
 )
@@ -74,12 +76,20 @@ const (
 // When snap.Iteration is zero (e.g. the info row was empty) we fall back to
 // activity-log Ran as the Ran/Skipped tiebreaker so warm-build output stays
 // usable; the cold bucket still trips cleanly on missing rows.
-func Classify(report *Report, snap Snapshot) {
+//
+// A ctx error leaves report partly classified.
+func Classify(ctx context.Context, report *Report, snap Snapshot) error {
 	if report == nil {
-		return
+		return nil
 	}
 
+	upstream := newUpstreamIndex(snap)
+
 	for i := range report.Tasks {
+		if err := ctx.Err(); err != nil {
+			return fmt.Errorf("classify: %w", err)
+		}
+
 		task := &report.Tasks[i]
 
 		rule, matchedKey, found := lookupRule(snap.Rules, task)
@@ -97,7 +107,7 @@ func Classify(report *Report, snap Snapshot) {
 		task.ExecutionReason = reasonForRule(rule, snap.Iteration, task.Ran)
 
 		if task.ExecutionReason == ReasonRanThisBuild {
-			attributeRanTask(task, matchedKey, snap)
+			attributeRanTask(task, matchedKey, snap, upstream)
 		}
 
 		applyHistoricalDiff(task, rule, matchedKey, snap)
@@ -105,6 +115,8 @@ func Classify(report *Report, snap Snapshot) {
 
 	collectFileChanges(report, snap)
 	report.RootCauseKeys = collectRootCauseKeys(report.Tasks)
+
+	return nil
 }
 
 // applyHistoricalDiff folds in the prior-snapshot signal when it exists.
@@ -222,13 +234,12 @@ func lookupPriorRule(priors map[string]RuleResult, matchedKey string, task *Task
 // (e.g. an older DB schema the reader soft-failed on) so the flags stay off
 // and the JSON omitempty hides the fields — same contract as missing manifest
 // rows.
-func attributeRanTask(task *Task, matchedKey string, snap Snapshot) {
+func attributeRanTask(task *Task, matchedKey string, snap Snapshot, upstream *upstreamIndex) {
 	if snap.Deps == nil {
 		return
 	}
 
-	upstreamRan := UpstreamRanCommands(snap, matchedKey)
-	task.UpstreamRanCount = len(upstreamRan)
+	task.UpstreamRanCount = upstream.ranCount(matchedKey)
 	// RootCause is a `task has no ran upstream` signal — head-of-chain
 	// Commands like ClangStatCache run on every build and flooded the
 	// root-cause set with false positives; collectRootCauseKeys filters
@@ -236,7 +247,7 @@ func attributeRanTask(task *Task, matchedKey string, snap Snapshot) {
 	// even if the aggregate hides it.
 	task.RootCause = task.UpstreamRanCount == 0
 
-	task.ChangeCauseKeys = immediateChangeCauses(snap, matchedKey)
+	task.ChangeCauseKeys = immediateChangeCauses(snap, matchedKey, task.UpstreamRanCount > 0)
 }
 
 // immediateChangeCauses walks the one-hop upstream Commands and keeps those
@@ -250,18 +261,13 @@ func attributeRanTask(task *Task, matchedKey string, snap Snapshot) {
 // walks the transitive adjacency and surfaces the closest ran Commands so
 // ChangeCauseKeys never comes back empty while UpstreamRanCount > 0.
 // Truncated at changeCauseKeysLimit with a `…` sentinel.
-func immediateChangeCauses(snap Snapshot, matchedKey string) []string {
+func immediateChangeCauses(snap Snapshot, matchedKey string, hasRanAncestor bool) []string {
 	direct := DirectCommandDeps(snap, matchedKey)
 
 	causes := collectRanChangeCauses(snap, direct, 0)
 
-	if len(causes) == 0 {
-		// Direct one-hop walk found no ran Commands. If a transitive walk
-		// shows ran ancestors exist, surface the nearest ones so the field
-		// stays consistent with UpstreamRanCount.
-		if hasRanTransitiveAncestor(snap, matchedKey) {
-			causes = nearestRanAncestors(snap, matchedKey)
-		}
+	if len(causes) == 0 && hasRanAncestor {
+		causes = nearestRanAncestors(snap, matchedKey)
 	}
 
 	if len(causes) == 0 {
@@ -335,14 +341,6 @@ func collectRanChangeCauses(snap Snapshot, direct []string, depth int) []string 
 	}
 
 	return out
-}
-
-// hasRanTransitiveAncestor returns true when ANY transitively-upstream
-// Command of matchedKey ran this build. Used to decide whether an empty
-// direct-walk result is worth replacing with the nearest-ran-ancestor
-// fallback — on a task with no ran ancestors at all we don't invent one.
-func hasRanTransitiveAncestor(snap Snapshot, matchedKey string) bool {
-	return len(UpstreamRanCommands(snap, matchedKey)) > 0
 }
 
 // nearestRanAncestors runs a BFS through Snapshot.Deps starting at matchedKey

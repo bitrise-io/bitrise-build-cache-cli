@@ -43,7 +43,7 @@ func TestClassify_FourBuckets(t *testing.T) {
 		},
 	}
 
-	Classify(report, snap)
+	require.NoError(t, Classify(t.Context(), report, snap))
 
 	require.Equal(t, ReasonRanThisBuild, report.Tasks[0].ExecutionReason)
 	require.Equal(t, int64(10), report.Tasks[0].Iteration)
@@ -81,7 +81,7 @@ func TestClassify_IterationZeroFallback(t *testing.T) {
 		},
 	}
 
-	Classify(report, snap)
+	require.NoError(t, Classify(t.Context(), report, snap))
 
 	require.Equal(t, ReasonRanThisBuild, report.Tasks[0].ExecutionReason)
 	require.Equal(t, ReasonSkippedUpToDate, report.Tasks[1].ExecutionReason)
@@ -118,7 +118,7 @@ func TestClassify_PopulatesAttribution_RootCauseAndUpstreamCount(t *testing.T) {
 		},
 	}
 
-	Classify(report, snap)
+	require.NoError(t, Classify(t.Context(), report, snap))
 
 	require.Equal(t, ReasonRanThisBuild, report.Tasks[0].ExecutionReason)
 	require.True(t, report.Tasks[0].RootCause, "A has no ran upstream — root cause")
@@ -165,7 +165,7 @@ func TestClassify_ChangeCauseKeysTruncation(t *testing.T) {
 		Tasks: []Task{{Key: "leaf", ManifestKey: "P0:::leaf", Ran: true}},
 	}
 
-	Classify(report, snap)
+	require.NoError(t, Classify(t.Context(), report, snap))
 
 	causes := report.Tasks[0].ChangeCauseKeys
 	require.Len(t, causes, 11, "10 entries + 1 sentinel")
@@ -216,7 +216,7 @@ func TestClassify_PriorSignatureDiff_DetectsChange(t *testing.T) {
 		Tasks: []Task{{Key: "CompileFoo", ManifestKey: "P0:::CompileFoo", Ran: true}},
 	}
 
-	Classify(report, snap)
+	require.NoError(t, Classify(t.Context(), report, snap))
 
 	assert.True(t, report.Tasks[0].SignatureChanged)
 	assert.Equal(t, "aa", report.Tasks[0].PriorSignature)
@@ -245,7 +245,7 @@ func TestClassify_PriorSignatureDiff_NewTaskPromotion(t *testing.T) {
 		Tasks: []Task{{Key: "BrandNew", ManifestKey: "P0:::BrandNew", Ran: true}},
 	}
 
-	Classify(report, snap)
+	require.NoError(t, Classify(t.Context(), report, snap))
 
 	assert.Equal(t, ReasonNewTask, report.Tasks[0].ExecutionReason)
 	assert.False(t, report.Tasks[0].SignatureChanged, "new task has no prior sig to flag")
@@ -270,7 +270,7 @@ func TestClassify_PriorSignatureDiff_UnchangedKeepsFlags(t *testing.T) {
 		Tasks: []Task{{Key: "Stable", ManifestKey: "P0:::Stable", Ran: true}},
 	}
 
-	Classify(report, snap)
+	require.NoError(t, Classify(t.Context(), report, snap))
 
 	assert.False(t, report.Tasks[0].SignatureChanged)
 	assert.Empty(t, report.Tasks[0].PriorSignature)
@@ -293,7 +293,7 @@ func TestClassify_NoPriorRulesPreservesSingleSnapshotBehavior(t *testing.T) {
 		Tasks: []Task{{Key: "Foo", ManifestKey: "P0:::Foo", Ran: true}},
 	}
 
-	Classify(report, snap)
+	require.NoError(t, Classify(t.Context(), report, snap))
 
 	assert.Equal(t, ReasonRanThisBuild, report.Tasks[0].ExecutionReason)
 	assert.False(t, report.Tasks[0].SignatureChanged)
@@ -317,7 +317,7 @@ func TestClassify_FallbackLookup(t *testing.T) {
 		},
 	}
 
-	Classify(report, snap)
+	require.NoError(t, Classify(t.Context(), report, snap))
 	require.Equal(t, ReasonRanThisBuild, report.Tasks[0].ExecutionReason)
 	require.Equal(t, "ff", report.Tasks[0].Signature)
 }
@@ -340,7 +340,7 @@ func TestClassify_ReEvaluatedCached_WhenRanIsFalse(t *testing.T) {
 		},
 	}
 
-	Classify(report, snap)
+	require.NoError(t, Classify(t.Context(), report, snap))
 
 	assert.Equal(t, ReasonReEvaluatedCached, report.Tasks[0].ExecutionReason)
 	// The task did not run, so no upstream attribution is populated.
@@ -376,7 +376,7 @@ func TestApplyHistoricalDiff_PopulatesValueHashes(t *testing.T) {
 		Tasks: []Task{{Key: "CompileFoo", ManifestKey: "P0:::CompileFoo", Ran: true}},
 	}
 
-	Classify(report, snap)
+	require.NoError(t, Classify(t.Context(), report, snap))
 
 	task := report.Tasks[0]
 	assert.True(t, task.SignatureChanged)
@@ -409,7 +409,7 @@ func TestFileChanges_PopulatesFromChangedNodeValues(t *testing.T) {
 		Tasks: []Task{{Key: "Compile", ManifestKey: "P0:::Compile", Ran: true}},
 	}
 
-	Classify(report, snap)
+	require.NoError(t, Classify(t.Context(), report, snap))
 
 	require.Len(t, report.FileChanges, 1)
 	assert.Equal(t, "N/src/Foo.swift", report.FileChanges[0].NodeKey)
@@ -445,7 +445,7 @@ func TestImmediateChangeCauses_SkipsHeadOfChain(t *testing.T) {
 		},
 	}
 
-	Classify(report, snap)
+	require.NoError(t, Classify(t.Context(), report, snap))
 
 	leaf := report.Tasks[2]
 	assert.Equal(t, []string{"CP0:::CompileSwift Foo"}, leaf.ChangeCauseKeys,
@@ -485,7 +485,7 @@ func TestImmediateChangeCauses_WalksThroughGate(t *testing.T) {
 		},
 	}
 
-	Classify(report, snap)
+	require.NoError(t, Classify(t.Context(), report, snap))
 
 	// B's direct upstream is the gate; we recurse through it to find A.
 	assert.Equal(t, []string{"CP0:::A"}, report.Tasks[2].ChangeCauseKeys,
@@ -521,7 +521,7 @@ func TestImmediateChangeCauses_FallsThroughToNearestRanAncestor(t *testing.T) {
 		},
 	}
 
-	Classify(report, snap)
+	require.NoError(t, Classify(t.Context(), report, snap))
 
 	c := report.Tasks[2]
 	assert.Equal(t, ReasonRanThisBuild, c.ExecutionReason)
@@ -553,7 +553,7 @@ func TestApplyHistoricalDiff_PopulatesByteLevelFields(t *testing.T) {
 		Tasks: []Task{{Key: "CompileFoo", ManifestKey: "P0:::CompileFoo", Ran: true}},
 	}
 
-	Classify(report, snap)
+	require.NoError(t, Classify(t.Context(), report, snap))
 
 	task := report.Tasks[0]
 	require.True(t, task.SignatureChanged)
@@ -592,7 +592,7 @@ func TestFileChanges_PopulatesFileInfoDecode(t *testing.T) {
 		Tasks: []Task{{Key: "Compile", ManifestKey: "P0:::Compile", Ran: true}},
 	}
 
-	Classify(report, snap)
+	require.NoError(t, Classify(t.Context(), report, snap))
 
 	require.Len(t, report.FileChanges, 1)
 	fc := report.FileChanges[0]

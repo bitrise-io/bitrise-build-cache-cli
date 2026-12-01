@@ -98,6 +98,89 @@ func UpstreamRanCommands(snap Snapshot, cmdKey string) []string {
 
 // Private — helpers.
 
+// upstreamIndex counts UpstreamRanCommands over int ids, resolving each Command's direct upstream once per Classify.
+type upstreamIndex struct {
+	snap  Snapshot
+	ids   map[string]int32
+	keys  []string
+	up    [][]int32
+	ready []bool
+	ran   []bool
+	mark  []uint32
+	gen   uint32
+	stack []int32
+}
+
+func newUpstreamIndex(snap Snapshot) *upstreamIndex {
+	return &upstreamIndex{snap: snap, ids: make(map[string]int32, len(snap.Deps))}
+}
+
+// ranCount equals len(UpstreamRanCommands(snap, cmdKey)).
+func (x *upstreamIndex) ranCount(cmdKey string) int {
+	if x.snap.Deps == nil || !isCommandKey(cmdKey) {
+		return 0
+	}
+
+	start := x.id(cmdKey)
+	x.gen++
+	x.mark[start] = x.gen
+	x.stack = append(x.stack[:0], start)
+
+	count := 0
+	for len(x.stack) > 0 {
+		current := x.stack[len(x.stack)-1]
+		x.stack = x.stack[:len(x.stack)-1]
+
+		for _, dep := range x.upstream(current) {
+			if x.mark[dep] == x.gen {
+				continue
+			}
+
+			x.mark[dep] = x.gen
+			if x.ran[dep] {
+				count++
+			}
+			x.stack = append(x.stack, dep)
+		}
+	}
+
+	return count
+}
+
+func (x *upstreamIndex) id(key string) int32 {
+	if id, ok := x.ids[key]; ok {
+		return id
+	}
+
+	id := int32(len(x.keys)) //nolint:gosec // bounded by the build.db rule count
+	rule, ok := x.snap.Rules[key]
+
+	x.ids[key] = id
+	x.keys = append(x.keys, key)
+	x.up = append(x.up, nil)
+	x.ready = append(x.ready, false)
+	x.ran = append(x.ran, ok && ruleRanThisBuild(rule, x.snap.Iteration))
+	x.mark = append(x.mark, 0)
+
+	return id
+}
+
+func (x *upstreamIndex) upstream(id int32) []int32 {
+	if x.ready[id] {
+		return x.up[id]
+	}
+
+	deps := directCommandDeps(x.snap, x.keys[id], map[string]struct{}{x.keys[id]: {}})
+	up := make([]int32, 0, len(deps))
+	for _, dep := range deps {
+		up = append(up, x.id(dep))
+	}
+
+	x.up[id], x.ready[id] = up, true
+
+	return up
+}
+
 // directCommandDeps walks `cmdKey`'s declared upstream dep set once: each dep
 // is either a Node (step through to its producers) or a Command (collect). We
 // never emit `cmdKey` itself, and the shared `visited` set stops a diamond

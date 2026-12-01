@@ -39,10 +39,9 @@ func TestPickSnapshotForLog_PicksEarliestAfterCutoff(t *testing.T) {
 	assert.Equal(t, int64(100), prior.Timestamp.Unix())
 }
 
-// TestPickSnapshotForLog_NoneAfterCutoff_FallsBackToPreLog covers the "user
-// forgot to snapshot after the build" case: every snapshot pre-dates the log.
-// Picker falls back to newest-pre-log as current, next-older as prior.
-func TestPickSnapshotForLog_NoneAfterCutoff_FallsBackToPreLog(t *testing.T) {
+// TestPickSnapshotForLog_NoneAfterCutoff_LiveIsCurrent: no capture after the
+// build, so the live build.db is current and the newest earlier capture prior.
+func TestPickSnapshotForLog_NoneAfterCutoff_LiveIsCurrent(t *testing.T) {
 	storeRoot := t.TempDir()
 	hex := "abc"
 	dir := filepath.Join(storeRoot, hex)
@@ -54,9 +53,27 @@ func TestPickSnapshotForLog_NoneAfterCutoff_FallsBackToPreLog(t *testing.T) {
 	}
 
 	current, prior, ok := PickSnapshotForLog(storeRoot, hex, time.Unix(500, 0))
-	require.True(t, ok, "pre-log fallback should succeed")
-	assert.Equal(t, int64(2), current.Iteration)
-	assert.Equal(t, int64(1), prior.Iteration)
+	require.True(t, ok)
+	assert.Empty(t, current.Path)
+	assert.Equal(t, int64(2), prior.Iteration)
+}
+
+// TestPickSnapshotForLog_IterationResetKeepsTimestampOrder: Clean Build Folder
+// restarts info.iteration, so the newest capture has the lowest iteration.
+func TestPickSnapshotForLog_IterationResetKeepsTimestampOrder(t *testing.T) {
+	storeRoot := t.TempDir()
+	hex := "reset"
+	dir := filepath.Join(storeRoot, hex)
+	require.NoError(t, os.MkdirAll(dir, 0o755))
+
+	for _, name := range []string{"0000000040-100.db", "0000000001-200.db", "0000000002-300.db"} {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte("x"), 0o600))
+	}
+
+	current, prior, ok := PickSnapshotForLog(storeRoot, hex, time.Unix(250, 0))
+	require.True(t, ok)
+	assert.Equal(t, int64(300), current.Timestamp.Unix())
+	assert.Equal(t, int64(200), prior.Timestamp.Unix())
 }
 
 // TestPickSnapshotForLog_SinglePostLog_NoPrior verifies that when the only
@@ -99,4 +116,25 @@ func TestPickSnapshotForLog_SameSecondSnapshotIsPostLog(t *testing.T) {
 func TestPickSnapshotForLog_EmptyStoreReturnsFalse(t *testing.T) {
 	_, _, ok := PickSnapshotForLog(t.TempDir(), "any-hex", time.Now())
 	assert.False(t, ok)
+}
+
+// TestPickClassifySources_NoPostLogSnapshotUsesLiveDB: a snapshot older than
+// the log is this build's baseline, never its end state.
+func TestPickClassifySources_NoPostLogSnapshotUsesLiveDB(t *testing.T) {
+	dd := t.TempDir()
+	hash := "aabbccdd"
+	planDir := filepath.Join(dd, "Build", "Intermediates.noindex", "XCBuildData", hash+".xcbuilddata")
+	require.NoError(t, os.MkdirAll(planDir, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(planDir, "manifest.json"), []byte(`{"commands":{}}`), 0o644))
+
+	storeRoot := t.TempDir()
+	older := filepath.Join(storeRoot, hash, "0000000001-100.db")
+	require.NoError(t, os.MkdirAll(filepath.Dir(older), 0o755))
+	require.NoError(t, os.WriteFile(older, []byte("x"), 0o600))
+
+	report := &Report{Build: BuildMeta{FinishedAt: time.Unix(500, 0)}}
+	current, prior := pickClassifySources(report, "/dd/build.db", RunOptions{SnapshotStoreRoot: storeRoot}, dd)
+
+	assert.Equal(t, "/dd/build.db", current)
+	assert.Equal(t, older, prior)
 }

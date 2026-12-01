@@ -1,6 +1,9 @@
 package buildanalyzer
 
-import "time"
+import (
+	"context"
+	"time"
+)
 
 // PickSnapshotForLog picks the best snapshot pair for classifying a build
 // whose activity-log finished at logFinishedAt.
@@ -9,9 +12,8 @@ import "time"
 // state that build left behind. For a log that finished at T:
 //
 //   - current  = earliest snapshot taken in T's second or later (the post-build
-//     capture that reflects this log's end state). When none exists,
-//     falls back to the newest earlier snapshot (best effort — happens
-//     when the user forgot to snapshot after the build).
+//     capture that reflects this log's end state). When none exists it
+//     is zero, meaning the live build.db.
 //   - prior    = newest snapshot taken before T's second (the previous build's
 //     end state — baseline for signature-diff). Empty when no
 //     pre-log snapshot exists.
@@ -19,9 +21,9 @@ import "time"
 // Snapshot names carry whole seconds, so a capture in the same second the build
 // finished counts as post-log.
 //
-// Iteration is intentionally NOT used as the primary tiebreaker: Xcode doesn't
-// embed info.iteration in the xcactivitylog. Timestamp is the monotone signal
-// we control.
+// Iteration is intentionally NOT used: Xcode doesn't embed info.iteration in
+// the xcactivitylog, and Clean Build Folder resets it. Timestamp is the
+// monotone signal we control.
 func PickSnapshotForLog(storeRoot, buildHex string, logFinishedAt time.Time) (SnapshotMeta, SnapshotMeta, bool) {
 	list, err := ListSnapshots(storeRoot, buildHex)
 	if err != nil {
@@ -50,10 +52,7 @@ func PickSnapshotForLog(storeRoot, buildHex string, logFinishedAt time.Time) (Sn
 			prior = preLog[0]
 		}
 	case len(preLog) > 0:
-		current = preLog[0]
-		if len(preLog) > 1 {
-			prior = preLog[1]
-		}
+		prior = preLog[0]
 	default:
 		return SnapshotMeta{}, SnapshotMeta{}, false
 	}
@@ -70,8 +69,8 @@ func PickSnapshotForLog(storeRoot, buildHex string, logFinishedAt time.Time) (Sn
 // single-snapshot path. If reading prior fails, PriorRules stays nil and the
 // error is returned non-fatally so the caller can log a warning and keep
 // going — same soft-fail philosophy the single-snapshot path already uses.
-func ReadSnapshotPair(currentPath, priorPath string) (Snapshot, error) {
-	current, err := ReadBuildDB(currentPath)
+func ReadSnapshotPair(ctx context.Context, currentPath, priorPath string) (Snapshot, error) {
+	current, err := ReadBuildDB(ctx, currentPath)
 	if err != nil {
 		return Snapshot{}, err
 	}
@@ -80,7 +79,7 @@ func ReadSnapshotPair(currentPath, priorPath string) (Snapshot, error) {
 		return current, nil
 	}
 
-	prior, err := ReadBuildDB(priorPath)
+	prior, err := ReadBuildDB(ctx, priorPath)
 	if err != nil {
 		// Soft-fail: return current without PriorRules. The caller can log
 		// the error on stderr but the classifier still produces a useful

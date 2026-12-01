@@ -113,7 +113,7 @@ func joinBuildData(ctx context.Context, report *Report, derivedData, manifest st
 
 	if report.Partial == "" || opts.ExplicitBuildDB != "" {
 		var warn error
-		if buildDBJoined, warn = classifyStage(report, derivedData, opts); warn != nil { //nolint:contextcheck // ReadBuildDB owns its own 30s timeout
+		if buildDBJoined, warn = classifyStage(ctx, report, derivedData, opts); warn != nil {
 			warnings = append(warnings, warn)
 		}
 	}
@@ -152,7 +152,7 @@ func joinManifestStage(report *Report, derivedData, explicit string) (bool, erro
 	return true, nil
 }
 
-func classifyStage(report *Report, derivedData string, opts RunOptions) (bool, error) {
+func classifyStage(ctx context.Context, report *Report, derivedData string, opts RunOptions) (bool, error) {
 	livePath, err := resolveBuildDBPath(opts.ExplicitBuildDB, derivedData)
 	if err != nil {
 		return false, err
@@ -163,10 +163,12 @@ func classifyStage(report *Report, derivedData string, opts RunOptions) (bool, e
 		return false, nil
 	}
 
-	snap, err := ReadSnapshotPair(currentPath, priorPath)
+	snap, err := ReadSnapshotPair(ctx, currentPath, priorPath)
 	if err != nil {
 		if priorPath != "" && snap.Rules != nil {
-			Classify(report, snap)
+			if cerr := Classify(ctx, report, snap); cerr != nil {
+				return false, cerr
+			}
 
 			return true, fmt.Errorf("prior snapshot read failed: %w", err)
 		}
@@ -174,14 +176,17 @@ func classifyStage(report *Report, derivedData string, opts RunOptions) (bool, e
 		return false, fmt.Errorf("build.db read failed: %w", err)
 	}
 
-	Classify(report, snap)
+	if err := Classify(ctx, report, snap); err != nil {
+		return false, err
+	}
 
 	return true, nil
 }
 
 // pickClassifySources mirrors cmd/xcode/analyze.go's precedence logic. Explicit
 // --build-db / empty derived-data / DisableSnapshot short-circuits to the live
-// DB. Otherwise, the snapshot store wins.
+// DB. Otherwise a snapshot taken after the log wins over the live DB, and the
+// newest one taken before it is the prior.
 func pickClassifySources(report *Report, livePath string, opts RunOptions, derivedData string) (string, string) {
 	if opts.ExplicitBuildDB != "" || opts.DisableSnapshot || derivedData == "" {
 		return livePath, ""
@@ -202,7 +207,7 @@ func pickClassifySources(report *Report, livePath string, opts RunOptions, deriv
 		return livePath, ""
 	}
 
-	return current.Path, prior.Path
+	return cmp.Or(current.Path, livePath), prior.Path
 }
 
 func resolveManifestPath(explicit, derivedData string) (string, error) {

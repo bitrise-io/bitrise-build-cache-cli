@@ -38,7 +38,7 @@ func TestSnapshotBuildDB_RoundTripReadBack(t *testing.T) {
 	assert.True(t, strings.HasPrefix(snapPath, filepath.Join(storeRoot, buildHex)+string(os.PathSeparator)),
 		"snapshot path should sit under <storeRoot>/<buildHex>/: %s", snapPath)
 
-	snap, err := ReadBuildDB(snapPath)
+	snap, err := ReadBuildDB(t.Context(), snapPath)
 	require.NoError(t, err)
 	assert.Equal(t, int64(7), snap.Iteration)
 	assert.Len(t, snap.Rules, 2)
@@ -113,26 +113,39 @@ func TestSnapshotBuildDB_PruneOldest(t *testing.T) {
 	assert.Equal(t, maxSnapshotsPerBuild, snapshots, "prune cap enforced")
 }
 
-// TestListSnapshots_SortedByIterationDesc checks the returned slice is in the
-// order downstream callers expect: newest iteration first.
-func TestListSnapshots_SortedByIterationDesc(t *testing.T) {
+// TestListSnapshots_SortedByTimestampDesc checks newest capture first, with
+// iteration only breaking same-second ties.
+func TestListSnapshots_SortedByTimestampDesc(t *testing.T) {
 	storeRoot := t.TempDir()
 	hex := "d3b07384d113edec49eaa6238ad5ff00"
 	dir := filepath.Join(storeRoot, hex)
 	require.NoError(t, os.MkdirAll(dir, 0o755))
 
-	for _, iter := range []int{3, 1, 5, 2} {
-		fname := fmt.Sprintf("%010d-%d.db", iter, time.Now().Unix()-int64(iter))
-		seedInMemoryLikeDB(t, filepath.Join(dir, fname), int64(iter), []srcRow{{keyID: 1, key: "CA"}})
+	for _, name := range []string{"0000000009-100.db", "0000000001-300.db", "0000000002-300.db", "0000000005-200.db"} {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte("x"), 0o600))
 	}
 
 	list, err := ListSnapshots(storeRoot, hex)
 	require.NoError(t, err)
 	require.Len(t, list, 4)
-	assert.Equal(t, int64(5), list[0].Iteration)
-	assert.Equal(t, int64(3), list[1].Iteration)
-	assert.Equal(t, int64(2), list[2].Iteration)
-	assert.Equal(t, int64(1), list[3].Iteration)
+	assert.Equal(t, []int64{2, 1, 5, 9}, []int64{list[0].Iteration, list[1].Iteration, list[2].Iteration, list[3].Iteration})
+}
+
+// TestSnapshotBuildDB_PruneKeepsNewestAfterIterationReset: a capture taken
+// after Clean Build Folder must survive the prune despite its low iteration.
+func TestSnapshotBuildDB_PruneKeepsNewestAfterIterationReset(t *testing.T) {
+	dir := t.TempDir()
+	for i := range maxSnapshotsPerBuild {
+		name := fmt.Sprintf("%010d-%d.db", 100+i, 1000+i)
+		require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte("x"), 0o600))
+	}
+	fresh := filepath.Join(dir, "0000000001-5000.db")
+	require.NoError(t, os.WriteFile(fresh, []byte("x"), 0o600))
+
+	require.NoError(t, pruneSnapshots(dir))
+
+	assert.FileExists(t, fresh)
+	assert.NoFileExists(t, filepath.Join(dir, "0000000100-1000.db"))
 }
 
 // TestListSnapshots_MissingDirReturnsEmpty covers the fresh-storeRoot case.

@@ -102,24 +102,16 @@ func LocateBuildDB(derivedData string) (string, error) {
 	return path, nil
 }
 
-// ReadBuildDB opens path (read-only, no journal) and returns a Snapshot joining
-// every `rule_results` row to its `key_names.key`. The read is one SELECT; the
-// DB is tiny (hundreds of KB) and post-mortem, so we hold no handles after
-// return.
-func ReadBuildDB(path string) (Snapshot, error) {
-	// `mode=ro` + `immutable=1` lets modernc.org/sqlite skip WAL / journal
-	// touches on an Xcode-owned DB we have no business mutating; `cache=shared`
-	// is irrelevant here (single-use handle) but makes the DSN match the
-	// idiomatic read-only form.
-	dsn := "file:" + path + "?mode=ro&immutable=1"
-
-	db, err := sql.Open("sqlite", dsn)
+// ReadBuildDB opens path read-only and returns a Snapshot joining every
+// `rule_results` row to its `key_names.key`. We hold no handles after return.
+func ReadBuildDB(ctx context.Context, path string) (Snapshot, error) {
+	db, err := openBuildDB(path)
 	if err != nil {
-		return Snapshot{}, fmt.Errorf("open %s: %w", path, err)
+		return Snapshot{}, err
 	}
 	defer db.Close()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 
 	iteration, err := readIteration(ctx, db)
@@ -133,6 +125,23 @@ func ReadBuildDB(path string) (Snapshot, error) {
 	}
 
 	return Snapshot{Rules: rules, Deps: deps, Iteration: iteration}, nil
+}
+
+// openBuildDB opens path read-only. Xcode 26 writes build.db with a rollback journal, so it is read
+// `immutable`, taking no locks against the build service; a non-empty `-wal` holds commits the main
+// file lacks, so then the WAL read path is used.
+func openBuildDB(path string) (*sql.DB, error) {
+	dsn := "file:" + path + "?mode=ro&immutable=1"
+	if info, err := os.Stat(path + "-wal"); err == nil && info.Size() > 0 {
+		dsn = "file:" + path + "?mode=ro"
+	}
+
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return nil, fmt.Errorf("open %s: %w", path, err)
+	}
+
+	return db, nil
 }
 
 // readIteration returns the current/latest build iteration counter from the
