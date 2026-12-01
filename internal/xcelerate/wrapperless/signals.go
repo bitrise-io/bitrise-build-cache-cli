@@ -16,6 +16,7 @@ type Start struct {
 	DerivedDataPath string
 	BuildRequestHex string
 	Action          PrimaryAction
+	Scheme          string
 }
 
 type End struct {

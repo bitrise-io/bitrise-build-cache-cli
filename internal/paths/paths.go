@@ -158,6 +158,12 @@ const (
 	// alongside the build glob so an index-only rebuild still mints a fresh
 	// InvocationID.
 	XcodeIndexBuildRequestHashGlobRelative = "Index.noindex/Build/Intermediates.noindex/XCBuildData/*.xcbuilddata"
+
+	// XcodeArchiveIntermediatesDirName and XcodeArchiveIntermediateBuildFilesDirName
+	// frame an archive's xcbuilddata dirs:
+	// Build/Intermediates.noindex/ArchiveIntermediates/<Scheme>/IntermediateBuildFilesPath/XCBuildData/*.xcbuilddata
+	XcodeArchiveIntermediatesDirName          = "ArchiveIntermediates"
+	XcodeArchiveIntermediateBuildFilesDirName = "IntermediateBuildFilesPath"
 )
 
 // The Trampoline* constants below are referenced by the trampoline package via

@@ -1,0 +1,81 @@
+{
+  "buildCommand" : {
+    "command" : "prepareForIndexing",
+    "enableIndexBuildArena" : true,
+    "targets" : null
+  },
+  "configuredTargets" : [
+    {
+      "guid" : "3bebe025f6553e4f4763e06c2b1fbff0c2c3a52dcd69fefa46215cdbbb2cadbe"
+    },
+    {
+      "guid" : "3bebe025f6553e4f4763e06c2b1fbff0ec10b03c62de91f41bae1ed7bfeeb25d"
+    },
+    {
+      "guid" : "3bebe025f6553e4f4763e06c2b1fbff024283d33e0caa123d95ad06759f0c6b5"
+    },
+    {
+      "guid" : "3bebe025f6553e4f4763e06c2b1fbff07238f6b47bf936fa9719c95ec9ed2e89"
+    },
+    {
+      "guid" : "3bebe025f6553e4f4763e06c2b1fbff0af85c198d52b76ad97115c15e69d2189"
+    },
+    {
+      "guid" : "3bebe025f6553e4f4763e06c2b1fbff0ac336306de7da708fcd75c8ea69015ab"
+    },
+    {
+      "guid" : "3bebe025f6553e4f4763e06c2b1fbff03e079a63b339cf369c935a602fbd2a24"
+    },
+    {
+      "guid" : "3bebe025f6553e4f4763e06c2b1fbff0f3f1891a95ed9b2f516ab5e15198f974"
+    },
+    {
+      "guid" : "3bebe025f6553e4f4763e06c2b1fbff099077e2c195339bc341244a66224d079"
+    },
+    {
+      "guid" : "3bebe025f6553e4f4763e06c2b1fbff0a44a791fbff50acbc3175a13e3689a81"
+    },
+    {
+      "guid" : "3bebe025f6553e4f4763e06c2b1fbff08e67e899d4dcc006cfc3496ccb75a88f"
+    },
+    {
+      "guid" : "3bebe025f6553e4f4763e06c2b1fbff0bebe1681e6a40e72a4198dadf7fab2c7"
+    }
+  ],
+  "containerPath" : "/Users/dev/src/Nuke/Nuke.xcodeproj",
+  "continueBuildingAfterErrors" : true,
+  "dependencyScope" : "workspace",
+  "enableIndexBuildArena" : false,
+  "hideShellScriptEnvironment" : false,
+  "parameters" : {
+    "action" : "indexbuild",
+    "arenaInfo" : {
+      "buildIntermediatesPath" : "/Users/dev/Library/Developer/Xcode/DerivedData/Nuke-bbfuubskjhzklpaacenggcvbtkql/Index.noindex/Build/Intermediates.noindex",
+      "buildProductsPath" : "/Users/dev/Library/Developer/Xcode/DerivedData/Nuke-bbfuubskjhzklpaacenggcvbtkql/Index.noindex/Build/Products",
+      "derivedDataPath" : "/Users/dev/Library/Developer/Xcode/DerivedData",
+      "indexDataStoreFolderPath" : "/Users/dev/Library/Developer/Xcode/DerivedData/Nuke-bbfuubskjhzklpaacenggcvbtkql/Index.noindex/DataStore",
+      "indexEnableDataStore" : true,
+      "indexPCHPath" : "/Users/dev/Library/Developer/Xcode/DerivedData/Nuke-bbfuubskjhzklpaacenggcvbtkql/Index.noindex/PrecompiledHeaders",
+      "indexRegularBuildIntermediatesPath" : "/Users/dev/Library/Developer/Xcode/DerivedData/Nuke-bbfuubskjhzklpaacenggcvbtkql/Build/Intermediates.noindex",
+      "indexRegularBuildProductsPath" : "/Users/dev/Library/Developer/Xcode/DerivedData/Nuke-bbfuubskjhzklpaacenggcvbtkql/Build/Products",
+      "pchPath" : "/Users/dev/Library/Developer/Xcode/DerivedData/Nuke-bbfuubskjhzklpaacenggcvbtkql/Index.noindex/Build/Intermediates.noindex/PrecompiledHeaders"
+    },
+    "configurationName" : "Debug",
+    "overrides" : {
+      "synthesized" : {
+        "table" : {
+          "ENABLE_PREVIEWS" : "NO",
+          "ONLY_ACTIVE_ARCH" : "YES"
+        }
+      },
+      "toolchainOverride" : "io.bitrise.cas.xctoolchain"
+    }
+  },
+  "qos" : "utility",
+  "schemeCommand" : "launch",
+  "showNonLoggedProgress" : true,
+  "useDryRun" : false,
+  "useImplicitDependencies" : true,
+  "useLegacyBuildLocations" : false,
+  "useParallelTargets" : true
+}

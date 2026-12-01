@@ -1,0 +1,60 @@
+{
+  "buildCommand" : {
+    "command" : "build",
+    "skipDependencies" : false,
+    "style" : "buildOnly"
+  },
+  "configuredTargets" : [
+    {
+      "guid" : "3bebe025f6553e4f4763e06c2b1fbff0a44a791fbff50acbc3175a13e3689a81"
+    }
+  ],
+  "containerPath" : "/Users/dev/src/Nuke/Nuke.xcodeproj",
+  "continueBuildingAfterErrors" : false,
+  "dependencyScope" : "workspace",
+  "enableIndexBuildArena" : false,
+  "hideShellScriptEnvironment" : false,
+  "parameters" : {
+    "action" : "build",
+    "activeArchitecture" : "arm64",
+    "activeRunDestination" : {
+      "disableOnlyActiveArch" : false,
+      "hostTargetedPlatform" : null,
+      "platform" : "macosx",
+      "sdk" : "macosx27.2",
+      "sdkVariant" : "macos",
+      "supportedArchitectures" : [
+        "arm64e",
+        "arm64",
+        "x86_64"
+      ],
+      "targetArchitecture" : "arm64"
+    },
+    "arenaInfo" : {
+      "buildIntermediatesPath" : "/Users/dev/Library/Developer/Xcode/DerivedData/Nuke-bbfuubskjhzklpaacenggcvbtkql/Build/Intermediates.noindex",
+      "buildProductsPath" : "/Users/dev/Library/Developer/Xcode/DerivedData/Nuke-bbfuubskjhzklpaacenggcvbtkql/Build/Products",
+      "derivedDataPath" : "/Users/dev/Library/Developer/Xcode/DerivedData",
+      "indexDataStoreFolderPath" : "/Users/dev/Library/Developer/Xcode/DerivedData/Nuke-bbfuubskjhzklpaacenggcvbtkql/Index.noindex/DataStore",
+      "indexEnableDataStore" : true,
+      "indexPCHPath" : "/Users/dev/Library/Developer/Xcode/DerivedData/Nuke-bbfuubskjhzklpaacenggcvbtkql/Index.noindex/PrecompiledHeaders",
+      "pchPath" : "/Users/dev/Library/Developer/Xcode/DerivedData/Nuke-bbfuubskjhzklpaacenggcvbtkql/Build/Intermediates.noindex/PrecompiledHeaders"
+    },
+    "configurationName" : "Debug",
+    "overrides" : {
+      "synthesized" : {
+        "table" : {
+          "ENABLE_PREVIEWS" : "NO",
+          "ENABLE_XOJIT_PREVIEWS" : "YES"
+        }
+      },
+      "toolchainOverride" : "io.bitrise.cas.xctoolchain"
+    }
+  },
+  "qos" : "default",
+  "schemeCommand" : "launch",
+  "showNonLoggedProgress" : true,
+  "useDryRun" : false,
+  "useImplicitDependencies" : true,
+  "useLegacyBuildLocations" : false,
+  "useParallelTargets" : true
+}
