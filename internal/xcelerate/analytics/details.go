@@ -22,7 +22,6 @@ type detailsEnvelope struct {
 	Report        any `json:"report"`
 }
 
-// PutInvocationDetails gzips report in the versioned envelope.
 func (c *Client) PutInvocationDetails(ctx context.Context, invocationID string, report any) error {
 	requestURL := fmt.Sprintf("%s/invocations/%s/%s", c.baseURL, invocationID, invocationDetailsPath)
 	c.logger.Debugf("Sending invocation details to: %s", requestURL)

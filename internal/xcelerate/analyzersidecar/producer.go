@@ -60,7 +60,6 @@ func NewProducer(p paths.Paths, logger log.Logger) *Producer {
 	return &Producer{Writer: NewWriter(p, logger), Logger: logger}
 }
 
-// StopUploadsBy cuts off uploads still running at deadline and skips later ones.
 func (p *Producer) StopUploadsBy(deadline time.Time) {
 	if p != nil && p.Uploader != nil {
 		p.Uploader.StopBy(deadline)
