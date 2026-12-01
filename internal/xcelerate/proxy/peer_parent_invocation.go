@@ -14,17 +14,41 @@ const (
 	parentInvocationLookupLimit = 500 * time.Millisecond
 )
 
-// Nearest readable env at/above xcodebuild: macOS hides hardened binaries' env (xcodebuild, sh) from non-root readers.
-func peerParentInvocationID(entries []AncestryEntry) string {
+// InvocationParentLookup returns the invocation ID a live wrapper registered for (pid, start-ms).
+type InvocationParentLookup func(pid int, startTimeMS int64) (string, bool)
+
+type peerParentResolver struct {
+	registered InvocationParentLookup
+}
+
+func (r peerParentResolver) resolve(entries []AncestryEntry) string {
 	ctx, cancel := context.WithTimeout(context.Background(), parentInvocationLookupLimit)
 	defer cancel()
 
-	return peerParentInvocationIDCtx(ctx, entries, resolveEnviron)
+	return peerParentInvocationIDCtx(ctx, entries, r.registered, resolveEnviron)
 }
 
 type processEnvResolver func(ctx context.Context, pid int) ([]string, error)
 
-func peerParentInvocationIDCtx(ctx context.Context, entries []AncestryEntry, resolve processEnvResolver) string {
+// The nearest registered ancestor wins; the env walk is only the fallback.
+func peerParentInvocationIDCtx(ctx context.Context, entries []AncestryEntry, registered InvocationParentLookup, resolve processEnvResolver) string {
+	if registered != nil {
+		for _, e := range entries {
+			if ctx.Err() != nil {
+				return ""
+			}
+
+			if id, ok := registered(e.PID, e.StartTimeMS); ok {
+				return id
+			}
+		}
+	}
+
+	return envWalkParentInvocationID(ctx, entries, resolve)
+}
+
+// Nearest readable env at/above xcodebuild: macOS hides hardened binaries' env (xcodebuild, sh) from non-root readers.
+func envWalkParentInvocationID(ctx context.Context, entries []AncestryEntry, resolve processEnvResolver) string {
 	start := slices.IndexFunc(entries, func(e AncestryEntry) bool { return e.Name == xcodebuildAncestorName })
 	if start < 0 {
 		return ""

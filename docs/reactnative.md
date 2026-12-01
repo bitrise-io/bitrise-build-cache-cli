@@ -79,6 +79,7 @@ func (r *Runner) Run(ctx context.Context, args []string, wrapperInvocationID str
    - `socket.SetInvocationID(wrapperInvocationID, <new UUID>)` — links RN invocation to a fresh ccache session; resets byte counters on the server
    - `ccache -z` — zero local ccache stats
 4. Execute the command with `BITRISE_INVOCATION_ID=wrapperInvocationID` exported into the child environment, so any subprocess (e.g. xcodebuild, ccache) treats this RN run as its parent.
+   For the child's lifetime the runner also records `(its PID, start time) → wrapperInvocationID` under `~/.local/state/bitrise-build-cache/invocation-parents/` (removed on exit or SIGINT/SIGTERM/SIGHUP). The wrapperless Xcode proxy matches that against a compile peer's ancestry, because macOS hides xcodebuild's own env from it.
 5. Post-run: `postRunDeps.run(ctx, wrapperInvocationID, args, duration, execErr)`
 
 ---

@@ -117,6 +117,8 @@ type SidecarOptions struct {
 	// TagConn ancestry gate (classifyAncestryKind) does not reject the test
 	// process as Unknown.
 	PeerAncestryEntries func(pid int) []AncestryEntry
+	// InvocationParents resolves parents registered by wrapper processes. Nil leaves only the env walk.
+	InvocationParents InvocationParentLookup
 }
 
 const defaultInactivityTimeout = 5 * time.Minute
@@ -225,7 +227,7 @@ func (p *Proxy) installSidecar(opts SidecarOptions) {
 		writer:                        newSidecarWriter(opts.Dir, p.logger),
 		peerAncestryEntries:           resolver,
 		derivedDataPathFromEntries:    peerDerivedDataPath,
-		parentInvocationIDFromEntries: peerParentInvocationID,
+		parentInvocationIDFromEntries: peerParentResolver{registered: opts.InvocationParents}.resolve,
 		wrapperSessionActive:          p.wrapperSessionActive,
 		buildRequestResolver:          opts.BuildRequestResolver,
 	}

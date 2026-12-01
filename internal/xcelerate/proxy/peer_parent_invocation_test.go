@@ -5,11 +5,14 @@ package proxy
 import (
 	"context"
 	"errors"
+	"os"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/invocationparent"
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/buildidentity"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/wrapperless"
 )
 
@@ -26,7 +29,7 @@ func TestPeerParentInvocationID_ReadsXcodebuildAncestorEnv(t *testing.T) {
 		return []string{"HOME=/Users/me", "BITRISE_INVOCATION_ID=parent-1", "PATH=/bin"}, nil
 	}
 
-	assert.Equal(t, "parent-1", peerParentInvocationIDCtx(context.Background(), entries, resolve))
+	assert.Equal(t, "parent-1", peerParentInvocationIDCtx(context.Background(), entries, nil, resolve))
 }
 
 func TestPeerParentInvocationID_SkipsHiddenEnvUpward(t *testing.T) {
@@ -46,7 +49,7 @@ func TestPeerParentInvocationID_SkipsHiddenEnvUpward(t *testing.T) {
 	}
 	resolve := func(_ context.Context, pid int) ([]string, error) { return envs[pid], nil }
 
-	assert.Equal(t, "from-node", peerParentInvocationIDCtx(context.Background(), entries, resolve))
+	assert.Equal(t, "from-node", peerParentInvocationIDCtx(context.Background(), entries, nil, resolve))
 }
 
 func TestPeerParentInvocationID_Empty(t *testing.T) {
@@ -78,9 +81,118 @@ func TestPeerParentInvocationID_Empty(t *testing.T) {
 				return nil, errors.New("EPERM")
 			}
 
-			assert.Empty(t, peerParentInvocationIDCtx(context.Background(), tc.entries, resolve))
+			assert.Empty(t, peerParentInvocationIDCtx(context.Background(), tc.entries, nil, resolve))
 		})
 	}
+}
+
+type registration struct {
+	pid   int
+	start int64
+}
+
+func registeredParents(m map[registration]string) InvocationParentLookup {
+	return func(pid int, start int64) (string, bool) {
+		id, ok := m[registration{pid, start}]
+
+		return id, ok
+	}
+}
+
+func TestPeerParentInvocationID_Registered(t *testing.T) {
+	envs := map[int][]string{
+		6: {"BITRISE_INVOCATION_ID=from-node-env"},
+		5: {"BITRISE_INVOCATION_ID=outer-env"},
+		3: {"HOME=/x"},
+	}
+	resolve := func(_ context.Context, pid int) ([]string, error) { return envs[pid], nil }
+
+	cases := map[string]struct {
+		entries    []AncestryEntry
+		registered map[registration]string
+		want       string
+	}{
+		"registered ancestor beats the env walk": {
+			entries: []AncestryEntry{
+				{PID: 100, Name: "xcodebuild", StartTimeMS: 10},
+				{PID: 6, Name: "node", StartTimeMS: 9},
+				{PID: 3, Name: "bitrise-build-cache", StartTimeMS: 8},
+			},
+			registered: map[registration]string{{3, 8}: "rn-inv"},
+			want:       "rn-inv",
+		},
+		"runner execs xcodebuild directly": {
+			entries: []AncestryEntry{
+				{PID: 100, Name: "xcodebuild", StartTimeMS: 10},
+				{PID: 3, Name: "bitrise-build-cache", StartTimeMS: 8},
+				{PID: 5, Name: "bitrise-build-cache", StartTimeMS: 7},
+			},
+			registered: map[registration]string{{3, 8}: "inner"},
+			want:       "inner",
+		},
+		"nested registrations: nearest wins": {
+			entries: []AncestryEntry{
+				{PID: 100, Name: "xcodebuild", StartTimeMS: 10},
+				{PID: 3, Name: "bitrise-build-cache", StartTimeMS: 8},
+				{PID: 6, Name: "node", StartTimeMS: 7},
+				{PID: 2, Name: "bitrise-build-cache", StartTimeMS: 6},
+			},
+			registered: map[registration]string{{2, 6}: "outer", {3, 8}: "inner"},
+			want:       "inner",
+		},
+		"reused PID falls back to the env walk": {
+			entries: []AncestryEntry{
+				{PID: 100, Name: "xcodebuild", StartTimeMS: 10},
+				{PID: 6, Name: "node", StartTimeMS: 9},
+				{PID: 3, Name: "bitrise-build-cache", StartTimeMS: 8},
+			},
+			registered: map[registration]string{{3, 1}: "dead-holder"},
+			want:       "from-node-env",
+		},
+		"no registration and hidden env": {
+			entries: []AncestryEntry{
+				{PID: 100, Name: "xcodebuild", StartTimeMS: 10},
+				{PID: 7, Name: "sh", StartTimeMS: 9},
+			},
+			registered: map[registration]string{},
+			want:       "",
+		},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			got := peerParentInvocationIDCtx(context.Background(), tc.entries, registeredParents(tc.registered), resolve)
+
+			assert.Equal(t, tc.want, got)
+		})
+	}
+}
+
+func TestPeerParentInvocationID_RealRegistry(t *testing.T) {
+	registry := invocationparent.New(t.TempDir())
+	release, err := registry.Register("rn-inv")
+	require.NoError(t, err)
+	t.Cleanup(release)
+
+	self := buildidentity.WalkAncestryForPID(os.Getpid())
+	require.NotEmpty(t, self)
+	entries := append([]AncestryEntry{{PID: 100, Name: "xcodebuild", StartTimeMS: 10}}, self...)
+	hidden := func(context.Context, int) ([]string, error) { return nil, nil }
+
+	assert.Equal(t, "rn-inv", peerParentInvocationIDCtx(context.Background(), entries, registry.Lookup, hidden))
+}
+
+func TestInstallSidecar_WiresInvocationParents(t *testing.T) {
+	p := &Proxy{}
+	p.installSidecar(SidecarOptions{
+		Dir:               t.TempDir(),
+		InvocationParents: registeredParents(map[registration]string{{3, 8}: "rn-inv"}),
+	})
+	t.Cleanup(func() { p.perConnFlushTimer.Stop() })
+
+	entries := []AncestryEntry{{PID: 3, Name: "bitrise-build-cache", StartTimeMS: 8}}
+
+	assert.Equal(t, "rn-inv", p.sidecarStats.parentInvocationIDFromEntries(entries))
 }
 
 type recordingWrapperlessPipeline struct {

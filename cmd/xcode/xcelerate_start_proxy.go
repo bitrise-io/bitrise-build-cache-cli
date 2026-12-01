@@ -24,6 +24,7 @@ import (
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/build_cache/kv"
 	configcommon "github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/config/common"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/config/xcelerate"
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/invocationparent"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/paths"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/utils"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/analytics"
@@ -530,6 +531,7 @@ func buildSidecarOptions(listener net.Listener, logger log.Logger) (proxy.Sideca
 		Dir:                  dir,
 		Listener:             wrapped,
 		BuildRequestResolver: proxy.NewDefaultBuildRequestResolver(logger),
+		InvocationParents:    invocationparent.New(p.InvocationParentsDir()).Lookup,
 	}, wrapped
 }
 

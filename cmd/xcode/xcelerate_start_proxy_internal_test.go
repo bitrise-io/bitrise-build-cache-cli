@@ -5,6 +5,7 @@ package xcode
 import (
 	"context"
 	"encoding/json"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -20,7 +21,9 @@ import (
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/auth"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/auth/live"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/config/xcelerate"
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/invocationparent"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/paths"
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/buildidentity"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/enrichment"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/proxy"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/wrapperless"
@@ -450,4 +453,27 @@ func Test_newAnalyticsBundle_usesTheInjectedEnvsForTheAnalyticsURL(t *testing.T)
 	require.NotNil(t, staging.client)
 	assert.Equal(t, "https://xcode-analytics.services.bitrise.dev", staging.client.BaseURL())
 	assert.Equal(t, "https://xcode-analytics.services.bitrise.io", prod.client.BaseURL())
+}
+
+func Test_buildSidecarOptions_wiresInvocationParentRegistry(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = listener.Close() })
+
+	opts, _ := buildSidecarOptions(listener, bundleTestLogger)
+	require.NotNil(t, opts.InvocationParents)
+
+	release, err := invocationparent.New(paths.FromHome(home).InvocationParentsDir()).Register("rn-inv")
+	require.NoError(t, err)
+	t.Cleanup(release)
+
+	self := buildidentity.WalkAncestryForPID(os.Getpid())
+	require.NotEmpty(t, self)
+
+	id, ok := opts.InvocationParents(self[0].PID, self[0].StartTimeMS)
+	assert.True(t, ok)
+	assert.Equal(t, "rn-inv", id)
 }
