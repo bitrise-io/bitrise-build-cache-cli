@@ -68,6 +68,12 @@ func TestReadCompilationCacheMetrics_Attachment(t *testing.T) {
 			wantDebug: "from 2 BuildOperationMetrics attachment(s)",
 		},
 		{
+			name:        "only accepted carriers counted",
+			body:        "1" + carrier(`{"counters":{"swiftCacheHits":7}}`) + carrier(`{"counters":{"swiftCacheHits":2}}`),
+			wantOutcome: xcactivitylog.OutcomeOK, wantHits: 2, wantTotal: 2,
+			wantDebug: "from 1 BuildOperationMetrics attachment(s)",
+		},
+		{
 			name:        "attachment wins over a disagreeing note",
 			body:        note + carrier(`{"counters":{"swiftCacheHits":3,"swiftCacheMisses":1}}`),
 			wantOutcome: xcactivitylog.OutcomeOK, wantHits: 3, wantTotal: 4,
