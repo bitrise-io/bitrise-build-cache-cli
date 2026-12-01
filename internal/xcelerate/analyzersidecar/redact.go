@@ -11,6 +11,9 @@ import (
 
 const redactedValue = "[REDACTED]"
 
+// secretMark stands in for a masked declared value until the key rules ran, so a key holding one stays sensitive; one rune, so no rule can split it.
+const secretMark = "\x00"
+
 var sensitiveKeySubstrings = []string{ //nolint:gochecknoglobals
 	"TOKEN",
 	"SECRET",
@@ -71,7 +74,7 @@ func (r keyValueRedactor) redactEach(values []string, redact func(string) string
 
 	out := make([]string, len(values))
 	for i, v := range values {
-		out[i] = r.maskSecretValues(redact(v))
+		out[i] = strings.ReplaceAll(redact(r.maskSecretValues(v)), secretMark, redactedValue)
 	}
 
 	return out
@@ -79,7 +82,7 @@ func (r keyValueRedactor) redactEach(values []string, redact func(string) string
 
 func (r keyValueRedactor) maskSecretValues(text string) string {
 	for _, secret := range r.secretValues {
-		text = strings.ReplaceAll(text, secret, redactedValue)
+		text = strings.ReplaceAll(text, secret, secretMark)
 	}
 
 	return text
@@ -124,6 +127,10 @@ func maskPair(pair string) (string, bool) {
 func sensitiveKey(key string) bool {
 	if key == secretEnvKeyList {
 		return false
+	}
+
+	if strings.Contains(key, secretMark) {
+		return true
 	}
 
 	upper := strings.ReplaceAll(strings.ToUpper(key), "-", "_")

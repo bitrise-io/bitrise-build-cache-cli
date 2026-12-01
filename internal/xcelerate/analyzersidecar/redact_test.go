@@ -51,9 +51,11 @@ func TestKeyValueRedactor_MasksSecretKeyedValues(t *testing.T) {
 
 func TestKeyValueRedactor_MasksDeclaredSecretValues(t *testing.T) {
 	envs := map[string]string{
-		"BITRISE_SECRET_ENV_KEY_LIST": "MAPS_SDK_KEY, GH_PAT,KEYCHAIN_PASS,SHORT,MISSING,EMPTY",
+		"BITRISE_SECRET_ENV_KEY_LIST": "MAPS_SDK_KEY, GH_PAT,KEYCHAIN_PASS,MATCH_PASSWORD,REPO_URL,SHORT,MISSING,EMPTY",
 		"MAPS_SDK_KEY":                "AIzaFAKE123",
 		"KEYCHAIN_PASS":               "password",
+		"MATCH_PASSWORD":              "correct horse battery staple",
+		"REPO_URL":                    "https://x-access-token:ghs_abc123@github.com/org/private.git",
 		"GH_PAT":                      "ghp_fake456\n",
 		"SHORT":                       "abc",
 		"EMPTY":                       "",
@@ -69,8 +71,15 @@ func TestKeyValueRedactor_MasksDeclaredSecretValues(t *testing.T) {
 			"-DAPP_NAME=MyApp",
 			"-Iabc/include",
 			"-Dmy_password=hunter 2",
+			"-DFOO=1 MATCH_PASSWORD=correct horse battery staple",
+			"https://x-access-token:ghs_abc123@github.com/org/private.git",
 		},
-		Errors: []string{"error: 401 for Authorization: Bearer ghp_fake456", "error: bad -Dmy_password=hunter2"},
+		Errors: []string{
+			"error: 401 for Authorization: Bearer ghp_fake456",
+			"error: bad -Dmy_password=hunter2",
+			"error: unlock failed MATCH_PASSWORD=correct horse battery staple",
+			"error: clone failed https://x-access-token:ghs_abc123@github.com/org/private.git",
+		},
 	}}}
 
 	got := newKeyValueRedactor(envs).Redact(rep)
@@ -84,8 +93,51 @@ func TestKeyValueRedactor_MasksDeclaredSecretValues(t *testing.T) {
 		"-DAPP_NAME=MyApp",
 		"-Iabc/include",
 		"-Dmy_[REDACTED]=[REDACTED]",
+		"-DFOO=1 MATCH_PASSWORD=[REDACTED]",
+		"[REDACTED]",
 	}, got.Tasks[0].Args)
-	assert.Equal(t, []string{"error: 401 for Authorization: Bearer [REDACTED]", "error: bad -Dmy_[REDACTED]=[REDACTED]"}, got.Tasks[0].Errors)
+	assert.Equal(t, []string{
+		"error: 401 for Authorization: Bearer [REDACTED]",
+		"error: bad -Dmy_[REDACTED]=[REDACTED]",
+		"error: unlock failed MATCH_PASSWORD=[REDACTED]",
+		"error: clone failed [REDACTED]",
+	}, got.Tasks[0].Errors)
+}
+
+func TestKeyValueRedactor_HoldsWhicheverRuleRunsFirst(t *testing.T) {
+	const passphrase = "correct horse battery staple"
+	const repoURL = "https://x-access-token:ghs_abc123@github.com/org/private.git"
+
+	for name, tc := range map[string]struct {
+		declared string
+		isArg    bool
+		in, want string
+	}{
+		// A key rule masks only part of these, so values must be masked first.
+		"passphrase after a key in an error": {passphrase, false, "error: unlock failed MATCH_PASSWORD=" + passphrase, "error: unlock failed MATCH_PASSWORD=[REDACTED]"},
+		"passphrase in a later argv pair":    {passphrase, true, "-DFOO=1 MATCH_PASSWORD=" + passphrase, "-DFOO=1 MATCH_PASSWORD=[REDACTED]"},
+		"declared URL in an error":           {repoURL, false, "error: clone failed " + repoURL, "error: clone failed [REDACTED]"},
+		"declared URL as an argument":        {repoURL, true, repoURL, "[REDACTED]"},
+		// A masked value in a key must keep the key sensitive, so key rules must still see the value.
+		"declared value in an argument's key": {"password", true, "-Dmy_password=hunter 2", "-Dmy_[REDACTED]=[REDACTED]"},
+		"declared value in an error's key":    {"password", false, "error: bad -Dmy_password=hunter2", "error: bad -Dmy_[REDACTED]=[REDACTED]"},
+		// NUL in the input only ever masks more.
+		"NUL in an error":    {"", false, "error: FOO\x00=bar API_TOKEN=a\x00b", "error: FOO[REDACTED]=[REDACTED] API_TOKEN=[REDACTED]"},
+		"NUL in an argument": {"", true, "-DX\x00=1", "-DX[REDACTED]=[REDACTED]"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newKeyValueRedactor(map[string]string{"BITRISE_SECRET_ENV_KEY_LIST": "S", "S": tc.declared})
+			task := buildanalyzer.Task{Errors: []string{tc.in}}
+			if tc.isArg {
+				task = buildanalyzer.Task{Args: []string{tc.in}}
+			}
+
+			got := r.Redact(buildanalyzer.Report{Tasks: []buildanalyzer.Task{task}}).Tasks[0]
+			out := append(got.Args, got.Errors...)
+
+			assert.Equal(t, []string{tc.want}, out)
+		})
+	}
 }
 
 func TestKeyValueRedactor_MasksTheLongerOfOverlappingSecrets(t *testing.T) {
