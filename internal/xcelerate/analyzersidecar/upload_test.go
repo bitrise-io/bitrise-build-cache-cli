@@ -175,7 +175,7 @@ func TestProducer_SkipUploadStillWritesTheSidecar(t *testing.T) {
 			if gate {
 				logger.AssertCalled(t, "Debugf", "Invocation details upload skipped id=%s (invocation not saved)", "inv-1")
 			} else {
-				logger.AssertNotCalled(t, "Debugf", "Invocation details upload skipped id=%s (invocation not saved)", "inv-1")
+				logger.AssertNotCalled(t, "Debugf", mock.Anything, mock.Anything)
 			}
 		})
 	}

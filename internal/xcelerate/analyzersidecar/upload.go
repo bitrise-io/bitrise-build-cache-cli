@@ -31,6 +31,8 @@ type Uploader struct {
 	Redactor redactor
 	Logger   log.Logger
 
+	secretCount int
+
 	stopMu   sync.Mutex
 	stopCtx  context.Context //nolint:containedctx // signals StopBy's deadline to in-flight uploads
 	stopFunc context.CancelFunc
@@ -39,11 +41,8 @@ type Uploader struct {
 // NewUploader also masks the values of the envs named in BITRISE_SECRET_ENV_KEY_LIST.
 func NewUploader(client detailsPutter, enabled func() bool, envs map[string]string, logger log.Logger) *Uploader {
 	r := newKeyValueRedactor(envs)
-	if logger != nil {
-		logger.Debugf("Invocation details: masking %d declared secret values", len(r.secretValues))
-	}
 
-	return &Uploader{Client: client, Enabled: enabled, Redactor: r, Logger: logger}
+	return &Uploader{Client: client, Enabled: enabled, Redactor: r, Logger: logger, secretCount: len(r.secretValues)}
 }
 
 // StopBy cuts off uploads still running at deadline and skips any that start after it.
@@ -92,6 +91,10 @@ func (u *Uploader) upload(ctx context.Context, invocationID string, rep buildana
 		u.infof("Invocation details upload skipped id=%s: past the exit deadline", invocationID)
 
 		return
+	}
+
+	if u.Logger != nil {
+		u.Logger.Debugf("Invocation details: masking %d declared secret values", u.secretCount)
 	}
 
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), detailsUploadTimeout)
