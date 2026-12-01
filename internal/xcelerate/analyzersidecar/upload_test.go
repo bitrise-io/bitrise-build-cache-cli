@@ -175,3 +175,51 @@ func TestProducer_SkipUploadStillWritesTheSidecar(t *testing.T) {
 	assert.Equal(t, "Build Foo", readSidecar(t, p, "inv-1").Build.Title)
 	assert.Empty(t, putter.PutInvocationDetailsCalls())
 }
+
+func TestUploader_StopBySkipsLaterUploads(t *testing.T) {
+	putter, _ := capturingPutter(nil)
+	logger := uploadTestLogger()
+	u := NewUploader(putter, uploadOn, nil, logger)
+
+	u.StopBy(time.Now().Add(-time.Second))
+	require.Eventually(t, func() bool { return u.stopContext().Err() != nil }, time.Second, time.Millisecond)
+	u.Upload(context.Background(), "inv-1", uploadTestReport())
+
+	assert.Empty(t, putter.PutInvocationDetailsCalls())
+	logger.AssertCalled(t, "Infof", "Invocation details upload skipped id=%s: past the exit deadline", "inv-1")
+}
+
+func TestUploader_StopByCutsOffAnInFlightUpload(t *testing.T) {
+	started := make(chan struct{})
+	putter := &detailsPutterMock{
+		PutInvocationDetailsFunc: func(ctx context.Context, _ string, _ io.Reader) error {
+			close(started)
+			<-ctx.Done()
+
+			return ctx.Err()
+		},
+	}
+	logger := uploadTestLogger()
+	u := NewUploader(putter, uploadOn, nil, logger)
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		u.Upload(context.Background(), "inv-1", uploadTestReport())
+	}()
+	<-started
+	u.StopBy(time.Now().Add(20 * time.Millisecond))
+
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the upload outlived StopBy's deadline")
+	}
+	logger.AssertCalled(t, "Warnf", "Invocation details upload cut off at the exit deadline id=%s: %v", "inv-1", context.Canceled)
+}
+
+func TestProducer_StopUploadsByIsNilSafe(t *testing.T) {
+	var nilProducer *Producer
+	nilProducer.StopUploadsBy(time.Now())
+	(&Producer{}).StopUploadsBy(time.Now())
+}

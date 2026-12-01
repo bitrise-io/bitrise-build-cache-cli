@@ -239,7 +239,9 @@ func StartXcodeCacheProxy(
 	shutdownDone := make(chan struct{})
 	go func() {
 		<-ctx.Done()
-		shutdownDeadline <- time.Now().Add(proxyShutdownWait)
+		deadline := time.Now().Add(proxyShutdownWait)
+		bundle.analyzerSidecars.StopUploadsBy(deadline.Add(-detailsUploadExitMargin))
+		shutdownDeadline <- deadline
 		defer close(shutdownDone)
 		p.GracefulStop()
 		if !wrapperlessPipelineEnabled {
@@ -267,6 +269,9 @@ func StartXcodeCacheProxy(
 // the final sweep and in-flight analyzer sidecars; stop-proxy sends SIGKILL
 // 5 s after SIGTERM.
 const proxyShutdownWait = 3 * time.Second
+
+// detailsUploadExitMargin leaves a cut-off details upload time to log before exit.
+const detailsUploadExitMargin = 250 * time.Millisecond
 
 func awaitProxyShutdown(ctx context.Context, deadline time.Time, sweepDone <-chan struct{}, waitSidecars func(context.Context) bool, logger log.Logger) {
 	ctx, cancel := context.WithDeadline(ctx, deadline)

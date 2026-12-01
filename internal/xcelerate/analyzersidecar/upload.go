@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"sync"
 	"time"
 
 	"github.com/bitrise-io/go-utils/v2/log"
@@ -34,6 +35,10 @@ type Uploader struct {
 	// Redactor, if nil, is keyValueRedactor.
 	Redactor redactor
 	Logger   log.Logger
+
+	stopMu   sync.Mutex
+	stopCtx  context.Context //nolint:containedctx // signals StopBy's deadline to in-flight uploads
+	stopFunc context.CancelFunc
 }
 
 // NewUploader also masks the values of the envs named in BITRISE_SECRET_ENV_KEY_LIST.
@@ -41,27 +46,62 @@ func NewUploader(client detailsPutter, enabled func() bool, envs map[string]stri
 	return &Uploader{Client: client, Enabled: enabled, Redactor: newKeyValueRedactor(envs), Logger: logger}
 }
 
-// Upload logs its outcome instead of returning it.
+// StopBy cuts off uploads still running at deadline and skips any that start after it.
+func (u *Uploader) StopBy(deadline time.Time) {
+	u.stopContext()
+
+	u.stopMu.Lock()
+	defer u.stopMu.Unlock()
+
+	if u.stopFunc != nil {
+		time.AfterFunc(time.Until(deadline), u.stopFunc)
+		u.stopFunc = nil
+	}
+}
+
+func (u *Uploader) stopContext() context.Context {
+	u.stopMu.Lock()
+	defer u.stopMu.Unlock()
+
+	if u.stopCtx == nil {
+		u.stopCtx, u.stopFunc = context.WithCancel(context.Background())
+	}
+
+	return u.stopCtx
+}
+
 func (u *Uploader) Upload(ctx context.Context, invocationID string, rep buildanalyzer.Report) {
 	if u.Enabled == nil || !u.Enabled() {
 		return
 	}
 
+	stop := u.stopContext()
+	if stop.Err() != nil {
+		u.infof("Invocation details upload skipped id=%s: past the exit deadline", invocationID)
+
+		return
+	}
+
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), detailsUploadTimeout)
 	defer cancel()
+	defer context.AfterFunc(stop, cancel)()
 
 	err := u.put(ctx, invocationID, rep)
-	if u.Logger == nil {
-		return
-	}
-
-	if err != nil {
+	switch {
+	case u.Logger == nil:
+	case err != nil && stop.Err() != nil:
+		u.Logger.Warnf("Invocation details upload cut off at the exit deadline id=%s: %v", invocationID, err)
+	case err != nil:
 		u.Logger.Warnf("Invocation details upload failed id=%s: %v", invocationID, err)
-
-		return
+	default:
+		u.Logger.Infof("Invocation details uploaded id=%s", invocationID)
 	}
+}
 
-	u.Logger.Infof("Invocation details uploaded id=%s", invocationID)
+func (u *Uploader) infof(format string, args ...any) {
+	if u.Logger != nil {
+		u.Logger.Infof(format, args...)
+	}
 }
 
 func (u *Uploader) put(ctx context.Context, invocationID string, rep buildanalyzer.Report) error {
