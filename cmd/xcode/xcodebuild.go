@@ -2,6 +2,7 @@ package xcode
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -408,6 +409,8 @@ type XcodebuildRunner struct {
 	// analyzerSidecar persists the post-run analyzer Report. If nil, one is
 	// built from Paths.
 	analyzerSidecar analyzerSidecarProducer
+	// injectedDerivedData is the -derivedDataPath assembleArgs added to argv.
+	injectedDerivedData string
 }
 
 // resolveOsProxy returns the configured OsProxy or the production default.
@@ -595,7 +598,7 @@ func (c *XcodebuildRunner) spawnAnalyzerSidecar(inv analytics.Invocation, starte
 
 	derivedData := c.resolveAnalyzerDerivedData()
 	if derivedData == "" {
-		c.Logger.Debugf("Wrapper: analyzer sidecar skipped id=%s (no derived data)", inv.InvocationID)
+		c.Logger.Debugf("Wrapper: analyzer sidecar skipped id=%s (xcodebuild got no -derivedDataPath)", inv.InvocationID)
 
 		return nil
 	}
@@ -648,17 +651,10 @@ func (c *XcodebuildRunner) resolveAnalyzerSidecar() analyzerSidecarProducer {
 	return analyzersidecar.NewProducer(p, c.Logger)
 }
 
-// resolveAnalyzerDerivedData returns the DerivedData path the wrapper's build
-// targeted. Explicit -derivedDataPath wins; otherwise the managed root (same
-// one the prefix-map helper picks) is used.
+// resolveAnalyzerDerivedData returns the -derivedDataPath xcodebuild got, the
+// user's or the injected one; empty when Xcode picked its own.
 func (c *XcodebuildRunner) resolveAnalyzerDerivedData() string {
-	if dd := c.XcodeArgs.DerivedDataPath(); dd != "" {
-		return dd
-	}
-
-	ps, _ := c.resolvePrefixMapPaths()
-
-	return ps.DerivedDataPath
+	return cmp.Or(c.XcodeArgs.DerivedDataPath(), c.injectedDerivedData)
 }
 
 // The build can outlive a brokered JWT resolved when the config was read.
@@ -1006,6 +1002,7 @@ func (c *XcodebuildRunner) assembleArgs() []string {
 
 		if wantsDD && acceptsDD {
 			extraArgv = append(extraArgv, xcodeargs.DerivedDataPathFlag, ps.DerivedDataPath)
+			c.injectedDerivedData = ps.DerivedDataPath
 		}
 	}
 

@@ -16,6 +16,7 @@ import (
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/config/common"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/config/xcelerate"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/invocations"
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/paths"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/analyzersidecar"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/xcodeargs"
 	xcodeargsMocks "github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/xcodeargs/mocks"
@@ -167,6 +168,38 @@ func TestXcodebuildRunner_spawnAnalyzerSidecar_noDerivedData_skipsSpawn(t *testi
 
 	assert.Empty(t, sidecar.SpawnCalls(), "no DerivedData → no analyzer work")
 	assert.Empty(t, sidecar.WaitCalls(), "nothing spawned → nothing to wait for")
+}
+
+func TestXcodebuildRunner_spawnAnalyzerSidecar_followsTheDerivedDataXcodebuildGot(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		config    xcelerate.Config
+		wantSpawn bool
+	}{
+		{name: "injected managed DerivedData", config: xcelerate.Config{BuildCacheEnabled: true}, wantSpawn: true},
+		{name: "cache off, nothing injected", config: xcelerate.Config{BuildCacheEnabled: false}},
+		{name: "prefix mapping off, nothing injected", config: xcelerate.Config{BuildCacheEnabled: true, DisablePrefixMapping: true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sut, sidecar, _ := runnerWithAnalyzerSidecar(t)
+			sut.Config = tc.config
+			sut.Paths = paths.FromHome(t.TempDir())
+			args := sut.XcodeArgs.(*xcodeargsMocks.XcodeArgsMock)
+			args.DerivedDataPathFunc = func() string { return "" }
+			args.ProjectDirFunc = func() string { return "/work/app" }
+			args.AcceptsDerivedDataPathFunc = func() bool { return true }
+
+			_ = sut.Run(context.Background())
+
+			if !tc.wantSpawn {
+				assert.Empty(t, sidecar.SpawnCalls())
+
+				return
+			}
+			require.Len(t, sidecar.SpawnCalls(), 1)
+			assert.Contains(t, sidecar.SpawnCalls()[0].Job.DerivedData, "/.bitrise/cache/xcode-dd/")
+		})
+	}
 }
 
 func TestXcodebuildRunner_Run_waitsForAnalyzerSidecar(t *testing.T) {
