@@ -121,8 +121,8 @@ func TestAllocator_AnalyzeStart_SlimRowSaysAnalyze(t *testing.T) {
 }
 
 // TestAllocator_EndStaysAuthoritative pins the Xcode 27.2 behaviour: with an
-// End present, the Start-side bucket must yield the same row the End-only
-// (spec-promote) path produced before Starts were classified.
+// End present, the Start-side bucket must yield the same row as the End-only
+// (spec-promote) path.
 func TestAllocator_EndStaysAuthoritative(t *testing.T) {
 	t0 := time.Unix(1000, 0)
 

@@ -12,8 +12,7 @@ import (
 // `qos` is "default" for IDE dark builds, "prepareForIndexing"/"utility" for
 // the indexer, absent for the main build. `SchemeCommand` is the scheme action
 // the request was issued for ("launch", "test", "archive", ...).
-// `RunStaticAnalyzer` is the synthesized RUN_CLANG_STATIC_ANALYZER override
-// `xcodebuild analyze` injects into an otherwise plain build request.
+// `RunStaticAnalyzer` is the synthesized RUN_CLANG_STATIC_ANALYZER override.
 type Info struct {
 	Action            string
 	QoS               string
@@ -21,13 +20,9 @@ type Info struct {
 	RunStaticAnalyzer string
 }
 
-// ErrNotFound is returned when the xcbuilddata dir holds no build-request.json.
 var ErrNotFound = errors.New("build-request.json not found")
 
-// The JSON has evolved across Xcode versions; several jq-equivalent paths are
-// probed for action/qos (.parameters.action, .action, .buildRequest.action, ...).
-// Soft-fail: a missing file maps to ErrNotFound; a parse failure maps to the
-// decode error. Callers decide whether to warn or Debug.
+// The JSON has evolved across Xcode versions; several paths are probed for action/qos.
 func Load(xcbuildDataDir string) (Info, error) {
 	if xcbuildDataDir == "" {
 		return Info{}, errors.New("load build-request: empty xcbuilddata dir")
