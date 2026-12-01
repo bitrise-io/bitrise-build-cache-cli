@@ -226,17 +226,21 @@ func overrideActivateXcodeParamsFromExistingConfig(
 			existingConfig.OriginalXcrunPath,
 		)
 
-		if !activateXcodeParams.WrapperlessPipelineExplicit {
-			activateXcodeParams.WrapperlessPipelineEnabled = existingConfig.WrapperlessPipelineEnabled
-		}
-		if !activateXcodeParams.DetailsUploadSet {
-			activateXcodeParams.DetailsUploadEnabled = activateXcodeParams.DetailsUploadEnabled || existingConfig.DetailsUploadEnabled
-		}
+		applyPersistedToggles(activateXcodeParams, existingConfig)
 	} else if isXcelerateInPath(osProxy, envs) {
 		logger.Warnf("It seems that the xcelerate config file is missing, but xcelerate is already in the PATH. \n" +
 			"This will lead to unexpected behavior when determining the xcodebuild path. \n" +
 			"Defaulting to /usr/bin/xcodebuild...")
 		activateXcodeParams.XcodePathOverride = "/usr/bin/xcodebuild"
+	}
+}
+
+func applyPersistedToggles(params *Params, existing Config) {
+	if !params.WrapperlessPipelineExplicit {
+		params.WrapperlessPipelineEnabled = existing.WrapperlessPipelineEnabled
+	}
+	if !params.DetailsUploadSet {
+		params.DetailsUploadEnabled = params.DetailsUploadEnabled || existing.DetailsUploadEnabled
 	}
 }
 
