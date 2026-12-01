@@ -1,9 +1,13 @@
 // Package xcactivitylog extracts the compile-cache hit rate from Xcode's
 // gzip-compressed `.xcactivitylog` files.
 //
-// Uses ReadAll + regex rather than a line scanner because SLF payloads carry
-// multi-MB rows (file lists, signatures) that trip bufio.Scanner even with a
-// bumped buffer. Peak memory == decompressed size; logged as Debug past
+// The BuildOperationMetrics section attachment is the primary source; the
+// `N hits / M cacheable tasks` note is the fallback when no attachment yields
+// a non-zero total.
+//
+// Uses ReadAll rather than a line scanner because SLF payloads carry multi-MB
+// rows (file lists, signatures) that trip bufio.Scanner even with a bumped
+// buffer. Peak memory == decompressed size; logged as Debug past
 // largeLogThresholdBytes.
 package xcactivitylog
 
@@ -41,7 +45,7 @@ const (
 // appears in the SLF form, so it is optional.
 //
 //nolint:gochecknoglobals // compiled once, read-only
-var HitRateRegexp = regexp.MustCompile(`(\d+)\s+hits?\s*/\s*(\d+)\s+cacheable\s+tasks(?:\s*\(\s*\d+%\s*\))?`)
+var HitRateRegexp = regexp.MustCompile(`(\d+)\s+hits?\s*/\s*(\d+)\s+cacheable\s+tasks?(?:\s*\(\s*\d+%\s*\))?`)
 
 // buildDescriptionHashRegexp captures the 32-hex build-description hash Xcode
 // writes into the log body as a plain ASCII substring.
@@ -115,31 +119,47 @@ func readMetrics(path string, logger log.Logger) (Metrics, error) {
 		return Metrics{Outcome: OutcomeEmpty}, nil
 	}
 
-	m := metricsFromBody(body)
+	m := metricsFromBody(body, path, logger)
 	m.Cancel = readCancelState(body, path)
 
 	return m, nil
 }
 
-func metricsFromBody(body []byte) Metrics {
+func metricsFromBody(body []byte, path string, logger log.Logger) Metrics {
 	var hash string
 	if m := buildDescriptionHashRegexp.FindSubmatch(body); m != nil {
 		hash = string(m[1])
 	}
 
+	if h, tot := sumBuildOperationMetrics(body); tot > 0 {
+		if logger != nil {
+			logger.Debugf("xcactivitylog: cache metrics from BuildOperationMetrics attachment at %s", path)
+		}
+
+		return okMetrics(h, tot, hash)
+	}
+
 	if m := HitRateRegexp.FindSubmatch(body); m != nil {
+		if logger != nil {
+			logger.Debugf("xcactivitylog: cache metrics from diagnostic note fallback at %s", path)
+		}
+
 		h, _ := strconv.Atoi(string(m[1]))
 		tot, _ := strconv.Atoi(string(m[2]))
 
-		var rate float32
-		if tot > 0 {
-			rate = float32(h) / float32(tot)
-		}
-
-		return Metrics{HitRate: rate, Hits: h, Total: tot, Outcome: OutcomeOK, BuildDescriptionHash: hash}
+		return okMetrics(h, tot, hash)
 	}
 
 	return Metrics{Outcome: OutcomeUnparsed, BuildDescriptionHash: hash}
+}
+
+func okMetrics(hits, total int, hash string) Metrics {
+	var rate float32
+	if total > 0 {
+		rate = float32(hits) / float32(total)
+	}
+
+	return Metrics{HitRate: rate, Hits: hits, Total: total, Outcome: OutcomeOK, BuildDescriptionHash: hash}
 }
 
 // ReadHitRateFromManifest resolves the sibling log path from manifestPath +
@@ -184,7 +204,7 @@ func ReadMetricsFromManifest(manifestPath, logFileName string, logger log.Logger
 			if st, statErr := os.Stat(logPath); statErr == nil {
 				size = st.Size()
 			}
-			logger.Warnf("xcactivitylog unparsed at %s (size=%d): no CompilationCacheMetrics match", logPath, size)
+			logger.Warnf("xcactivitylog unparsed at %s (size=%d): no BuildOperationMetrics attachment or cacheable-tasks note", logPath, size)
 		}
 	}
 

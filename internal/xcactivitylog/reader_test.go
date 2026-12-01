@@ -67,6 +67,17 @@ func TestReadCompilationCacheMetrics_SingularHit(t *testing.T) {
 	assert.InDelta(t, float32(0.5), m.HitRate, 0.001)
 }
 
+func TestReadCompilationCacheMetrics_SingularTask(t *testing.T) {
+	dir := t.TempDir()
+	path := writeGzipped(t, dir, "singular-task.xcactivitylog", []byte("note: 1 hit / 1 cacheable task (100%)"))
+
+	m, err := xcactivitylog.ReadCompilationCacheMetrics(path)
+	require.NoError(t, err)
+	assert.Equal(t, xcactivitylog.OutcomeOK, m.Outcome)
+	assert.Equal(t, 1, m.Hits)
+	assert.Equal(t, 1, m.Total)
+}
+
 func TestReadCompilationCacheMetrics_WhitespaceVariations(t *testing.T) {
 	dir := t.TempDir()
 	// Multi-space / tab separators seen in live SLF samples.
@@ -155,7 +166,7 @@ func TestReadCompilationCacheMetrics_TruncatedGzip(t *testing.T) {
 }
 
 func TestReadCompilationCacheMetrics_RealSample(t *testing.T) {
-	// Fixture: CasProbe build (Xcode 26.x, logFormatVersion 11), ~405KB decompressed.
+	// Fixture: CasProbe build (Xcode 27.0, iPhoneSimulator27.0 SDK, SLF v13), ~405KB decompressed.
 	path := filepath.Join("testdata", "sample.xcactivitylog")
 
 	if _, err := os.Stat(path); os.IsNotExist(err) {
