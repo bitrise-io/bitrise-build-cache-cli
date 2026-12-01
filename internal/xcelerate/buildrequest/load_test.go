@@ -40,9 +40,10 @@ func TestLoad_LegacyShapes(t *testing.T) {
 		name, body string
 		want       buildrequest.Info
 	}{
-		{"parameters", `{"parameters":{"action":"build","qos":"default","command":"xcodebuild"}}`, buildrequest.Info{Action: "build", QoS: "default", Command: "xcodebuild"}},
+		{"parameters", `{"parameters":{"action":"build","qos":"default"}}`, buildrequest.Info{Action: "build", QoS: "default"}},
 		{"flat", `{"action":"indexbuild","qos":"prepareForIndexing"}`, buildrequest.Info{Action: "indexbuild", QoS: "prepareForIndexing"}},
 		{"buildRequest", `{"buildRequest":{"action":"archive"}}`, buildrequest.Info{Action: "archive"}},
+		{"analyzer only from synthesized", `{"parameters":{"action":"build","overrides":{"commandLine":{"table":{"RUN_CLANG_STATIC_ANALYZER":"YES"}}}}}`, buildrequest.Info{Action: "build"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()

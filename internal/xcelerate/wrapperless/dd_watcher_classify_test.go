@@ -50,6 +50,7 @@ func TestClassifyPrimary_Synthetic(t *testing.T) {
 		{"archive with qos is not primary", buildrequest.Info{Action: "install", SchemeCommand: "archive", QoS: "default"}, "", false},
 		{"analyzer override on dark build is not primary", buildrequest.Info{Action: "build", QoS: "default", RunStaticAnalyzer: "YES"}, "", false},
 		{"analyzer override disabled stays build", buildrequest.Info{Action: "build", RunStaticAnalyzer: "NO"}, PrimaryActionBuild, true},
+		{"non-install under archive is not primary", buildrequest.Info{Action: "clean", SchemeCommand: "archive"}, "", false},
 		{"install outside archive is not primary", buildrequest.Info{Action: "install", SchemeCommand: "launch"}, "", false},
 		{"legacy archive action", buildrequest.Info{Action: "archive"}, PrimaryActionArchive, true},
 		{"legacy test action", buildrequest.Info{Action: "test"}, PrimaryActionTest, true},
@@ -70,15 +71,22 @@ func TestRootForXCBuildDataPath(t *testing.T) {
 	)
 
 	for _, tc := range []struct {
-		name, dir, wantScheme string
+		name, dir, wantRoot, wantScheme string
+		wantOK                          bool
 	}{
-		{"build", standardXCBuildDataDir(root, hex), ""},
-		{"index", filepath.Join(root, "Index.noindex", "Build", "Intermediates.noindex", "XCBuildData", hex+".xcbuilddata"), ""},
-		{"archive", archiveXCBuildDataDir(root, "PkgProbe", hex), "PkgProbe"},
+		{"build", standardXCBuildDataDir(root, hex), root, "", true},
+		{"index", filepath.Join(root, "Index.noindex", "Build", "Intermediates.noindex", "XCBuildData", hex+".xcbuilddata"), root, "", true},
+		{"archive", archiveXCBuildDataDir(root, "PkgProbe", hex), root, "PkgProbe", true},
+		{"archive scheme named like the build-files dir", archiveXCBuildDataDir(root, "IntermediateBuildFilesPath", hex), root, "IntermediateBuildFilesPath", true},
+		{"stray build-request dir", filepath.Join(root, "SourcePackages", "checkouts", "foo", "testdata", "build"), "", "", false},
+		{"unknown xcbuilddata layout", filepath.Join(root, "Previews", "XCBuildData", hex+".xcbuilddata"), "", "", false},
+		{"xcbuilddata at fs root", "/x.xcbuilddata", "", "", false},
+		{"archive under index", filepath.Join(root, "Index.noindex", "Build", "Intermediates.noindex", "ArchiveIntermediates", "Nuke", "IntermediateBuildFilesPath", "XCBuildData", hex+".xcbuilddata"), "", "", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			gotRoot, gotScheme := rootForXCBuildDataPath(tc.dir)
-			assert.Equal(t, root, gotRoot)
+			gotRoot, gotScheme, gotOK := rootForXCBuildDataPath(tc.dir)
+			assert.Equal(t, tc.wantOK, gotOK)
+			assert.Equal(t, tc.wantRoot, gotRoot)
 			assert.Equal(t, tc.wantScheme, gotScheme)
 		})
 	}

@@ -256,6 +256,36 @@ func TestDDWatcher_Start_RejectsRealSubBuildRequests(t *testing.T) {
 	}
 }
 
+func TestDDWatcher_Start_IgnoresStrayBuildRequest(t *testing.T) {
+	fakeHome := t.TempDir()
+	root := filepath.Join(fakeHome, "Library", "Developer", "Xcode", "DerivedData", "Nuke-abc")
+	dir := filepath.Join(root, "SourcePackages", "checkouts", "foo", "testdata", "build")
+
+	src := newFakeEventSource()
+	starts := make(chan Start, 4)
+
+	w := &DDWatcher{
+		HomeDir:   fakeHome,
+		OnStart:   func(s Start) { starts <- s },
+		NewSource: func() (DirEventSource, error) { return src, nil },
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	require.NoError(t, w.Start(ctx))
+
+	writeBuildRequestFixture(t, dir, "build")
+	src.events <- Event{Path: filepath.Join(dir, "build-request.json"), Op: EventCreate}
+
+	select {
+	case got := <-starts:
+		t.Fatalf("Start emitted for stray build-request.json: %+v", got)
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	w.Close()
+}
+
 // TestDDWatcher_Start_SeedSkipsStaleArchive guards the phantom-row path for the
 // archive layout: the stale check must read the real DerivedData root's
 // manifest, not one under ArchiveIntermediates.

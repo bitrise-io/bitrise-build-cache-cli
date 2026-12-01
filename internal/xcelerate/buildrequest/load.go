@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 )
 
-// Info holds the raw build-request.json fields the wrapperless classifier reads.
+// Info holds raw build-request.json fields.
 // `qos` is "default" for IDE dark builds, "prepareForIndexing"/"utility" for
 // the indexer, absent for the main build. `SchemeCommand` is the scheme action
 // the request was issued for ("launch", "test", "archive", ...).
@@ -17,7 +17,6 @@ import (
 type Info struct {
 	Action            string
 	QoS               string
-	Command           string
 	SchemeCommand     string
 	RunStaticAnalyzer string
 }
@@ -25,10 +24,8 @@ type Info struct {
 // ErrNotFound is returned when the xcbuilddata dir holds no build-request.json.
 var ErrNotFound = errors.New("build-request.json not found")
 
-// Load reads <xcbuildDataDir>/build-request.json.
-//
 // The JSON has evolved across Xcode versions; several jq-equivalent paths are
-// probed per field (.parameters.action, .action, .buildRequest.action, ...).
+// probed for action/qos (.parameters.action, .action, .buildRequest.action, ...).
 // Soft-fail: a missing file maps to ErrNotFound; a parse failure maps to the
 // decode error. Callers decide whether to warn or Debug.
 func Load(xcbuildDataDir string) (Info, error) {
@@ -55,7 +52,6 @@ func Load(xcbuildDataDir string) (Info, error) {
 	info := Info{
 		Action:            pickStringPath(raw, []string{"parameters.action", "action", "buildRequest.action"}),
 		QoS:               pickStringPath(raw, []string{"parameters.qos", "qos", "buildRequest.qos"}),
-		Command:           pickStringPath(raw, []string{"parameters.command", "command", "buildRequest.command"}),
 		SchemeCommand:     pickStringPath(raw, []string{"schemeCommand"}),
 		RunStaticAnalyzer: pickStringPath(raw, []string{"parameters.overrides.synthesized.table.RUN_CLANG_STATIC_ANALYZER"}),
 	}
