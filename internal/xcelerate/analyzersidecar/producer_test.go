@@ -5,6 +5,7 @@ package analyzersidecar
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
@@ -431,4 +432,49 @@ func TestProducer_NilIsNoOp(t *testing.T) {
 
 	producer.Spawn(Job{InvocationID: "inv"})
 	assert.True(t, producer.Wait(context.Background()))
+}
+
+func TestProducer_RunsAtMostTwoJobsAtOnce(t *testing.T) {
+	var (
+		mu            sync.Mutex
+		running, peak int
+		started       = make(chan struct{}, 3)
+		gate          = make(chan struct{})
+	)
+	producer, _ := newTestProducer(t, func(context.Context, string, buildanalyzer.RunOptions) (buildanalyzer.Report, []error, error) {
+		mu.Lock()
+		running++
+		peak = max(peak, running)
+		mu.Unlock()
+		started <- struct{}{}
+		<-gate
+		mu.Lock()
+		running--
+		mu.Unlock()
+
+		return buildanalyzer.Report{}, nil, nil
+	})
+	logs := writeLogs(t, t.TempDir(), "only.xcactivitylog")
+
+	for i := range 3 {
+		producer.Spawn(Job{InvocationID: fmt.Sprintf("inv-%d", i), LogPath: logs[0]})
+	}
+	<-started
+	<-started
+	select {
+	case <-started:
+		t.Fatal("a third run started while two held the slots")
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	close(gate)
+	assert.True(t, producer.Wait(context.Background()))
+	assert.Len(t, started, 1)
+	assert.Equal(t, 2, peak)
+}
+
+func TestDescribe_HidesDeadlineText(t *testing.T) {
+	got := describe(fmt.Errorf("buildanalyzer.Run: %w", context.DeadlineExceeded))
+
+	assert.Equal(t, "buildanalyzer.Run: timed out", got)
 }

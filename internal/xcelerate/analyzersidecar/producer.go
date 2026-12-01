@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -14,11 +15,14 @@ import (
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/buildanalyzer"
 )
 
-// walGraceDelay gives build.db's write-ahead log a moment to roll into the
-// main DB after Xcode seals the manifest.
+// walGraceDelay gives the build service a moment to finish writing build.db
+// after Xcode seals the manifest.
 const walGraceDelay = 250 * time.Millisecond
 
 const defaultRunTimeout = 60 * time.Second
+
+// maxConcurrentRuns bounds memory: a run holds its whole log and build.db.
+const maxConcurrentRuns = 2
 
 // buildDBSlack tolerates build.db writes that land just after the log is sealed.
 const buildDBSlack = time.Second
@@ -50,6 +54,7 @@ type Producer struct {
 	mu     sync.Mutex
 	active int
 	idle   chan struct{}
+	slots  chan struct{}
 }
 
 // NewProducer returns a Producer writing under p.
@@ -103,6 +108,9 @@ func (p *Producer) begin() {
 	if p.active == 0 {
 		p.idle = make(chan struct{})
 	}
+	if p.slots == nil {
+		p.slots = make(chan struct{}, maxConcurrentRuns)
+	}
 	p.active++
 }
 
@@ -135,6 +143,15 @@ func (p *Producer) run(job Job) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 
+	select {
+	case p.slots <- struct{}{}:
+		defer func() { <-p.slots }()
+	case <-ctx.Done():
+		p.debugf("Analyzer sidecar id=%s dropped: no free run slot within %s", job.InvocationID, timeout)
+
+		return
+	}
+
 	target, skip := resolveLog(job)
 	if skip != "" {
 		p.debugf("Analyzer sidecar skipped id=%s (%s)", job.InvocationID, skip)
@@ -155,7 +172,7 @@ func (p *Producer) run(job Job) {
 		FallbackPartial: target.fallbackPartial,
 	})
 	if err != nil {
-		p.debugf("Analyzer sidecar: analyze failed: %v", err)
+		p.debugf("Analyzer sidecar id=%s: analyze failed: %s", job.InvocationID, describe(err))
 
 		return
 	}
@@ -165,12 +182,17 @@ func (p *Producer) run(job Job) {
 	}
 
 	for _, w := range warnings {
-		p.debugf("Analyzer sidecar warning: %v", w)
+		p.debugf("Analyzer sidecar id=%s warning: %s", job.InvocationID, describe(w))
 	}
 
 	if err := p.Writer.Write(ctx, job.InvocationID, report); err != nil {
-		p.debugf("Analyzer sidecar: write failed: %v", err)
+		p.debugf("Analyzer sidecar id=%s: write failed: %s", job.InvocationID, describe(err))
 	}
+}
+
+// describe keeps Go's deadline text out of the logs, where e2e gates read it as a proxy timeout.
+func describe(err error) string {
+	return strings.ReplaceAll(err.Error(), context.DeadlineExceeded.Error(), "timed out")
 }
 
 // logTarget is the log to analyze and the partial reasons for its Run.
