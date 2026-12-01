@@ -26,7 +26,6 @@ func TestRender_containsAllRequiredKeys(t *testing.T) {
 		"CLANG_ENABLE_COMPILE_CACHE = YES",
 		"CLANG_ENABLE_MODULES = YES",
 		"COMPILATION_CACHE_ENABLE_CACHING = YES",
-		"COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS = YES",
 		"COMPILATION_CACHE_ENABLE_PLUGIN = YES",
 		"COMPILATION_CACHE_PLUGIN_PATH = /var/db/xcode_select_link/usr/lib/libToolchainCASPlugin.dylib",
 		"COMPILATION_CACHE_REMOTE_SERVICE_PATH = /tmp/xcelerate-proxy.sock",
@@ -35,6 +34,7 @@ func TestRender_containsAllRequiredKeys(t *testing.T) {
 	} {
 		assert.Contains(t, got, want)
 	}
+	assert.NotContains(t, got, "COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS")
 }
 
 func TestRender_omitsToolchainsWhenNotInstalled(t *testing.T) {
