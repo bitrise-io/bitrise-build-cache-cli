@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/blobstats"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/analytics"
 )
 
@@ -93,17 +94,18 @@ func TestEnricher_ProcessGroup_SpawnsAnalyzerSidecarJobOnce(t *testing.T) {
 
 func TestEnricher_ProcessGroup_SkipsSidecarWithoutManifestPath(t *testing.T) {
 	sidecar := &analyzerSidecarSpawnerMock{}
+	putter := &analyzerSidecarTestPutter{}
 	e := &Enricher{ //nolint:exhaustruct
-		Client:          &analyzerSidecarTestPutter{},
+		Client:          putter,
 		AnalyzerSidecar: sidecar,
 	}
 
-	// An override group passes the hit-rate gate without a manifest.
-	now := time.Now()
-	group := SyntheticManifestGroup("override-src", now, now.Add(time.Second), "Build MyScheme", "MyScheme", "override-invocation-id")
+	// The boundary bridge re-PUTs a manifest's entries, FileName included, with no manifest path.
+	group := CloneManifestGroupWithSidecar(ManifestEntryGroup{Entries: []ManifestEntry{analyzerSidecarEntry("AAAA-BBBB.xcactivitylog")}}, &blobstats.Snapshot{}, nil)
 
 	e.Enrich("", group)
 
+	require.Len(t, putter.calls, 1, "the PUT must still happen")
 	assert.Empty(t, sidecar.SpawnCalls())
 }
 
