@@ -42,7 +42,8 @@ func TestRenderDot_EmitsDigraphAndNodeFillColors(t *testing.T) {
 	assert.Contains(t, out, "CompileA")
 	assert.Contains(t, out, "CompileB")
 	assert.Contains(t, out, "PlannedOnly")
-	assert.Contains(t, out, "(planned)")
+	assert.Contains(t, out, `\n(planned)"`, "a DOT newline escape, not an escaped backslash")
+	assert.NotContains(t, out, `\\n`)
 
 	// Edge is rendered.
 	assert.Contains(t, out, "->")

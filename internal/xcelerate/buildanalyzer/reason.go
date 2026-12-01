@@ -168,7 +168,7 @@ func applyHistoricalDiff(task *Task, rule RuleResult, matchedKey string, snap Sn
 		priorHex, currentHex, offset, note := buildValueDiff(priorRule.Value, rule.Value)
 		task.PriorValueBytesHex = priorHex
 		task.CurrentValueBytesHex = currentHex
-		task.ValueDiffOffset = offset
+		task.ValueDiffOffset = &offset
 		task.ValueDiffNote = note
 	}
 }
@@ -494,7 +494,7 @@ func buildFileChange(snap Snapshot, nodeKey, downstreamKey string) FileChange {
 	priorHex, currentHex, offset, note := buildValueDiff(prior, current)
 	fc.PriorValueBytesHex = priorHex
 	fc.CurrentValueBytesHex = currentHex
-	fc.ValueDiffOffset = offset
+	fc.ValueDiffOffset = &offset
 	fc.ValueDiffNote = note
 
 	priorInfo, priorOK := DecodeFileInfo(prior)

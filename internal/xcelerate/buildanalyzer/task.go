@@ -123,8 +123,8 @@ type Task struct {
 	// ValueDiffOffset is the byte offset of the first differing byte
 	// between prior and current Value. -1 when the common prefix matches
 	// entirely but the sizes differ (one side is a prefix of the other).
-	// Omitted when both BLOBs are empty.
-	ValueDiffOffset int `json:"valueDiffOffset,omitempty"`
+	// Omitted when no diff was computed.
+	ValueDiffOffset *int `json:"valueDiffOffset,omitempty"`
 	// ValueDiffNote is a one-line human description of the byte diff —
 	// e.g. `byte 32: 0x6B52 → 0x8152 (size: 171 → 171 bytes)` or
 	// `sizes differ (…); common prefix matches entirely`. Empty when the
@@ -176,7 +176,7 @@ type FileChange struct {
 	// works for any rule kind.
 	PriorValueBytesHex   string `json:"priorValueBytesHex,omitempty"`
 	CurrentValueBytesHex string `json:"currentValueBytesHex,omitempty"`
-	ValueDiffOffset      int    `json:"valueDiffOffset,omitempty"`
+	ValueDiffOffset      *int   `json:"valueDiffOffset,omitempty"`
 	ValueDiffNote        string `json:"valueDiffNote,omitempty"`
 	// SemanticDiff is the FileInfo.Diff rendering — populated only when
 	// both PriorFile and CurrentFile decoded. Empty string otherwise.

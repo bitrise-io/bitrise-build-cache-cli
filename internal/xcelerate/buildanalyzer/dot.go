@@ -88,7 +88,7 @@ func dotLabel(task Task) string {
 		primary = fmt.Sprintf("%s [P%d]", primary, task.Priority)
 	}
 	if !task.Ran {
-		return primary + "\\n(planned)"
+		return primary + "\n(planned)"
 	}
 
 	suffix := task.Tool
@@ -96,7 +96,7 @@ func dotLabel(task Task) string {
 		suffix = fmt.Sprintf("%s  %s", suffix, task.Duration.Round(1_000_000))
 	}
 
-	return primary + "\\n" + suffix
+	return primary + "\n" + suffix
 }
 
 // dotFill picks the node color — follows the design-doc palette.
@@ -120,11 +120,12 @@ func dotPenwidth(task Task) string {
 }
 
 func truncateLabel(s string, limit int) string {
-	if len(s) <= limit {
+	runes := []rune(s)
+	if len(runes) <= limit {
 		return s
 	}
 
-	return s[:limit-1] + "…"
+	return string(runes[:limit-1]) + "…"
 }
 
 // fnvHash is an inline FNV-1a 64-bit; stdlib hash/fnv would do, but the

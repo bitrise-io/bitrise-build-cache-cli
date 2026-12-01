@@ -559,7 +559,8 @@ func TestApplyHistoricalDiff_PopulatesByteLevelFields(t *testing.T) {
 	require.True(t, task.SignatureChanged)
 	assert.Equal(t, "01020304aa000000", task.PriorValueBytesHex)
 	assert.Equal(t, "01020304bb000000", task.CurrentValueBytesHex)
-	assert.Equal(t, 4, task.ValueDiffOffset, "first byte that differs is at offset 4")
+	require.NotNil(t, task.ValueDiffOffset)
+	assert.Equal(t, 4, *task.ValueDiffOffset, "first byte that differs is at offset 4")
 	assert.Contains(t, task.ValueDiffNote, "byte 4")
 	assert.Contains(t, task.ValueDiffNote, "0xaa")
 	assert.Contains(t, task.ValueDiffNote, "0xbb")
@@ -612,6 +613,7 @@ func TestFileChanges_PopulatesFileInfoDecode(t *testing.T) {
 	assert.NotEmpty(t, fc.CurrentValueBytesHex)
 	// Size field lives at byte 29 (little-endian uint64) — first flipped
 	// byte in the fixture is the size low byte at that offset.
-	assert.Equal(t, 29, fc.ValueDiffOffset)
+	require.NotNil(t, fc.ValueDiffOffset)
+	assert.Equal(t, 29, *fc.ValueDiffOffset)
 	assert.Contains(t, fc.ValueDiffNote, "byte 29")
 }

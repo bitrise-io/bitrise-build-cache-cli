@@ -278,7 +278,7 @@ func (e *Emitter) drainPending(phase Phase) {
 
 		if p.Phase == PhaseEnriched {
 			e.appendLocalLog(p.Bucket, inv, p.HitRate)
-			// Analyzer sidecar deliberately skipped — xcactivitylog likely rotated by drain time.
+			// Skipped: by drain time a later build may have rewritten build.db.
 		}
 	}
 	_ = f.Close()

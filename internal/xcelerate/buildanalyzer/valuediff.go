@@ -17,12 +17,8 @@ const valueBytesPreviewLen = 128
 // BLOBs. Safe to call on empty inputs — an empty pair yields zero-value
 // returns the callers can leave the JSON fields unset for.
 //
-// When one side is empty and the other isn't, the populated side is still
-// surfaced via its hex preview but the offset is reported as 0 (first byte
-// is where the difference starts, by definition). When both are populated
-// and share a common prefix but differ in length, the offset is reported
-// as the length of the shorter slice — the first byte past the prefix is
-// where the "difference" surfaces.
+// The offset is -1 when one side is a prefix of the other, an empty side
+// included.
 func buildValueDiff(prior, current []byte) (string, string, int, string) {
 	if len(prior) == 0 && len(current) == 0 {
 		return "", "", 0, ""
