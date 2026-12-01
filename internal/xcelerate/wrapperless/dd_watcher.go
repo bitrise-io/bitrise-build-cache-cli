@@ -19,13 +19,10 @@ import (
 )
 
 const (
-	xcbuilddataSuffix    = ".xcbuilddata"
-	buildDirName         = "Build"
-	xcbuildDataDirName   = "XCBuildData"
-	intermediatesDirName = "Intermediates.noindex"
-	indexDirName         = "Index.noindex"
-	eventChanBuffer      = 64
-	seedStaleGrace       = 5 * time.Second
+	xcbuilddataSuffix = ".xcbuilddata"
+	buildDirName      = "Build"
+	eventChanBuffer   = 64
+	seedStaleGrace    = 5 * time.Second
 )
 
 type EventOp uint32
@@ -614,7 +611,7 @@ func classifyPrimary(info buildrequest.Info) (PrimaryAction, bool) {
 // ok is false for any layout other than Build, Index.noindex/Build and archive.
 func rootForXCBuildDataPath(xcbuildDataDir string) (string, string, bool) {
 	xcbuildData := filepath.Dir(xcbuildDataDir)
-	if !strings.HasSuffix(filepath.Base(xcbuildDataDir), xcbuilddataSuffix) || filepath.Base(xcbuildData) != xcbuildDataDirName {
+	if !strings.HasSuffix(filepath.Base(xcbuildDataDir), xcbuilddataSuffix) || filepath.Base(xcbuildData) != paths.XcodeXCBuildDataDirName {
 		return "", "", false
 	}
 
@@ -632,12 +629,12 @@ func rootForXCBuildDataPath(xcbuildDataDir string) (string, string, bool) {
 	}
 
 	build := filepath.Dir(intermediates)
-	if filepath.Base(intermediates) != intermediatesDirName || filepath.Base(build) != buildDirName {
+	if filepath.Base(intermediates) != paths.XcodeIntermediatesDirName || filepath.Base(build) != paths.XcodeBuildDirName {
 		return "", "", false
 	}
 
 	root := filepath.Dir(build)
-	if filepath.Base(root) == indexDirName {
+	if filepath.Base(root) == paths.XcodeIndexDirName {
 		if archive {
 			return "", "", false
 		}

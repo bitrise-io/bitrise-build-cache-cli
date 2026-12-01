@@ -81,6 +81,8 @@ func TestRootForXCBuildDataPath(t *testing.T) {
 		{"stray build-request dir", filepath.Join(root, "SourcePackages", "checkouts", "foo", "testdata", "build"), "", "", false},
 		{"unknown xcbuilddata layout", filepath.Join(root, "Previews", "XCBuildData", hex+".xcbuilddata"), "", "", false},
 		{"xcbuilddata at fs root", "/x.xcbuilddata", "", "", false},
+		{"intermediates not under Build", filepath.Join(root, "Build", "Intermediates.noindex", "Previews", "App", "Intermediates.noindex", "XCBuildData", hex+".xcbuilddata"), "", "", false},
+		{"non-xcbuilddata dir under XCBuildData", filepath.Join(root, "Build", "Intermediates.noindex", "XCBuildData", "PIFCache"), "", "", false},
 		{"archive under index", filepath.Join(root, "Index.noindex", "Build", "Intermediates.noindex", "ArchiveIntermediates", "Nuke", "IntermediateBuildFilesPath", "XCBuildData", hex+".xcbuilddata"), "", "", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
