@@ -188,19 +188,38 @@ func Sweep(p paths.Paths, retention time.Duration, now time.Time) (int, error) {
 				return removed, fmt.Errorf("remove %s: %w", f, err)
 			}
 
-			// A matching per-day analyzer sidecar dir may or may not exist —
-			// its retention rides with the ndjson's so we drop it whenever we
-			// drop the day. Missing dir is fine; anything else surfaces.
-			sidecarDir := p.AnalyzerSidecarDir(day)
-			if err := os.RemoveAll(sidecarDir); err != nil {
-				return removed, fmt.Errorf("remove %s: %w", sidecarDir, err)
-			}
-
 			removed++
 		}
 	}
 
-	return removed, nil
+	return removed, sweepAnalyzerSidecars(p, cutoff)
+}
+
+// sweepAnalyzerSidecars drops sidecar day dirs on their own: a sidecar is dated
+// when written, up to a minute after its ledger row, so its day can lack an ndjson.
+func sweepAnalyzerSidecars(p paths.Paths, cutoff time.Time) error {
+	entries, err := os.ReadDir(p.AnalyzerSidecarsDir())
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+
+	if err != nil {
+		return fmt.Errorf("read analyzer sidecars dir: %w", err)
+	}
+
+	for _, e := range entries {
+		t, err := time.Parse(dayLayout, e.Name())
+		if !e.IsDir() || err != nil || !t.Before(cutoff) {
+			continue
+		}
+
+		dir := p.AnalyzerSidecarDir(e.Name())
+		if err := os.RemoveAll(dir); err != nil {
+			return fmt.Errorf("remove %s: %w", dir, err)
+		}
+	}
+
+	return nil
 }
 
 func listDailyFiles(dir string) ([]string, error) {

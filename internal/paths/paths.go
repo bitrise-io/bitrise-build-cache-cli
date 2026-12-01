@@ -249,10 +249,15 @@ func (p Paths) InvocationsFile(day string) string {
 	return filepath.Join(p.InvocationsDir(), day+".ndjson")
 }
 
+// AnalyzerSidecarsDir holds the per-day AnalyzerSidecarDir directories.
+func (p Paths) AnalyzerSidecarsDir() string {
+	return filepath.Join(p.InvocationsDir(), analyzerSidecarSubdir)
+}
+
 // AnalyzerSidecarDir returns the per-day directory holding analyzer-report
 // JSON sidecars under InvocationsDir.
 func (p Paths) AnalyzerSidecarDir(day string) string {
-	return filepath.Join(p.InvocationsDir(), analyzerSidecarSubdir, day)
+	return filepath.Join(p.AnalyzerSidecarsDir(), day)
 }
 
 // AnalyzerSidecarFile returns the absolute path of the analyzer-report sidecar

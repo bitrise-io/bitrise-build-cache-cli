@@ -222,6 +222,24 @@ func TestSweep_dropsMatchingAnalyzerSidecarDir(t *testing.T) {
 	assert.NoError(t, err, "fresh sidecar must be preserved")
 }
 
+func TestSweep_dropsStaleSidecarDirWithoutLedgerDay(t *testing.T) {
+	p := paths.FromHome(t.TempDir())
+
+	orphan := p.AnalyzerSidecarFile("2026-05-21", "late")
+	require.NoError(t, os.MkdirAll(filepath.Dir(orphan), 0o755))
+	require.NoError(t, os.WriteFile(orphan, []byte("{}"), 0o644))
+	fresh := p.AnalyzerSidecarFile("2026-06-24", "f")
+	require.NoError(t, os.MkdirAll(filepath.Dir(fresh), 0o755))
+	require.NoError(t, os.WriteFile(fresh, []byte("{}"), 0o644))
+
+	removed, err := Sweep(p, 30*24*time.Hour, time.Date(2026, 6, 25, 0, 0, 0, 0, time.UTC))
+
+	require.NoError(t, err)
+	assert.Zero(t, removed)
+	assert.NoDirExists(t, p.AnalyzerSidecarDir("2026-05-21"))
+	assert.FileExists(t, fresh)
+}
+
 func TestSweep_ignoresUnrecognisedFilenames(t *testing.T) {
 	p := paths.FromHome(t.TempDir())
 	require.NoError(t, os.MkdirAll(p.InvocationsDir(), 0o755))
