@@ -239,7 +239,7 @@ func applyPersistedToggles(params *Params, existing Config) {
 	if !params.WrapperlessPipelineExplicit {
 		params.WrapperlessPipelineEnabled = existing.WrapperlessPipelineEnabled
 	}
-	if !params.DetailsUploadSet {
+	if !params.DetailsUploadExplicit {
 		params.DetailsUploadEnabled = params.DetailsUploadEnabled || existing.DetailsUploadEnabled
 	}
 }

@@ -15,8 +15,9 @@ import (
 )
 
 const (
-	activateXcode     = "Activate Bitrise Build Cache for Xcode"
-	detailsUploadFlag = "details-upload"
+	activateXcode           = "Activate Bitrise Build Cache for Xcode"
+	wrapperlessPipelineFlag = "wrapperless-pipeline"
+	detailsUploadFlag       = "details-upload"
 )
 
 // Re-exported constants for backward compatibility with existing tests.
@@ -48,7 +49,7 @@ This command will:
 		logger.TInfof(activateXcode)
 
 		activateXcodeParams.DebugLogging = common.DebugEnabled(activateXcodeParams.DebugLogging)
-		markDetailsUploadSet(cmd, &activateXcodeParams)
+		markExplicitToggles(cmd, &activateXcodeParams)
 		logger.Infof("Activate Xcode params: %+v", activateXcodeParams)
 
 		if err := common.PersistProjectMode(activateXcodeProjectMode, logger); err != nil {
@@ -61,8 +62,6 @@ This command will:
 			return fmt.Errorf("resolve cache push: %w", err)
 		}
 		activateXcodeParams.PushEnabled = push
-
-		activateXcodeParams.WrapperlessPipelineExplicit = cmd.Flags().Changed("wrapperless-pipeline")
 
 		if err := xcelerate.Activate(
 			cmd.Context(),
@@ -135,7 +134,7 @@ Useful if there are multiple Xcode versions installed and you want to use a spec
 		activateXcodeParams.XcodebuildTimestampsEnabled,
 		"Enable xcodebuild timestamps. This will add timestamps to the xcodebuild output.")
 	activateXcodeCmd.Flags().BoolVar(&activateXcodeParams.WrapperlessPipelineEnabled,
-		"wrapperless-pipeline",
+		wrapperlessPipelineFlag,
 		activateXcodeParams.WrapperlessPipelineEnabled,
 		"Opt into the wrapperless single-ID pipeline (see docs/wrapperless.md).")
 	activateXcodeCmd.Flags().BoolVar(&activateXcodeParams.DetailsUploadEnabled,
@@ -183,7 +182,7 @@ func ActivateXcodeCommandFn(
 	return xcelerate.Activate(ctx, logger, osProxy, commandFunc, encoderFactory, decoderFactory, activateParams, envs) //nolint:wrapcheck // thin wrapper, error context added by caller
 }
 
-// markDetailsUploadSet lets an explicit --details-upload=false clear a stored opt-in.
-func markDetailsUploadSet(cmd *cobra.Command, params *xcelerate.Params) {
-	params.DetailsUploadSet = cmd.Flags().Changed(detailsUploadFlag)
+func markExplicitToggles(cmd *cobra.Command, params *xcelerate.Params) {
+	params.WrapperlessPipelineExplicit = cmd.Flags().Changed(wrapperlessPipelineFlag)
+	params.DetailsUploadExplicit = cmd.Flags().Changed(detailsUploadFlag)
 }

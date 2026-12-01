@@ -49,8 +49,8 @@ type Params struct {
 	// WrapperlessPipelineExplicit is set when the user passed --wrapperless-pipeline explicitly; takes precedence over the persisted value.
 	WrapperlessPipelineExplicit bool
 	DetailsUploadEnabled        bool
-	// DetailsUploadSet marks DetailsUploadEnabled as explicitly chosen, so false clears a stored opt-in.
-	DetailsUploadSet bool
+	// DetailsUploadExplicit is set when the user passed --details-upload explicitly, so false clears a stored opt-in.
+	DetailsUploadExplicit bool
 }
 
 // Config is the xcelerate config saved to ~/.bitrise-xcelerate/config.json.
