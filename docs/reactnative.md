@@ -80,7 +80,7 @@ func (r *Runner) Run(ctx context.Context, args []string, wrapperInvocationID str
    - `ccache -z` — zero local ccache stats
 4. Execute the command with `BITRISE_INVOCATION_ID=wrapperInvocationID` exported into the child environment, so any subprocess (e.g. xcodebuild, ccache) treats this RN run as its parent.
    For the child's lifetime the runner also records `(its PID, start time) → wrapperInvocationID` under `~/.local/state/bitrise-build-cache/invocation-parents/` (removed on exit or SIGINT/SIGTERM/SIGHUP). The wrapperless Xcode proxy matches that against a compile peer's ancestry, because macOS hides xcodebuild's own env from it.
-5. Post-run: `postRunDeps.run(ctx, wrapperInvocationID, args, duration, execErr)`
+5. Post-run: `postRunDeps.run(ctx, wrapperInvocationID, args, duration, execErr)`. Before it aggregates child hit rates, it calls the proxy's `FlushSession` with `parent_invocation_id=wrapperInvocationID` (only when the wrapperless pipeline is enabled, bounded at 10 s). The proxy closes the open bucket if it belongs to this run and returns once the xcode child-stats entry is written.
 
 ---
 

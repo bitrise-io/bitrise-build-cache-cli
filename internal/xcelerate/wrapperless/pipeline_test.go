@@ -13,7 +13,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	configcommon "github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/config/common"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/analytics"
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/buildidentity"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/wrapperless"
 )
 
@@ -276,4 +278,92 @@ func TestPipeline_RelationCarriesPerBuildParent(t *testing.T) {
 		childByScheme["BuildA"]: "parent-A",
 		childByScheme["BuildB"]: "parent-B",
 	}, parentByChild, "each relation carries its own build's parent; a parentless build sends none")
+}
+
+func startParentPipeline(t *testing.T, putter wrapperless.InvocationPutter) (*wrapperless.Pipeline, *wrapperless.Allocator, *ChildStatsWriterMock) {
+	t.Helper()
+
+	alloc := wrapperless.NewAllocator("h", 42, 1_000)
+	stats := &ChildStatsWriterMock{}
+	p := &wrapperless.Pipeline{
+		HomeDir:   t.TempDir(),
+		Allocator: alloc,
+		Proxy:     &fakeProxy{},
+		Emitter: &wrapperless.Emitter{
+			Client:        putter,
+			ChildStats:    stats,
+			Metadata:      configcommon.CacheConfigMetadata{BenchmarkPhase: "warmup"},
+			DrainInterval: time.Hour,
+		},
+	}
+	require.NoError(t, p.Start(context.Background()))
+
+	return p, alloc, stats
+}
+
+func bucketIDForHex(hex string) string {
+	return buildidentity.Derive(buildidentity.Anchor{Hostname: "h", PID: 42, StartTimeMS: 1_000, BuildRequestHex: hex})
+}
+
+const parentBuildHex = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+
+func TestPipeline_ChildStatsWrittenAtBucketReadyBeforePUT(t *testing.T) {
+	putter := &blockingPutter{block: make(chan struct{})}
+	p, alloc, stats := startParentPipeline(t, putter)
+	t.Cleanup(func() {
+		close(putter.block)
+		p.Close()
+	})
+
+	alloc.PushStart(wrapperless.Start{At: time.Unix(1, 0), BuildRequestHex: parentBuildHex, Action: wrapperless.PrimaryActionBuild})
+	p.RegisterPeer(os.Getpid(), wrapperless.AncestryCLI, 1, "rn-parent")
+	alloc.PushEnd(wrapperless.End{At: time.Unix(2, 0), Scheme: "App", Action: wrapperless.PrimaryActionBuild, UniqueIdentifier: parentBuildHex, Success: false})
+
+	require.Eventually(t, func() bool { return len(stats.WriteChildStatsCalls()) == 1 }, 2*time.Second, 5*time.Millisecond)
+	assert.Empty(t, putter.snapshot(), "no PUT has completed")
+	assert.Equal(t, wrapperless.ChildStats{
+		ParentInvocationID: "rn-parent",
+		ChildInvocationID:  bucketIDForHex(parentBuildHex),
+		BenchmarkPhase:     "warmup",
+		Failed:             true,
+	}, stats.WriteChildStatsCalls()[0].Stats)
+}
+
+func TestPipeline_FlushParentWritesChildStatsBeforeReturning(t *testing.T) {
+	p, alloc, stats := startParentPipeline(t, &recordingPutter{})
+	t.Cleanup(p.Close)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	alloc.PushStart(wrapperless.Start{At: time.Unix(1, 0), BuildRequestHex: parentBuildHex, Action: wrapperless.PrimaryActionBuild})
+	p.RegisterPeer(os.Getpid(), wrapperless.AncestryCLI, 1, "rn-parent")
+
+	require.True(t, p.FlushParent(ctx, "other-parent"))
+	assert.Empty(t, stats.WriteChildStatsCalls(), "another parent's flush leaves the build open")
+
+	require.True(t, p.FlushParent(ctx, "rn-parent"))
+
+	calls := stats.WriteChildStatsCalls()
+	require.Len(t, calls, 1)
+	assert.Equal(t, "rn-parent", calls[0].Stats.ParentInvocationID)
+	assert.Equal(t, bucketIDForHex(parentBuildHex), calls[0].Stats.ChildInvocationID)
+}
+
+func TestPipeline_FlushParentAfterEndAddsNoSecondEntry(t *testing.T) {
+	p, alloc, stats := startParentPipeline(t, &recordingPutter{})
+	t.Cleanup(p.Close)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	alloc.PushStart(wrapperless.Start{At: time.Unix(1, 0), BuildRequestHex: parentBuildHex, Action: wrapperless.PrimaryActionBuild})
+	p.RegisterPeer(os.Getpid(), wrapperless.AncestryCLI, 1, "rn-parent")
+	alloc.PushEnd(wrapperless.End{At: time.Unix(2, 0), Scheme: "App", Action: wrapperless.PrimaryActionBuild, UniqueIdentifier: parentBuildHex, Success: true})
+
+	require.True(t, p.FlushParent(ctx, "rn-parent"))
+
+	calls := stats.WriteChildStatsCalls()
+	require.Len(t, calls, 1, "the End already closed the build; queued events are handled before the flush")
+	assert.False(t, calls[0].Stats.Failed)
 }

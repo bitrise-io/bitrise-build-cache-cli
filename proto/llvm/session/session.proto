@@ -10,7 +10,12 @@ service Session {
   rpc SetSession (SetSessionRequest) returns (google.protobuf.Empty) {}
   rpc EndSession (EndSessionRequest) returns (google.protobuf.Empty) {}
   rpc GetSessionStats (google.protobuf.Empty) returns (GetSessionStatsResponse) {}
-  rpc FlushSession (google.protobuf.Empty) returns (FlushSessionResponse) {}
+  rpc FlushSession (FlushSessionRequest) returns (FlushSessionResponse) {}
+}
+
+message FlushSessionRequest {
+  // Set: close only this parent's wrapperless bucket; the enrichment hook does not run.
+  string parent_invocation_id = 1;
 }
 
 message FlushSessionResponse {

@@ -70,17 +70,11 @@ type Payload struct {
 	Phase       Phase     `json:"phase"`
 	Bucket      Bucket    `json:"bucket"`
 	HitRate     float32   `json:"hitRate"`
-	Hits        int64     `json:"hits,omitempty"`
-	Total       int64     `json:"total,omitempty"`
 	PersistedAt time.Time `json:"persistedAt,omitempty"`
 }
 
 func newPayload(phase Phase, bucket Bucket, hs HitStats) Payload {
-	return Payload{Phase: phase, Bucket: bucket, HitRate: hs.Rate, Hits: hs.Hits, Total: hs.Total}
-}
-
-func (p Payload) hitStats() HitStats {
-	return HitStats{Rate: p.HitRate, Hits: p.Hits, Total: p.Total}
+	return Payload{Phase: phase, Bucket: bucket, HitRate: hs.Rate}
 }
 
 // Emitter owns the two-phase PUT path. Slim arms the row the moment a Start
@@ -172,22 +166,16 @@ func (e *Emitter) EmitEnriched(bucket Bucket, hs HitStats) {
 
 	e.appendLocalLog(bucket, inv, hs.Rate)
 
-	e.reportToParent(bucket, hs)
+	e.reportToParent(bucket)
 
 	e.logDebug("Emitter: enriched PUT id=%s scheme=%s bytes=%d hitRate=%.2f cancelled=%t",
 		inv.InvocationID, bucket.Scheme, snapshotBytes(bucket.BlobStats), hs.Rate, bucket.Cancelled)
 }
 
 // The relation PUT runs off-goroutine so a slow endpoint cannot stall the serial put worker.
-func (e *Emitter) reportToParent(bucket Bucket, hs HitStats) {
+func (e *Emitter) reportToParent(bucket Bucket) {
 	parent := bucket.ParentInvocationID
-	if parent == "" {
-		return
-	}
-
-	e.writeChildStats(parent, bucket, hs)
-
-	if e.RelationClient == nil {
+	if parent == "" || e.RelationClient == nil {
 		return
 	}
 
@@ -224,8 +212,9 @@ func (e *Emitter) sendRelation(rel multiplatform.InvocationRelation) {
 	e.logDebug("Emitter: relation PUT parent=%s child=%s", rel.ParentInvocationID, rel.ChildInvocationID)
 }
 
-func (e *Emitter) writeChildStats(parent string, bucket Bucket, hs HitStats) {
-	if e.ChildStats == nil {
+func (e *Emitter) writeChildStats(bucket Bucket, hs HitStats) {
+	parent := bucket.ParentInvocationID
+	if parent == "" || e.ChildStats == nil {
 		return
 	}
 
@@ -405,7 +394,7 @@ func (e *Emitter) drainPending(ctx context.Context, phase Phase) {
 
 		if p.Phase == PhaseEnriched {
 			e.appendLocalLog(p.Bucket, inv, p.HitRate)
-			e.reportToParent(p.Bucket, p.hitStats())
+			e.reportToParent(p.Bucket)
 		}
 	}
 	_ = f.Close()

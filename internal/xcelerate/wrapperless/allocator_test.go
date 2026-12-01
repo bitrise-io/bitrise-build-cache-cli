@@ -3,6 +3,7 @@
 package wrapperless
 
 import (
+	"context"
 	"sync"
 	"testing"
 	"time"
@@ -726,4 +727,69 @@ func TestAllocator_PeerParentSurvivesSpecPromotion(t *testing.T) {
 
 	require.Len(t, buckets, 1)
 	assert.Equal(t, "parent-warm", buckets[0].ParentInvocationID)
+}
+
+func TestAllocator_FlushClosesOnlyTheParentsBucketAndPreemptsIDETimer(t *testing.T) {
+	var mu sync.Mutex
+	var buckets []Bucket
+	a, blobs := newTestAllocator(t, func(b Bucket) {
+		mu.Lock()
+		defer mu.Unlock()
+		buckets = append(buckets, b)
+	})
+	a.IDEBackgroundTO = time.Hour
+	a.Init()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	go a.Run(ctx)
+
+	a.PushStart(Start{At: time.Unix(1, 0), BuildRequestHex: "aaaa", Action: PrimaryActionBuild})
+	a.PushPeer(Peer{ParentInvocationID: "rn-parent"})
+
+	require.True(t, a.Flush(ctx, "other-parent"))
+	mu.Lock()
+	assert.Empty(t, buckets, "another parent's flush leaves the build open")
+	mu.Unlock()
+
+	blobs.set(3)
+	a.PushQuit(Quit{At: time.Unix(2, 0), PID: 7, AncestryIDE: true})
+
+	require.True(t, a.Flush(ctx, "rn-parent"))
+
+	mu.Lock()
+	defer mu.Unlock()
+	require.Len(t, buckets, 1, "the bucket is ready when Flush returns")
+	assert.Equal(t, "rn-parent", buckets[0].ParentInvocationID)
+	assert.Equal(t, BucketReasonCLIImplicit, buckets[0].Reason)
+	assert.Equal(t, int64(3), buckets[0].BlobStats.Download.OpCount)
+
+	a.ideTimerMu.Lock()
+	defer a.ideTimerMu.Unlock()
+	assert.Nil(t, a.ideTimer, "the pending IDE-quit flush is superseded")
+}
+
+func TestAllocator_FlushAfterCloseIntakeReturnsFalse(t *testing.T) {
+	a, _ := newTestAllocator(t, func(Bucket) {})
+	a.CloseIntake()
+
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+
+	assert.False(t, a.Flush(ctx, "rn-parent"))
+}
+
+func TestAllocator_PeerEventsLeaveIntakeRoomForLifecycleEvents(t *testing.T) {
+	a := NewAllocator("h", 1, 0)
+
+	for range intakeCapacity {
+		a.PushPeer(Peer{ParentInvocationID: "p"})
+	}
+	require.Len(t, a.intake, peerIntakeLimit)
+
+	a.PushStart(Start{BuildRequestHex: "aa"})
+	a.PushEnd(End{UniqueIdentifier: "aa"})
+	a.PushQuit(Quit{})
+
+	assert.Len(t, a.intake, peerIntakeLimit+3)
 }

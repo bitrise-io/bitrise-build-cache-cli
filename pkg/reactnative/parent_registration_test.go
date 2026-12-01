@@ -99,3 +99,20 @@ func TestUnregisterOnSignal_UnregistersAndReraises(t *testing.T) {
 		}
 	}
 }
+
+func TestUnregisterOnSignal_LeavesIgnoredSignalsIgnored(t *testing.T) {
+	signal.Ignore(syscall.SIGHUP)
+	t.Cleanup(func() { signal.Reset(syscall.SIGHUP) })
+
+	unregistered := make(chan struct{})
+	stop := unregisterOnSignal(func() { close(unregistered) })
+	t.Cleanup(stop)
+
+	require.NoError(t, syscall.Kill(os.Getpid(), syscall.SIGHUP))
+
+	select {
+	case <-unregistered:
+		t.Fatal("an ignored signal unregistered the parent")
+	case <-time.After(200 * time.Millisecond):
+	}
+}

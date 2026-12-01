@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/analytics/multiplatform"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/auth"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/auth/live"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/config/common"
@@ -179,4 +180,33 @@ func TestPostRunDeps_run_resolveFailureSkipsAnalytics(t *testing.T) {
 	assert.Equal(t, buildOutcome{}, outcome)
 	assert.Empty(t, localLogger.AppendCalls())
 	deps.logger.(*utilsMocks.Logger).AssertCalled(t, "TWarnf", "Failed to resolve credentials for post-run hook: %v", mock.Anything)
+}
+
+func TestPostRunDeps_run_flushesXcodeBeforeAggregating(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("BITRISE_BUILD_CACHE_BENCHMARK_PHASE_GRADLE", "baseline")
+
+	deps, _ := depsForLocalLogTest(t)
+	client := &invocationClientMock{PutInvocationFunc: func(multiplatform.Invocation) error { return nil }}
+	deps.client = client
+
+	var flushedFor []string
+	deps.flushXcode = func(_ context.Context, parent string) {
+		flushedFor = append(flushedFor, parent)
+		require.NoError(t, childstats.NewWriter().Write(childstats.Entry{
+			ChildInvocationID:  "xcode-child",
+			ParentInvocationID: parent,
+			BuildTool:          "xcode",
+			HitRate:            0.8,
+			Hits:               8,
+			Total:              10,
+		}))
+	}
+
+	outcome := deps.run(context.Background(), "rn-inv", []string{"yarn", "ios"}, time.Second, nil)
+
+	assert.Equal(t, []string{"rn-inv"}, flushedFor)
+	assert.Equal(t, 1, outcome.ChildInvocations)
+	require.Len(t, client.PutInvocationCalls(), 1)
+	assert.InDelta(t, 0.8, client.PutInvocationCalls()[0].Inv.HitRate, 0.001)
 }

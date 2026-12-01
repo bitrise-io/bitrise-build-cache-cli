@@ -42,6 +42,9 @@ type BlobStatsSource interface {
 // the pipeline is a best-effort attributor, not an at-least-once queue.
 const intakeCapacity = 10_000
 
+// Peer events stop at this fill level so a burst cannot crowd out lifecycle events.
+const peerIntakeLimit = intakeCapacity / 2
+
 type Allocator struct {
 	Hostname        string
 	ProxyPID        int
@@ -84,7 +87,35 @@ func NewAllocator(hostname string, proxyPID int, proxyStartMS int64) *Allocator 
 func (a *Allocator) PushStart(s Start) { a.push(TimelineEvent{Kind: EventKindStart, Start: s}) }
 func (a *Allocator) PushEnd(e End)     { a.push(TimelineEvent{Kind: EventKindEnd, End: e}) }
 func (a *Allocator) PushQuit(q Quit)   { a.push(TimelineEvent{Kind: EventKindQuit, Quit: q}) }
-func (a *Allocator) PushPeer(p Peer)   { a.push(TimelineEvent{Kind: EventKindPeer, Peer: p}) }
+
+func (a *Allocator) PushPeer(p Peer) {
+	if len(a.intake) >= peerIntakeLimit {
+		return
+	}
+
+	a.push(TimelineEvent{Kind: EventKindPeer, Peer: p})
+}
+
+// Flush closes the parent's open bucket after already-queued events and returns once OnReady ran.
+func (a *Allocator) Flush(ctx context.Context, parentInvocationID string) bool {
+	done := make(chan struct{})
+	ev := TimelineEvent{Kind: EventKindFlush, Flush: Flush{ParentInvocationID: parentInvocationID, done: done}}
+
+	select {
+	case a.intake <- ev:
+	case <-a.intakeDone:
+		return false
+	case <-ctx.Done():
+		return false
+	}
+
+	select {
+	case <-done:
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
 
 func (a *Allocator) push(ev TimelineEvent) {
 	select {
@@ -128,6 +159,8 @@ func (a *Allocator) Handle(ev TimelineEvent) {
 		a.onQuit(ev.Quit)
 	case EventKindPeer:
 		a.onPeer(ev.Peer)
+	case EventKindFlush:
+		a.onFlush(ev.Flush)
 	}
 }
 
@@ -139,6 +172,22 @@ func (a *Allocator) onPeer(p Peer) {
 	if a.open != nil {
 		a.open.ParentInvocationID = p.ParentInvocationID
 	}
+}
+
+// A bucket of another parent, or none, is left for its own End / Quit.
+func (a *Allocator) onFlush(f Flush) {
+	if f.done != nil {
+		defer close(f.done)
+	}
+
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	if f.ParentInvocationID == "" || a.open == nil || a.open.ParentInvocationID != f.ParentInvocationID {
+		return
+	}
+
+	a.closeAsCLILocked(Quit{At: a.now()}) //nolint:exhaustruct
 }
 
 // Run drains the internal intake channel into Handle. On CloseIntake or ctx
@@ -495,6 +544,10 @@ func (a *Allocator) flushCLI(q Quit) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
+	a.closeAsCLILocked(q)
+}
+
+func (a *Allocator) closeAsCLILocked(q Quit) {
 	a.cancelIDETimer()
 
 	if a.schemeEmittedSinceStart {

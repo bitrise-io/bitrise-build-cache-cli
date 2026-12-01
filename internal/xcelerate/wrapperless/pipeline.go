@@ -275,7 +275,7 @@ func (p *Pipeline) debugf(format string, args ...any) {
 }
 
 // RegisterPeer feeds a peer PID into the QuitWatcher and its parent invocation
-// into the open bucket. Callers (the proxy) invoke this on each TagConn.
+// into the open bucket.
 func (p *Pipeline) RegisterPeer(pid int, ancestry Ancestry, startTimeMS int64, parentInvocationID string) {
 	if p.Allocator != nil {
 		p.Allocator.PushPeer(Peer{ParentInvocationID: parentInvocationID})
@@ -316,6 +316,16 @@ func (p *Pipeline) onBucketOpen(bucket Bucket) {
 	p.enqueue(putJob{phase: PhaseSlim, bucket: slim})
 }
 
+// FlushParent returns once the parent's open bucket, if any, is closed and its child stats written.
+func (p *Pipeline) FlushParent(ctx context.Context, parentInvocationID string) bool {
+	if p.Allocator == nil {
+		return false
+	}
+
+	return p.Allocator.Flush(ctx, parentInvocationID)
+}
+
+// Child stats go before the PUT so the parent can aggregate them right away.
 func (p *Pipeline) onBucketReady(b Bucket) {
 	logMetrics := readBucketLog(b)
 	switch {
@@ -327,7 +337,11 @@ func (p *Pipeline) onBucketReady(b Bucket) {
 		p.debugf("Pipeline: cancel state unknown for %s (outcome=%v), keeping manifest outcome", b.XCActivityLogPath, logMetrics.Outcome)
 	}
 
-	p.enqueue(putJob{phase: PhaseEnriched, bucket: b, hits: computeHitStats(b, logMetrics)})
+	hs := computeHitStats(b, logMetrics)
+	if p.Emitter != nil {
+		p.Emitter.writeChildStats(b, hs)
+	}
+	p.enqueue(putJob{phase: PhaseEnriched, bucket: b, hits: hs})
 }
 
 func hostAndSelf() (string, int, int64) {

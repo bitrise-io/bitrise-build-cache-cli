@@ -525,8 +525,21 @@ func (p *Proxy) SetSession(ctx context.Context, request *session.SetSessionReque
 // invocation IDs the hook reports as emitted. nil hook → empty list.
 // WrapperlessPipelineActive signals the wrapperless flow is live so the CLI
 // can suppress the "nothing to flush" message (pipeline emits live).
-func (p *Proxy) FlushSession(ctx context.Context, _ *emptypb.Empty) (*session.FlushSessionResponse, error) {
-	active := p.sidecarStats != nil && p.sidecarStats.wrapperlessPipeline != nil
+// A request with a parent ID only flushes that parent's wrapperless bucket.
+func (p *Proxy) FlushSession(ctx context.Context, req *session.FlushSessionRequest) (*session.FlushSessionResponse, error) {
+	var pipeline WrapperlessPipeline
+	if p.sidecarStats != nil {
+		pipeline = p.sidecarStats.wrapperlessPipeline
+	}
+	active := pipeline != nil
+
+	if parent := req.GetParentInvocationId(); parent != "" {
+		if active && !pipeline.FlushParent(ctx, parent) {
+			p.logger.Debugf("FlushSession: wrapperless flush for parent %s did not complete", parent)
+		}
+
+		return &session.FlushSessionResponse{WrapperlessPipelineActive: active}, nil
+	}
 
 	if p.FlushHook == nil {
 		return &session.FlushSessionResponse{WrapperlessPipelineActive: active}, nil

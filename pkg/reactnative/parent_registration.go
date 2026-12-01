@@ -45,7 +45,12 @@ func (r *Runner) registerAsParent(invocationID string) func() {
 // so the process still dies the way it would have without the hook.
 func unregisterOnSignal(unregister func()) func() {
 	sigs := make(chan os.Signal, 1)
-	signal.Notify(sigs, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
+	// Notify would un-ignore a signal inherited as SIG_IGN (nohup, background jobs).
+	for _, s := range []os.Signal{syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP} {
+		if !signal.Ignored(s) {
+			signal.Notify(sigs, s)
+		}
+	}
 
 	done := make(chan struct{})
 

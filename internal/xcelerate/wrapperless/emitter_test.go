@@ -21,7 +21,6 @@ import (
 
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/analytics/multiplatform"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/blobstats"
-	configcommon "github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/config/common"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/invocations"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/analytics"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/enrichment"
@@ -455,14 +454,12 @@ func TestEmitter_EmitEnriched_FiresRelationOnSuccess(t *testing.T) {
 	}, calls[0].Rel)
 }
 
-func TestEmitter_EmitEnriched_SkipsParentReportingWhenParentUnknown(t *testing.T) {
+func TestEmitter_EmitEnriched_SkipsRelationWhenParentUnknown(t *testing.T) {
 	relMock := &InvocationRelationPutterMock{}
-	statsMock := &ChildStatsWriterMock{}
 	putter := &recordingPutter{}
 	e := &wrapperless.Emitter{
 		Client:         putter,
 		RelationClient: relMock,
-		ChildStats:     statsMock,
 	}
 
 	e.EmitEnriched(newBucket(), wrapperless.HitStats{Rate: 0.5})
@@ -470,15 +467,12 @@ func TestEmitter_EmitEnriched_SkipsParentReportingWhenParentUnknown(t *testing.T
 
 	require.Len(t, putter.snapshot(), 1, "enriched PUT must still fire even without a parent")
 	assert.Empty(t, relMock.PutInvocationRelationCalls(), "no parent ⇒ no relation call")
-	assert.Empty(t, statsMock.WriteChildStatsCalls(), "no parent ⇒ no child stats entry")
 }
 
 func TestEmitter_EmitEnriched_SkipsRelationWhenClientNil(t *testing.T) {
 	putter := &recordingPutter{}
-	statsMock := &ChildStatsWriterMock{}
 	e := &wrapperless.Emitter{
-		Client:     putter,
-		ChildStats: statsMock,
+		Client: putter,
 	}
 
 	assert.NotPanics(t, func() {
@@ -487,42 +481,15 @@ func TestEmitter_EmitEnriched_SkipsRelationWhenClientNil(t *testing.T) {
 	}, "nil RelationClient must be silently skipped, not panic")
 
 	assert.Len(t, putter.snapshot(), 1, "enriched PUT must still fire when RelationClient is nil")
-	assert.Len(t, statsMock.WriteChildStatsCalls(), 1, "child stats do not depend on the relation client")
 }
 
-func TestEmitter_EmitEnriched_WritesChildStatsOnSuccess(t *testing.T) {
-	statsMock := &ChildStatsWriterMock{}
-	e := &wrapperless.Emitter{
-		Client:     &recordingPutter{},
-		ChildStats: statsMock,
-		Metadata:   configcommon.CacheConfigMetadata{BenchmarkPhase: "warmup"},
-	}
-
-	b := parentedBucket("parent-inv-id")
-	b.Success = false
-	hs := wrapperless.HitStats{Rate: 0.75, Hits: 3, Total: 4}
-	e.EmitEnriched(b, hs)
-
-	calls := statsMock.WriteChildStatsCalls()
-	require.Len(t, calls, 1)
-	assert.Equal(t, wrapperless.ChildStats{
-		ParentInvocationID: "parent-inv-id",
-		ChildInvocationID:  b.InvocationID,
-		HitStats:           hs,
-		BenchmarkPhase:     "warmup",
-		Failed:             true,
-	}, calls[0].Stats)
-}
-
-func TestEmitter_EmitEnriched_SkipsParentReportingWhenEnrichedPUTFails(t *testing.T) {
+func TestEmitter_EmitEnriched_SkipsRelationWhenEnrichedPUTFails(t *testing.T) {
 	relMock := &InvocationRelationPutterMock{}
-	statsMock := &ChildStatsWriterMock{}
 	dir := t.TempDir()
 	path := filepath.Join(dir, "pending-enriched.ndjson")
 	e := &wrapperless.Emitter{
 		Client:              failingPutter{},
 		RelationClient:      relMock,
-		ChildStats:          statsMock,
 		PendingEnrichedPath: path,
 	}
 
@@ -530,7 +497,6 @@ func TestEmitter_EmitEnriched_SkipsParentReportingWhenEnrichedPUTFails(t *testin
 	e.Stop()
 
 	assert.Empty(t, relMock.PutInvocationRelationCalls(), "a failed enriched PUT must not emit a relation")
-	assert.Empty(t, statsMock.WriteChildStatsCalls(), "a failed enriched PUT must not write child stats")
 
 	_, err := os.Stat(path)
 	assert.NoError(t, err, "failing enriched PUT must persist a pending row")
@@ -616,8 +582,9 @@ func TestEmitter_EmitEnriched_SlowRelationDoesNotBlockEmit(t *testing.T) {
 }
 
 // The drained row carries the parent it was persisted with, not the draining
-// emitter's state: the ledger may come from an earlier proxy or build.
-func TestEmitter_DrainPath_ReportsPersistedParent(t *testing.T) {
+// emitter's state: the ledger may come from an earlier proxy or build. Child
+// stats are not rewritten: the parent has aggregated long before a replay.
+func TestEmitter_DrainPath_RelatesPersistedParentWithoutChildStats(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "pending-enriched.ndjson")
 
@@ -625,7 +592,7 @@ func TestEmitter_DrainPath_ReportsPersistedParent(t *testing.T) {
 		Client:              &recordingPutter{fails: 10},
 		PendingEnrichedPath: path,
 	}
-	hs := wrapperless.HitStats{Rate: 0.5, Hits: 1, Total: 2}
+	hs := wrapperless.HitStats{Rate: 0.5}
 	seed.EmitEnriched(parentedBucket("persisted-parent"), hs)
 	seed.EmitEnriched(newBucket(), hs)
 
@@ -654,10 +621,7 @@ func TestEmitter_DrainPath_ReportsPersistedParent(t *testing.T) {
 	require.Len(t, rels, 1, "only the parented row reports to a parent")
 	assert.Equal(t, "persisted-parent", rels[0].Rel.ParentInvocationID)
 
-	stats := statsMock.WriteChildStatsCalls()
-	require.Len(t, stats, 1)
-	assert.Equal(t, "persisted-parent", stats[0].Stats.ParentInvocationID)
-	assert.Equal(t, hs, stats[0].Stats.HitStats, "hit counts must survive the ledger round-trip")
+	assert.Empty(t, statsMock.WriteChildStatsCalls())
 }
 
 func TestEmitter_StopInterruptsDrain(t *testing.T) {

@@ -33,7 +33,7 @@ type SessionClient interface {
 	SetSession(ctx context.Context, in *SetSessionRequest, opts ...grpc.CallOption) (*emptypb.Empty, error)
 	EndSession(ctx context.Context, in *EndSessionRequest, opts ...grpc.CallOption) (*emptypb.Empty, error)
 	GetSessionStats(ctx context.Context, in *emptypb.Empty, opts ...grpc.CallOption) (*GetSessionStatsResponse, error)
-	FlushSession(ctx context.Context, in *emptypb.Empty, opts ...grpc.CallOption) (*FlushSessionResponse, error)
+	FlushSession(ctx context.Context, in *FlushSessionRequest, opts ...grpc.CallOption) (*FlushSessionResponse, error)
 }
 
 type sessionClient struct {
@@ -74,7 +74,7 @@ func (c *sessionClient) GetSessionStats(ctx context.Context, in *emptypb.Empty, 
 	return out, nil
 }
 
-func (c *sessionClient) FlushSession(ctx context.Context, in *emptypb.Empty, opts ...grpc.CallOption) (*FlushSessionResponse, error) {
+func (c *sessionClient) FlushSession(ctx context.Context, in *FlushSessionRequest, opts ...grpc.CallOption) (*FlushSessionResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(FlushSessionResponse)
 	err := c.cc.Invoke(ctx, Session_FlushSession_FullMethodName, in, out, cOpts...)
@@ -91,7 +91,7 @@ type SessionServer interface {
 	SetSession(context.Context, *SetSessionRequest) (*emptypb.Empty, error)
 	EndSession(context.Context, *EndSessionRequest) (*emptypb.Empty, error)
 	GetSessionStats(context.Context, *emptypb.Empty) (*GetSessionStatsResponse, error)
-	FlushSession(context.Context, *emptypb.Empty) (*FlushSessionResponse, error)
+	FlushSession(context.Context, *FlushSessionRequest) (*FlushSessionResponse, error)
 	mustEmbedUnimplementedSessionServer()
 }
 
@@ -111,7 +111,7 @@ func (UnimplementedSessionServer) EndSession(context.Context, *EndSessionRequest
 func (UnimplementedSessionServer) GetSessionStats(context.Context, *emptypb.Empty) (*GetSessionStatsResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetSessionStats not implemented")
 }
-func (UnimplementedSessionServer) FlushSession(context.Context, *emptypb.Empty) (*FlushSessionResponse, error) {
+func (UnimplementedSessionServer) FlushSession(context.Context, *FlushSessionRequest) (*FlushSessionResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method FlushSession not implemented")
 }
 func (UnimplementedSessionServer) mustEmbedUnimplementedSessionServer() {}
@@ -190,7 +190,7 @@ func _Session_GetSessionStats_Handler(srv interface{}, ctx context.Context, dec 
 }
 
 func _Session_FlushSession_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(emptypb.Empty)
+	in := new(FlushSessionRequest)
 	if err := dec(in); err != nil {
 		return nil, err
 	}
@@ -202,7 +202,7 @@ func _Session_FlushSession_Handler(srv interface{}, ctx context.Context, dec fun
 		FullMethod: Session_FlushSession_FullMethodName,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(SessionServer).FlushSession(ctx, req.(*emptypb.Empty))
+		return srv.(SessionServer).FlushSession(ctx, req.(*FlushSessionRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }

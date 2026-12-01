@@ -14,6 +14,7 @@ import (
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/invocationparent"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/buildidentity"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/wrapperless"
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/proto/llvm/session"
 )
 
 func TestPeerParentInvocationID_ReadsXcodebuildAncestorEnv(t *testing.T) {
@@ -197,10 +198,17 @@ func TestInstallSidecar_WiresInvocationParents(t *testing.T) {
 
 type recordingWrapperlessPipeline struct {
 	parents []string
+	flushed []string
 }
 
 func (r *recordingWrapperlessPipeline) RegisterPeer(_ int, _ wrapperless.Ancestry, _ int64, parent string) {
 	r.parents = append(r.parents, parent)
+}
+
+func (r *recordingWrapperlessPipeline) FlushParent(_ context.Context, parent string) bool {
+	r.flushed = append(r.flushed, parent)
+
+	return true
 }
 
 func TestRegisterWrapperlessPeer_ForwardsParent(t *testing.T) {
@@ -215,4 +223,55 @@ func TestRegisterWrapperlessPeer_ForwardsParent(t *testing.T) {
 	h.registerWrapperlessPeer([]AncestryEntry{{PID: 100, Name: "xcodebuild", StartTimeMS: 1}})
 
 	assert.Equal(t, []string{"parent-of-xcodebuild"}, pipeline.parents)
+}
+
+func TestRegisterWrapperlessPeer_WrapperSessionLeavesBucketParentless(t *testing.T) {
+	pipeline := &recordingWrapperlessPipeline{}
+	h := &sidecarStatsHandler{
+		wrapperlessPipeline:           pipeline,
+		wrapperSessionActive:          func() bool { return true },
+		parentInvocationIDFromEntries: func([]AncestryEntry) string { return "rn-inv" },
+	}
+
+	h.registerWrapperlessPeer([]AncestryEntry{{PID: 100, Name: "xcodebuild", StartTimeMS: 1}})
+
+	assert.Equal(t, []string{""}, pipeline.parents)
+}
+
+func TestFlushSession_ParentRequestFlushesPipelineNotHook(t *testing.T) {
+	p := &Proxy{}
+	p.installSidecar(SidecarOptions{Dir: t.TempDir()})
+	t.Cleanup(func() { p.perConnFlushTimer.Stop() })
+	pipeline := &recordingWrapperlessPipeline{}
+	p.SetWrapperlessPipeline(pipeline)
+	hookCalled := false
+	p.FlushHook = func(_ context.Context) []string {
+		hookCalled = true
+
+		return []string{"swept"}
+	}
+
+	resp, err := p.FlushSession(context.Background(), &session.FlushSessionRequest{ParentInvocationId: "rn-inv"})
+	require.NoError(t, err)
+
+	assert.Equal(t, []string{"rn-inv"}, pipeline.flushed)
+	assert.False(t, hookCalled)
+	assert.True(t, resp.GetWrapperlessPipelineActive())
+	assert.Empty(t, resp.GetEmittedInvocationIds())
+}
+
+func TestFlushSession_ParentRequestWithoutPipelineSkipsHook(t *testing.T) {
+	p := &Proxy{}
+	hookCalled := false
+	p.FlushHook = func(_ context.Context) []string {
+		hookCalled = true
+
+		return nil
+	}
+
+	resp, err := p.FlushSession(context.Background(), &session.FlushSessionRequest{ParentInvocationId: "rn-inv"})
+	require.NoError(t, err)
+
+	assert.False(t, hookCalled)
+	assert.False(t, resp.GetWrapperlessPipelineActive())
 }

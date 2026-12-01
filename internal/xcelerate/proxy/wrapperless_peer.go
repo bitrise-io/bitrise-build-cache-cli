@@ -1,14 +1,16 @@
 package proxy
 
 import (
+	"context"
+
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/wrapperless"
 )
 
-// WrapperlessPipeline is the proxy's view of the opt-in single-ID pipeline:
-// only RegisterPeer is exercised from here (on TagConn). Full lifecycle lives
-// in cmd/xcode where the pipeline is constructed.
+// WrapperlessPipeline is the proxy's view of the opt-in single-ID pipeline.
+// Full lifecycle lives in cmd/xcode where the pipeline is constructed.
 type WrapperlessPipeline interface {
 	RegisterPeer(pid int, ancestry wrapperless.Ancestry, startTimeMS int64, parentInvocationID string)
+	FlushParent(ctx context.Context, parentInvocationID string) bool
 }
 
 // SetWrapperlessPipeline wires the opt-in pipeline into the sidecar stats
@@ -54,8 +56,9 @@ func (h *sidecarStatsHandler) registerWrapperlessPeer(entries []AncestryEntry) {
 		return
 	}
 
+	// A wrapped build reports to its parent itself; stamping the bucket too would count it twice.
 	var parent string
-	if h.parentInvocationIDFromEntries != nil {
+	if h.parentInvocationIDFromEntries != nil && (h.wrapperSessionActive == nil || !h.wrapperSessionActive()) {
 		parent = h.parentInvocationIDFromEntries(entries)
 	}
 
