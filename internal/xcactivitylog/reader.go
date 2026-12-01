@@ -1,10 +1,6 @@
 // Package xcactivitylog extracts the compile-cache hit rate from Xcode's
 // gzip-compressed `.xcactivitylog` files.
 //
-// The BuildOperationMetrics section attachment is the primary source; the
-// `N hits / M cacheable tasks` note is the fallback when no attachment yields
-// a non-zero total.
-//
 // Uses ReadAll rather than a line scanner because SLF payloads carry multi-MB
 // rows (file lists, signatures) that trip bufio.Scanner even with a bumped
 // buffer. Peak memory == decompressed size; logged as Debug past
@@ -26,7 +22,7 @@ import (
 )
 
 // Outcome tags how the read terminated; callers map it into their own
-// telemetry. The reader logs only via the optional logger.
+// telemetry.
 type Outcome int
 
 const (

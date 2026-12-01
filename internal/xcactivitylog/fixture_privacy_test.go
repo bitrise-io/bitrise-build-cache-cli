@@ -36,8 +36,9 @@ var (
 	}
 )
 
-// personalData returns what follows each user, temp-dir and team prefix unless it is an allowed placeholder,
-// and what follows each signing-certificate prefix, in the body and its decoded eyJ base64 runs.
+// personalData returns what follows each user, temp-dir or team prefix unless an allowed placeholder does,
+// and what follows each signing-certificate prefix; prefixes are matched plain and hex-encoded, in the body
+// and its decoded eyJ base64 runs.
 func personalData(body []byte) []string {
 	scanned := append([]byte{}, body...)
 	for _, run := range base64JSONRuns.FindAll(body, -1) {
