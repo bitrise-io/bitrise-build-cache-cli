@@ -4,10 +4,9 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
-	"strings"
 
 	"github.com/hashicorp/go-retryablehttp"
 )
@@ -18,12 +17,17 @@ const (
 	detailsSchemaVersion  = 1
 )
 
-// PutInvocationDetails gzips reportJSON in the versioned envelope.
-func (c *Client) PutInvocationDetails(ctx context.Context, invocationID string, reportJSON io.Reader) error {
+type detailsEnvelope struct {
+	SchemaVersion int             `json:"schemaVersion"`
+	Report        json.RawMessage `json:"report"`
+}
+
+// PutInvocationDetails gzips report in the versioned envelope.
+func (c *Client) PutInvocationDetails(ctx context.Context, invocationID string, report json.RawMessage) error {
 	requestURL := fmt.Sprintf("%s/invocations/%s/%s", c.baseURL, invocationID, invocationDetailsPath)
 	c.logger.Debugf("Sending invocation details to: %s", requestURL)
 
-	body, err := gzipDetailsEnvelope(reportJSON)
+	body, err := gzipDetailsEnvelope(report)
 	if err != nil {
 		return fmt.Errorf("encode invocation details: %w", err)
 	}
@@ -50,17 +54,16 @@ func (c *Client) PutInvocationDetails(ctx context.Context, invocationID string, 
 	return nil
 }
 
-func gzipDetailsEnvelope(reportJSON io.Reader) ([]byte, error) {
-	envelope := io.MultiReader(
-		strings.NewReader(fmt.Sprintf(`{"schemaVersion":%d,"report":`, detailsSchemaVersion)),
-		reportJSON,
-		strings.NewReader("}"),
-	)
+func gzipDetailsEnvelope(report json.RawMessage) ([]byte, error) {
+	envelope, err := json.Marshal(detailsEnvelope{SchemaVersion: detailsSchemaVersion, Report: report})
+	if err != nil {
+		return nil, fmt.Errorf("marshal: %w", err)
+	}
 
 	var buf bytes.Buffer
 	zw := gzip.NewWriter(&buf)
 
-	if _, err := io.Copy(zw, envelope); err != nil {
+	if _, err := zw.Write(envelope); err != nil {
 		return nil, fmt.Errorf("gzip: %w", err)
 	}
 

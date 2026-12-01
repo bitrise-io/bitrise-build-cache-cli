@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"os"
 	"testing"
 	"time"
@@ -37,16 +36,11 @@ func uploadTestLogger() *utilsMocks.Logger {
 	return logger
 }
 
-// capturingPutter drains each reader it is handed, the way the real client does.
 func capturingPutter(err error) (*detailsPutterMock, *[]byte) {
 	var sent []byte
 	putter := &detailsPutterMock{
-		PutInvocationDetailsFunc: func(_ context.Context, _ string, reportJSON io.Reader) error {
-			b, readErr := io.ReadAll(reportJSON)
-			if readErr != nil {
-				return readErr
-			}
-			sent = b
+		PutInvocationDetailsFunc: func(_ context.Context, _ string, report json.RawMessage) error {
+			sent = report
 
 			return err
 		},
@@ -131,7 +125,7 @@ func TestUploader_UploadHasItsOwnDeadline(t *testing.T) {
 		uploadDeadline time.Time
 	)
 	putter := &detailsPutterMock{
-		PutInvocationDetailsFunc: func(ctx context.Context, _ string, _ io.Reader) error {
+		PutInvocationDetailsFunc: func(ctx context.Context, _ string, _ json.RawMessage) error {
 			uploadErr = ctx.Err()
 			uploadDeadline, _ = ctx.Deadline()
 
@@ -192,7 +186,7 @@ func TestUploader_StopBySkipsLaterUploads(t *testing.T) {
 func TestUploader_StopByCutsOffAnInFlightUpload(t *testing.T) {
 	started := make(chan struct{})
 	putter := &detailsPutterMock{
-		PutInvocationDetailsFunc: func(ctx context.Context, _ string, _ io.Reader) error {
+		PutInvocationDetailsFunc: func(ctx context.Context, _ string, _ json.RawMessage) error {
 			close(started)
 			<-ctx.Done()
 

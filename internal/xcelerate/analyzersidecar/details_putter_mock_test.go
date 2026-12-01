@@ -5,7 +5,7 @@ package analyzersidecar
 
 import (
 	"context"
-	"io"
+	"encoding/json"
 	"sync"
 )
 
@@ -19,7 +19,7 @@ var _ detailsPutter = &detailsPutterMock{}
 //
 //		// make and configure a mocked detailsPutter
 //		mockeddetailsPutter := &detailsPutterMock{
-//			PutInvocationDetailsFunc: func(ctx context.Context, invocationID string, reportJSON io.Reader) error {
+//			PutInvocationDetailsFunc: func(ctx context.Context, invocationID string, report json.RawMessage) error {
 //				panic("mock out the PutInvocationDetails method")
 //			},
 //		}
@@ -30,7 +30,7 @@ var _ detailsPutter = &detailsPutterMock{}
 //	}
 type detailsPutterMock struct {
 	// PutInvocationDetailsFunc mocks the PutInvocationDetails method.
-	PutInvocationDetailsFunc func(ctx context.Context, invocationID string, reportJSON io.Reader) error
+	PutInvocationDetailsFunc func(ctx context.Context, invocationID string, report json.RawMessage) error
 
 	// calls tracks calls to the methods.
 	calls struct {
@@ -40,23 +40,23 @@ type detailsPutterMock struct {
 			Ctx context.Context
 			// InvocationID is the invocationID argument value.
 			InvocationID string
-			// ReportJSON is the reportJSON argument value.
-			ReportJSON io.Reader
+			// Report is the report argument value.
+			Report json.RawMessage
 		}
 	}
 	lockPutInvocationDetails sync.RWMutex
 }
 
 // PutInvocationDetails calls PutInvocationDetailsFunc.
-func (mock *detailsPutterMock) PutInvocationDetails(ctx context.Context, invocationID string, reportJSON io.Reader) error {
+func (mock *detailsPutterMock) PutInvocationDetails(ctx context.Context, invocationID string, report json.RawMessage) error {
 	callInfo := struct {
 		Ctx          context.Context
 		InvocationID string
-		ReportJSON   io.Reader
+		Report       json.RawMessage
 	}{
 		Ctx:          ctx,
 		InvocationID: invocationID,
-		ReportJSON:   reportJSON,
+		Report:       report,
 	}
 	mock.lockPutInvocationDetails.Lock()
 	mock.calls.PutInvocationDetails = append(mock.calls.PutInvocationDetails, callInfo)
@@ -67,7 +67,7 @@ func (mock *detailsPutterMock) PutInvocationDetails(ctx context.Context, invocat
 		)
 		return errOut
 	}
-	return mock.PutInvocationDetailsFunc(ctx, invocationID, reportJSON)
+	return mock.PutInvocationDetailsFunc(ctx, invocationID, report)
 }
 
 // PutInvocationDetailsCalls gets all the calls that were made to PutInvocationDetails.
@@ -77,12 +77,12 @@ func (mock *detailsPutterMock) PutInvocationDetails(ctx context.Context, invocat
 func (mock *detailsPutterMock) PutInvocationDetailsCalls() []struct {
 	Ctx          context.Context
 	InvocationID string
-	ReportJSON   io.Reader
+	Report       json.RawMessage
 } {
 	var calls []struct {
 		Ctx          context.Context
 		InvocationID string
-		ReportJSON   io.Reader
+		Report       json.RawMessage
 	}
 	mock.lockPutInvocationDetails.RLock()
 	calls = mock.calls.PutInvocationDetails

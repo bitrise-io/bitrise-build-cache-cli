@@ -6,13 +6,11 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
-	"errors"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
-	"testing/iotest"
 
 	"github.com/bitrise-io/go-utils/v2/log"
 	"github.com/stretchr/testify/assert"
@@ -59,7 +57,7 @@ func TestClient_PutInvocationDetails_SendsGzippedVersionedEnvelope(t *testing.T)
 	client, err := analytics.NewClient(srv.URL, func() string { return "tok" }, log.NewLogger())
 	require.NoError(t, err)
 
-	require.NoError(t, client.PutInvocationDetails(context.Background(), "inv-1", strings.NewReader(`{"build":{"title":"App"}}`)))
+	require.NoError(t, client.PutInvocationDetails(context.Background(), "inv-1", json.RawMessage(`{"build":{"title":"App"}}`)))
 
 	require.Len(t, *reqs, 1)
 	got := (*reqs)[0]
@@ -77,22 +75,19 @@ func TestClient_PutInvocationDetails_RetryReplaysTheSameBody(t *testing.T) {
 	client, err := analytics.NewClient(srv.URL, nil, log.NewLogger())
 	require.NoError(t, err)
 
-	require.NoError(t, client.PutInvocationDetails(context.Background(), "inv-1", strings.NewReader(`{}`)))
+	require.NoError(t, client.PutInvocationDetails(context.Background(), "inv-1", json.RawMessage(`{}`)))
 
 	require.Len(t, *reqs, 2)
 	assert.Equal(t, (*reqs)[0].body, (*reqs)[1].body)
 	assert.Equal(t, `{"schemaVersion":1,"report":{}}`, string(gunzip(t, (*reqs)[1].body)))
 }
 
-func TestClient_PutInvocationDetails_ReaderErrorSendsNothing(t *testing.T) {
+func TestClient_PutInvocationDetails_InvalidReportSendsNothing(t *testing.T) {
 	srv, reqs := newDetailsServer(t, http.StatusOK)
 	client, err := analytics.NewClient(srv.URL, nil, log.NewLogger())
 	require.NoError(t, err)
 
-	readErr := errors.New("sidecar truncated")
-	err = client.PutInvocationDetails(context.Background(), "inv-1", iotest.ErrReader(readErr))
-
-	require.ErrorIs(t, err, readErr)
+	require.Error(t, client.PutInvocationDetails(context.Background(), "inv-1", json.RawMessage(`{"truncated":`)))
 	assert.Empty(t, *reqs)
 }
 
@@ -101,7 +96,7 @@ func TestClient_PutInvocationDetails_Non2xxIsError(t *testing.T) {
 	client, err := analytics.NewClient(srv.URL, nil, log.NewLogger())
 	require.NoError(t, err)
 
-	err = client.PutInvocationDetails(context.Background(), "inv-1", strings.NewReader(`{}`))
+	err = client.PutInvocationDetails(context.Background(), "inv-1", json.RawMessage(`{}`))
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "HTTP 404")
 }
@@ -114,6 +109,6 @@ func TestClient_PutInvocationDetails_HonorsCanceledContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	require.Error(t, client.PutInvocationDetails(ctx, "inv-1", strings.NewReader(`{}`)))
+	require.Error(t, client.PutInvocationDetails(ctx, "inv-1", json.RawMessage(`{}`)))
 	assert.Empty(t, *reqs)
 }

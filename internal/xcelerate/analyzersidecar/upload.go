@@ -1,11 +1,9 @@
 package analyzersidecar
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"sync"
 	"time"
 
@@ -20,7 +18,7 @@ const detailsUploadTimeout = 20 * time.Second
 //go:generate moq -stub -out details_putter_mock_test.go -pkg analyzersidecar . detailsPutter
 
 type detailsPutter interface {
-	PutInvocationDetails(ctx context.Context, invocationID string, reportJSON io.Reader) error
+	PutInvocationDetails(ctx context.Context, invocationID string, report json.RawMessage) error
 }
 
 type redactor interface {
@@ -116,5 +114,5 @@ func (u *Uploader) put(ctx context.Context, invocationID string, rep buildanalyz
 	}
 
 	//nolint:wrapcheck // the caller logs it as an upload failure
-	return u.Client.PutInvocationDetails(ctx, invocationID, bytes.NewReader(body))
+	return u.Client.PutInvocationDetails(ctx, invocationID, body)
 }
