@@ -23,13 +23,13 @@ type buildOperationMetrics struct {
 // sumBuildOperationMetrics sums the cache counters of every SLF carrier shaped
 // `<len>"<identifier><int>#<int>#<N>*<N-byte JSON>`, skipping any occurrence
 // whose framing or JSON does not hold.
-func sumBuildOperationMetrics(body []byte) (int, int) {
-	var hits, total int
+func sumBuildOperationMetrics(body []byte) (int, int, int) {
+	var hits, total, carriers int
 
 	for pos := 0; ; {
 		idx := bytes.Index(body[pos:], buildOperationMetricsHeader)
 		if idx < 0 {
-			return hits, total
+			return hits, total, carriers
 		}
 
 		start := pos + idx
@@ -49,6 +49,7 @@ func sumBuildOperationMetrics(body []byte) (int, int) {
 			continue
 		}
 
+		carriers++
 		c := m.Counters
 		hits += c.ClangCacheHits + c.SwiftCacheHits
 		total += c.ClangCacheHits + c.SwiftCacheHits + c.ClangCacheMisses + c.SwiftCacheMisses

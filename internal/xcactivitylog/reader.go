@@ -25,8 +25,8 @@ import (
 	"github.com/bitrise-io/go-utils/v2/log"
 )
 
-// Outcome tags how the read terminated. The reader never logs — callers map
-// outcomes into their own telemetry.
+// Outcome tags how the read terminated; callers map it into their own
+// telemetry. The reader logs only via the optional logger.
 type Outcome int
 
 const (
@@ -75,8 +75,8 @@ func ReadCompilationCacheMetrics(path string) (Metrics, error) {
 	return readMetrics(path, nil)
 }
 
-// ReadCompilationCacheMetricsWithLogger adds the >20MB Debug telemetry. Nil
-// logger disables it.
+// ReadCompilationCacheMetricsWithLogger adds Debug telemetry (large body,
+// metrics source). Nil logger disables it.
 func ReadCompilationCacheMetricsWithLogger(path string, logger log.Logger) (Metrics, error) {
 	return readMetrics(path, logger)
 }
@@ -131,9 +131,9 @@ func metricsFromBody(body []byte, path string, logger log.Logger) Metrics {
 		hash = string(m[1])
 	}
 
-	if h, tot := sumBuildOperationMetrics(body); tot > 0 {
+	if h, tot, carriers := sumBuildOperationMetrics(body); tot > 0 {
 		if logger != nil {
-			logger.Debugf("xcactivitylog: cache metrics from BuildOperationMetrics attachment at %s", path)
+			logger.Debugf("xcactivitylog: cache metrics from %d BuildOperationMetrics attachment(s) at %s", carriers, path)
 		}
 
 		return okMetrics(h, tot, hash)
@@ -163,7 +163,7 @@ func okMetrics(hits, total int, hash string) Metrics {
 }
 
 // ReadHitRateFromManifest resolves the sibling log path from manifestPath +
-// logFileName, reads CompilationCacheMetrics, and logs non-OK outcomes via
+// logFileName, reads the compile-cache metrics, and logs non-OK outcomes via
 // logger (debug for missing/empty, warn for unparsed with size hint, warn for
 // read errors). Returns 0 rate + empty hash on any non-OK outcome. Empty
 // inputs short-circuit as OutcomeFileMissing without reading.
@@ -204,7 +204,7 @@ func ReadMetricsFromManifest(manifestPath, logFileName string, logger log.Logger
 			if st, statErr := os.Stat(logPath); statErr == nil {
 				size = st.Size()
 			}
-			logger.Warnf("xcactivitylog unparsed at %s (size=%d): no BuildOperationMetrics attachment or cacheable-tasks note", logPath, size)
+			logger.Warnf("xcactivitylog unparsed at %s (size=%d): no cacheable-task counts (BuildOperationMetrics attachment / cacheable-tasks note)", logPath, size)
 		}
 	}
 

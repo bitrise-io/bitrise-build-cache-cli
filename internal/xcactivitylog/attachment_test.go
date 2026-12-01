@@ -37,11 +37,13 @@ func TestReadCompilationCacheMetrics_Attachment(t *testing.T) {
 		wantOutcome xcactivitylog.Outcome
 		wantHits    int
 		wantTotal   int
+		wantDebug   string
 	}{
 		{
 			name:        "only hits",
 			body:        `SLF013#` + carrier(`{"counters":{"swiftCacheHits":65}}`) + `0#1@`,
 			wantOutcome: xcactivitylog.OutcomeOK, wantHits: 65, wantTotal: 65,
+			wantDebug: "from 1 BuildOperationMetrics attachment(s)",
 		},
 		{
 			name:        "only misses",
@@ -63,6 +65,7 @@ func TestReadCompilationCacheMetrics_Attachment(t *testing.T) {
 			body: carrier(`{"counters":{"swiftCacheHits":2,"swiftCacheMisses":1}}`) + `0#1@noise` +
 				carrier(`{"counters":{"clangCacheHits":1,"clangCacheMisses":2}}`),
 			wantOutcome: xcactivitylog.OutcomeOK, wantHits: 3, wantTotal: 6,
+			wantDebug: "from 2 BuildOperationMetrics attachment(s)",
 		},
 		{
 			name:        "attachment wins over a disagreeing note",
@@ -114,17 +117,25 @@ func TestReadCompilationCacheMetrics_Attachment(t *testing.T) {
 			body:        fmt.Sprintf(`63"%s1#0#`, metricsIdentifier),
 			wantOutcome: xcactivitylog.OutcomeUnparsed,
 		},
+		{
+			name:        "int truncated at end of body ignored",
+			body:        fmt.Sprintf(`63"%s1#0#33`, metricsIdentifier),
+			wantOutcome: xcactivitylog.OutcomeUnparsed,
+		},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			buf := &bytes.Buffer{}
+			logger := log.NewLogger(log.WithOutput(buf), log.WithDebugLog(true))
 			path := writeGzipped(t, t.TempDir(), "a.xcactivitylog", []byte(tc.body))
 
-			m, err := xcactivitylog.ReadCompilationCacheMetrics(path)
+			m, err := xcactivitylog.ReadCompilationCacheMetricsWithLogger(path, logger)
 			require.NoError(t, err)
 			assert.Equal(t, tc.wantOutcome, m.Outcome)
 			assert.Equal(t, tc.wantHits, m.Hits)
 			assert.Equal(t, tc.wantTotal, m.Total)
+			assert.Contains(t, buf.String(), tc.wantDebug)
 		})
 	}
 }
@@ -146,8 +157,8 @@ func TestReadCompilationCacheMetrics_RealFixtureParity(t *testing.T) {
 		from, to  string
 		wantDebug string
 	}{
-		{name: "both sources", wantDebug: "BuildOperationMetrics attachment"},
-		{name: "note scrubbed", from: "cacheable", to: "cachexxxx", wantDebug: "BuildOperationMetrics attachment"},
+		{name: "both sources", wantDebug: "from 1 BuildOperationMetrics attachment(s)"},
+		{name: "note scrubbed", from: "cacheable", to: "cachexxxx", wantDebug: "from 1 BuildOperationMetrics attachment(s)"},
 		{name: "attachment scrubbed", from: "BuildOperationMetrics", to: "BuildOperationMetricz", wantDebug: "diagnostic note fallback"},
 	}
 
@@ -190,7 +201,7 @@ func TestReadMetricsFromManifest_AttachmentOnly(t *testing.T) {
 	assert.Equal(t, 6, m.Hits)
 	assert.Equal(t, 8, m.Total)
 	assert.InDelta(t, float32(0.75), m.HitRate, 0.001)
-	assert.NotContains(t, buf.String(), "[WARN]")
+	assert.Empty(t, buf.String())
 }
 
 func readFixture(t *testing.T, name string) []byte {

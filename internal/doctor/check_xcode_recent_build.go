@@ -107,7 +107,7 @@ func diagnoseXcodeRecentBuild(derivedDataRoots []string, now time.Time) Result {
 	case xcactivitylog.OutcomeEmpty:
 		return Result{State: StateOK, Detail: fmt.Sprintf("recent xcode build at %s (project %s): activity log empty", info.ModTime().UTC().Format(time.RFC3339), project)}
 	case xcactivitylog.OutcomeUnparsed:
-		return Result{State: StateOK, Detail: fmt.Sprintf("recent xcode build at %s (project %s): no compilation cache metrics (no BuildOperationMetrics attachment or cacheable-tasks note)", info.ModTime().UTC().Format(time.RFC3339), project)}
+		return Result{State: StateOK, Detail: fmt.Sprintf("recent xcode build at %s (project %s): no cacheable-task counts (BuildOperationMetrics attachment / cacheable-tasks note)", info.ModTime().UTC().Format(time.RFC3339), project)}
 	case xcactivitylog.OutcomeFileMissing, xcactivitylog.OutcomeReadError:
 		return Result{State: StateOK, Detail: fmt.Sprintf("recent xcode build at %s (project %s): activity log unreadable", info.ModTime().UTC().Format(time.RFC3339), project)}
 	default:

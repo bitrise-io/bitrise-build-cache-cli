@@ -202,7 +202,7 @@ func TestReadHitRateFromManifest_OK(t *testing.T) {
 	rate, outcome, _ := xcactivitylog.ReadHitRateFromManifest(manifestPath, "AAAA.xcactivitylog", logger)
 	assert.Equal(t, xcactivitylog.OutcomeOK, outcome)
 	assert.InDelta(t, float32(0.7), rate, 0.001)
-	assert.NotContains(t, buf.String(), "[WARN]")
+	assert.Empty(t, buf.String())
 }
 
 func TestReadHitRateFromManifest_FileMissing_Debug(t *testing.T) {
@@ -215,7 +215,7 @@ func TestReadHitRateFromManifest_FileMissing_Debug(t *testing.T) {
 	rate, outcome, _ := xcactivitylog.ReadHitRateFromManifest(manifestPath, "AAAA.xcactivitylog", logger)
 	assert.Equal(t, xcactivitylog.OutcomeFileMissing, outcome)
 	assert.Zero(t, rate)
-	assert.NotContains(t, buf.String(), "[WARN]")
+	assert.Empty(t, buf.String())
 }
 
 func TestReadHitRateFromManifest_Empty_Debug(t *testing.T) {
@@ -228,7 +228,7 @@ func TestReadHitRateFromManifest_Empty_Debug(t *testing.T) {
 	rate, outcome, _ := xcactivitylog.ReadHitRateFromManifest(manifestPath, "AAAA.xcactivitylog", logger)
 	assert.Equal(t, xcactivitylog.OutcomeEmpty, outcome)
 	assert.Zero(t, rate)
-	assert.NotContains(t, buf.String(), "[WARN]")
+	assert.Empty(t, buf.String())
 }
 
 func TestReadHitRateFromManifest_Unparsed_Warn(t *testing.T) {
