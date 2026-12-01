@@ -30,7 +30,6 @@ type Uploader struct {
 	Client detailsPutter
 	// Enabled is asked before every upload; nil means off.
 	Enabled func() bool
-	// Redactor, if nil, is keyValueRedactor.
 	Redactor redactor
 	Logger   log.Logger
 
@@ -69,7 +68,19 @@ func (u *Uploader) stopContext() context.Context {
 }
 
 func (u *Uploader) Upload(ctx context.Context, invocationID string, rep buildanalyzer.Report) {
+	u.upload(ctx, invocationID, rep, false)
+}
+
+func (u *Uploader) upload(ctx context.Context, invocationID string, rep buildanalyzer.Report, invocationUnsaved bool) {
 	if u.Enabled == nil || !u.Enabled() {
+		return
+	}
+
+	if invocationUnsaved {
+		if u.Logger != nil {
+			u.Logger.Debugf("Invocation details upload skipped id=%s (invocation not saved)", invocationID)
+		}
+
 		return
 	}
 

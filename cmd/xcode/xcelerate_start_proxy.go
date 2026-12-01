@@ -363,12 +363,7 @@ func newAnalyticsBundle(
 // liveDetailsUploadGate re-reads the config on every call so activate's --details-upload reaches a running proxy.
 func liveDetailsUploadGate(envs map[string]string, logger log.Logger) func() bool {
 	return func() bool {
-		config, err := xcelerate.ReadConfig(utils.DefaultOsProxy{}, utils.DefaultDecoderFactory{}, envs)
-		if err != nil {
-			logger.Warnf("Invocation details upload: %v", err)
-		}
-
-		return xcelerate.ResolveDetailsUpload(config, envs, logger)
+		return xcelerate.ResolveDetailsUploadFromFile(utils.DefaultOsProxy{}, utils.DefaultDecoderFactory{}, envs, logger)
 	}
 }
 

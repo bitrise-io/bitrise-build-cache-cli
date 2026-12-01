@@ -30,6 +30,7 @@ func uploadOn() bool { return true }
 
 func uploadTestLogger() *utilsMocks.Logger {
 	logger := &utilsMocks.Logger{}
+	logger.On("Debugf", mock.Anything, mock.Anything).Return()
 	logger.On("Infof", mock.Anything, mock.Anything).Return()
 	logger.On("Warnf", mock.Anything, mock.Anything, mock.Anything).Return()
 
@@ -159,15 +160,25 @@ func TestProducer_SidecarFailureStillUploads(t *testing.T) {
 }
 
 func TestProducer_SkipUploadStillWritesTheSidecar(t *testing.T) {
-	producer, p := newTestProducer(t, reportRunFn(uploadTestReport()))
-	putter, _ := capturingPutter(nil)
-	producer.Uploader = NewUploader(putter, uploadOn, nil, uploadTestLogger())
-	logs := writeLogs(t, t.TempDir(), "only.xcactivitylog")
+	for name, gate := range map[string]bool{"gate on": true, "gate off": false} {
+		t.Run(name, func(t *testing.T) {
+			producer, p := newTestProducer(t, reportRunFn(uploadTestReport()))
+			putter, _ := capturingPutter(nil)
+			logger := uploadTestLogger()
+			producer.Uploader = NewUploader(putter, func() bool { return gate }, nil, logger)
+			logs := writeLogs(t, t.TempDir(), "only.xcactivitylog")
 
-	spawnAndWait(t, producer, Job{InvocationID: "inv-1", LogPath: logs[0], SkipUpload: true})
+			spawnAndWait(t, producer, Job{InvocationID: "inv-1", LogPath: logs[0], SkipUpload: true})
 
-	assert.Equal(t, "Build Foo", readSidecar(t, p, "inv-1").Build.Title)
-	assert.Empty(t, putter.PutInvocationDetailsCalls())
+			assert.Equal(t, "Build Foo", readSidecar(t, p, "inv-1").Build.Title)
+			assert.Empty(t, putter.PutInvocationDetailsCalls())
+			if gate {
+				logger.AssertCalled(t, "Debugf", "Invocation details upload skipped id=%s (invocation not saved)", "inv-1")
+			} else {
+				logger.AssertNotCalled(t, "Debugf", mock.Anything, mock.Anything)
+			}
+		})
+	}
 }
 
 func TestUploader_StopBySkipsLaterUploads(t *testing.T) {

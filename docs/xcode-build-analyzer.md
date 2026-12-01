@@ -230,7 +230,7 @@ are cut off with a Warn, and ones that would start later are skipped
 with an Info line. Analysis still running at the deadline is dropped
 with only a Debug line, so details for the last build a proxy enriches
 during shutdown (wrapperless, or Xcode IDE) can be lost. The wrapper
-flow is unaffected: `xcodebuild` uploads before it exits.
+flow is not bound by this: `xcodebuild` holds its exit for up to 30 s.
 
 ## Execution reasons — how we classify
 

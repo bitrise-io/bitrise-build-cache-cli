@@ -45,7 +45,6 @@ type Job struct {
 // sidecar. Spawn and Wait are safe on a nil Producer.
 type Producer struct {
 	Writer *Writer
-	// Uploader, when set, also uploads each Report.
 	Uploader *Uploader
 	Logger   log.Logger
 
@@ -183,17 +182,9 @@ func (p *Producer) run(job Job) {
 		p.debugf("Analyzer sidecar: write failed: %v", err)
 	}
 
-	if p.Uploader == nil {
-		return
+	if p.Uploader != nil {
+		p.Uploader.upload(ctx, job.InvocationID, report, job.SkipUpload)
 	}
-
-	if job.SkipUpload {
-		p.debugf("Invocation details upload skipped id=%s (invocation not saved)", job.InvocationID)
-
-		return
-	}
-
-	p.Uploader.Upload(ctx, job.InvocationID, report)
 }
 
 // logTarget is the log to analyze and the partial reasons for its Run.

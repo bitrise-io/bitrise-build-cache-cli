@@ -414,12 +414,12 @@ func Test_newAnalyticsBundle_masksDeclaredSecretValues(t *testing.T) {
 	assertSecretMasked(t, b.analyzerSidecars.Uploader)
 }
 
-func Test_liveDetailsUploadGate_warnsWhenTheConfigIsUnreadable(t *testing.T) {
+func Test_liveDetailsUploadGate_missingConfigIsOff(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	logger := newBundleTestLogger()
 
 	assert.False(t, liveDetailsUploadGate(map[string]string{}, logger)())
-	logger.AssertCalled(t, "Warnf", "Invocation details upload: %v", mock.Anything)
+	logger.AssertNotCalled(t, "Warnf", mock.Anything, mock.Anything)
 }
 
 func Test_newAnalyticsBundle_detailsUploadGateIsReadPerUpload(t *testing.T) {

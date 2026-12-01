@@ -4,6 +4,8 @@ package xcelerate_test
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"testing"
 
 	utilsMocks "github.com/bitrise-io/go-utils/v2/mocks"
@@ -12,6 +14,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/config/xcelerate"
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/utils"
+	internalMocks "github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/utils/mocks"
 )
 
 func TestResolveDetailsUpload(t *testing.T) {
@@ -63,3 +67,50 @@ func TestConfig_DetailsUploadJSON(t *testing.T) {
 func TestDefaultParams_DetailsUploadOptIn(t *testing.T) {
 	assert.False(t, xcelerate.DefaultParams().DetailsUploadEnabled)
 }
+
+func TestResolveDetailsUploadFromFile(t *testing.T) {
+	cases := []struct {
+		name     string
+		body     *string
+		envs     map[string]string
+		want     bool
+		wantWarn bool
+	}{
+		{name: "missing file", envs: map[string]string{}},
+		{name: "empty file, mid-rewrite", body: ptr(""), envs: map[string]string{}},
+		{name: "on", body: ptr(`{"detailsUploadEnabled":true,"authConfig":{}}`), envs: map[string]string{}, want: true},
+		{name: "off", body: ptr(`{"proxyVersion":"1"}`), envs: map[string]string{}},
+		{name: "corrupt", body: ptr(`{"detailsUploadEnabled":`), envs: map[string]string{}, wantWarn: true},
+		{name: "env wins without reading", body: ptr(`garbage`), envs: map[string]string{xcelerate.EnvDetailsUpload: "1"}, want: true},
+		{name: "env off wins", body: ptr(`{"detailsUploadEnabled":true}`), envs: map[string]string{xcelerate.EnvDetailsUpload: "false"}},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			osProxy := &internalMocks.OsProxyMock{
+				UserHomeDirFunc: func() (string, error) { return home, nil },
+				OpenFileFunc:    os.OpenFile,
+			}
+			if tc.body != nil {
+				path := xcelerate.PathFor(osProxy, "config.json")
+				require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+				require.NoError(t, os.WriteFile(path, []byte(*tc.body), 0o600))
+			}
+			logger := &utilsMocks.Logger{}
+			logger.On("Debugf", mock.Anything, mock.Anything).Return()
+			logger.On("Warnf", mock.Anything, mock.Anything).Return()
+
+			got := xcelerate.ResolveDetailsUploadFromFile(osProxy, utils.DefaultDecoderFactory{}, tc.envs, logger)
+
+			assert.Equal(t, tc.want, got)
+			if tc.wantWarn {
+				logger.AssertCalled(t, "Warnf", "Invocation details upload off, config unreadable: %v", mock.Anything)
+			} else {
+				logger.AssertNotCalled(t, "Warnf", mock.Anything, mock.Anything)
+			}
+		})
+	}
+}
+
+func ptr(s string) *string { return &s }
