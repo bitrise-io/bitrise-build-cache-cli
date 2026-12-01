@@ -14,14 +14,12 @@ import (
 	"time"
 
 	_ "modernc.org/sqlite" // pure-Go sqlite driver registration
+
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/paths"
 )
 
-// EnvSnapshotRoot overrides DefaultSnapshotRoot when set — used by tests and
-// opt-in operator overrides so multiple CLIs can share one snapshot history.
+// EnvSnapshotRoot overrides the snapshot store root.
 const EnvSnapshotRoot = "BITRISE_BUILD_ANALYZER_SNAPSHOT_ROOT"
-
-// snapshotsRelative is the per-user snapshot root rooted at $HOME.
-const snapshotsRelative = ".local/state/xcelerate/build-analyzer/snapshots"
 
 // maxSnapshotsPerBuild caps the retained snapshots per build-hex directory.
 // Older-than-tenth snapshots are pruned on every SnapshotBuildDB — the signal
@@ -38,22 +36,19 @@ type SnapshotMeta struct {
 	Timestamp time.Time
 }
 
-// DefaultSnapshotRoot returns the on-disk root for build-analyzer snapshots.
-// The env override wins so operator / test harness can redirect the store
-// without a flag flood on every consumer.
-func DefaultSnapshotRoot() string {
-	if v := os.Getenv(EnvSnapshotRoot); v != "" {
-		return v
+// ResolveSnapshotRoot returns the snapshot store root: override → EnvSnapshotRoot
+// → p.BuildAnalyzerSnapshotsDir(). Empty when p has no home.
+func ResolveSnapshotRoot(override string, envs map[string]string, p paths.Paths) string {
+	switch {
+	case override != "":
+		return override
+	case envs[EnvSnapshotRoot] != "":
+		return envs[EnvSnapshotRoot]
+	case p.Home == "":
+		return ""
 	}
 
-	home, err := os.UserHomeDir()
-	if err != nil {
-		// Fall back to a tmpdir so the caller can still proceed — nothing in
-		// the snapshot flow is fatal if the root resolves oddly.
-		return filepath.Join(os.TempDir(), "bitrise-build-analyzer", "snapshots")
-	}
-
-	return filepath.Join(home, snapshotsRelative)
+	return p.BuildAnalyzerSnapshotsDir()
 }
 
 // SnapshotBuildDB copies the live build.db under derivedData into storeRoot,

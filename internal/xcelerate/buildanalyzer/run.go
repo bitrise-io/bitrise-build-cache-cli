@@ -21,7 +21,7 @@ type RunOptions struct {
 	// ExplicitBuildDB short-circuits LocateBuildDB (and snapshot pick) when
 	// non-empty, and is classified against even on a partial Report.
 	ExplicitBuildDB string
-	// SnapshotStoreRoot overrides DefaultSnapshotRoot. Empty = default.
+	// SnapshotStoreRoot is where build.db snapshots are looked up; empty skips them.
 	SnapshotStoreRoot string
 	// DisableSnapshot forces the live-DB path even when a matching snapshot
 	// exists (debugging switch; mirrors `xcode analyze --no-snapshot`).
@@ -188,7 +188,7 @@ func classifyStage(ctx context.Context, report *Report, derivedData string, opts
 // DB. Otherwise a snapshot taken after the log wins over the live DB, and the
 // newest one taken before it is the prior.
 func pickClassifySources(report *Report, livePath string, opts RunOptions, derivedData string) (string, string) {
-	if opts.ExplicitBuildDB != "" || opts.DisableSnapshot || derivedData == "" {
+	if opts.ExplicitBuildDB != "" || opts.DisableSnapshot || opts.SnapshotStoreRoot == "" || derivedData == "" {
 		return livePath, ""
 	}
 
@@ -197,12 +197,7 @@ func pickClassifySources(report *Report, livePath string, opts RunOptions, deriv
 		return livePath, ""
 	}
 
-	storeRoot := opts.SnapshotStoreRoot
-	if storeRoot == "" {
-		storeRoot = DefaultSnapshotRoot()
-	}
-
-	current, prior, ok := PickSnapshotForLog(storeRoot, buildHex, report.Build.FinishedAt)
+	current, prior, ok := PickSnapshotForLog(opts.SnapshotStoreRoot, buildHex, report.Build.FinishedAt)
 	if !ok {
 		return livePath, ""
 	}

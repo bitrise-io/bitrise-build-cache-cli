@@ -65,6 +65,9 @@ const (
 	// xcelerateStateRelative is the per-user xcelerate state root.
 	xcelerateStateRelative = ".local/state/xcelerate"
 
+	// buildAnalyzerSnapshotsSubdir holds build.db snapshots under XcelerateStateDir.
+	buildAnalyzerSnapshotsSubdir = "build-analyzer/snapshots"
+
 	// xcelerateLogsSubdir is the per-user xcelerate log dir under XcelerateStateDir.
 	xcelerateLogsSubdir = "logs"
 
@@ -367,6 +370,11 @@ func (p Paths) CcacheSocketPath(tempDir string) string {
 // XcelerateStateDir returns ~/.local/state/xcelerate.
 func (p Paths) XcelerateStateDir() string {
 	return filepath.Join(p.Home, xcelerateStateRelative)
+}
+
+// BuildAnalyzerSnapshotsDir returns ~/.local/state/xcelerate/build-analyzer/snapshots.
+func (p Paths) BuildAnalyzerSnapshotsDir() string {
+	return filepath.Join(p.XcelerateStateDir(), buildAnalyzerSnapshotsSubdir)
 }
 
 // XcelerateLogDir returns ~/.local/state/xcelerate/logs.

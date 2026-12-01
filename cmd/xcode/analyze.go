@@ -9,6 +9,8 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/paths"
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/utils"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/buildanalyzer"
 )
 
@@ -68,7 +70,7 @@ func runAnalyze(ctx context.Context, out, stderr io.Writer) error {
 		DerivedDataPath:   analyzeFlagDerivedData,
 		ExplicitManifest:  analyzeFlagManifest,
 		ExplicitBuildDB:   analyzeFlagBuildDB,
-		SnapshotStoreRoot: analyzeFlagSnapshotRoot,
+		SnapshotStoreRoot: resolveSnapshotRoot(analyzeFlagSnapshotRoot),
 		DisableSnapshot:   analyzeFlagNoSnapshot,
 	})
 	if err != nil {
@@ -92,6 +94,13 @@ func runAnalyze(ctx context.Context, out, stderr io.Writer) error {
 	default:
 		return fmt.Errorf("unknown --output %q (want json|pretty|dot)", analyzeFlagOutput)
 	}
+}
+
+// resolveSnapshotRoot is empty, skipping snapshots, when neither is set and the home dir is unknown.
+func resolveSnapshotRoot(flag string) string {
+	p, _ := paths.Default()
+
+	return buildanalyzer.ResolveSnapshotRoot(flag, utils.AllEnvs(), p)
 }
 
 // writeAnalyzeWarnings prefixes each non-fatal stage warning with `analyze:`

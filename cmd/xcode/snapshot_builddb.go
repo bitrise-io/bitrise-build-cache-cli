@@ -53,9 +53,9 @@ func runSnapshotBuildDB(out, stderr io.Writer) error {
 		return fmt.Errorf("--derived-data is required")
 	}
 
-	storeRoot := snapshotBuildDBFlagSnapshotRoot
+	storeRoot := resolveSnapshotRoot(snapshotBuildDBFlagSnapshotRoot)
 	if storeRoot == "" {
-		storeRoot = buildanalyzer.DefaultSnapshotRoot()
+		return fmt.Errorf("no home dir to hold snapshots; pass --snapshot-root")
 	}
 
 	path, err := buildanalyzer.SnapshotBuildDB(snapshotBuildDBFlagDerivedData, storeRoot)

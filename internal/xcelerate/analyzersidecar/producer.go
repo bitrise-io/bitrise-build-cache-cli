@@ -12,6 +12,7 @@ import (
 	"github.com/bitrise-io/go-utils/v2/log"
 
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/paths"
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/utils"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/buildanalyzer"
 )
 
@@ -165,11 +166,12 @@ func (p *Producer) run(job Job) {
 	}
 
 	report, warnings, err := runFn(ctx, target.path, buildanalyzer.RunOptions{
-		DerivedDataPath: job.DerivedData,
-		Scheme:          job.Scheme,
-		Command:         job.Command,
-		Partial:         target.partial,
-		FallbackPartial: target.fallbackPartial,
+		DerivedDataPath:   job.DerivedData,
+		SnapshotStoreRoot: p.snapshotRoot(),
+		Scheme:            job.Scheme,
+		Command:           job.Command,
+		Partial:           target.partial,
+		FallbackPartial:   target.fallbackPartial,
 	})
 	if err != nil {
 		p.debugf("Analyzer sidecar id=%s: analyze failed: %s", job.InvocationID, describe(err))
@@ -283,6 +285,14 @@ func modifiedAfter(path string, t time.Time) bool {
 	info, err := os.Stat(path)
 
 	return err == nil && info.ModTime().After(t)
+}
+
+func (p *Producer) snapshotRoot() string {
+	if p.Writer == nil {
+		return ""
+	}
+
+	return buildanalyzer.ResolveSnapshotRoot("", utils.AllEnvs(), p.Writer.Paths)
 }
 
 func (p *Producer) debugf(format string, args ...any) {

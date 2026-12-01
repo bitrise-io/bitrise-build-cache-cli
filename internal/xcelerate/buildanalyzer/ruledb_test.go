@@ -184,7 +184,6 @@ CREATE TABLE rule_results (key_id INTEGER PRIMARY KEY, value BLOB, signature INT
 	return path
 }
 
-
 // TestReadBuildDB_ReadsUncheckpointedWAL: a writer still holding the DB keeps
 // its commits in build.db-wal, which an immutable open would not see.
 func TestReadBuildDB_ReadsUncheckpointedWAL(t *testing.T) {

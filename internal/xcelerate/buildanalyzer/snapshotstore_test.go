@@ -14,6 +14,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	_ "modernc.org/sqlite"
+
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/paths"
 )
 
 // openSeedDB is a thin wrapper around sql.Open for tests that need to seed a
@@ -155,10 +157,14 @@ func TestListSnapshots_MissingDirReturnsEmpty(t *testing.T) {
 	assert.Empty(t, list)
 }
 
-// TestDefaultSnapshotRoot_HonorsEnvOverride verifies the env var escape hatch.
-func TestDefaultSnapshotRoot_HonorsEnvOverride(t *testing.T) {
-	t.Setenv(EnvSnapshotRoot, "/custom/snap-root")
-	assert.Equal(t, "/custom/snap-root", DefaultSnapshotRoot())
+func TestResolveSnapshotRoot(t *testing.T) {
+	home := paths.FromHome("/home/u")
+	envs := map[string]string{EnvSnapshotRoot: "/env/root"}
+
+	assert.Equal(t, "/flag/root", ResolveSnapshotRoot("/flag/root", envs, home))
+	assert.Equal(t, "/env/root", ResolveSnapshotRoot("", envs, home))
+	assert.Equal(t, "/home/u/.local/state/xcelerate/build-analyzer/snapshots", ResolveSnapshotRoot("", nil, home))
+	assert.Empty(t, ResolveSnapshotRoot("", nil, paths.Paths{}))
 }
 
 // Private — test helpers.
