@@ -4,9 +4,12 @@ package xcactivitylog_test
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/hex"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -14,35 +17,59 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-const anonUser = "xcodeuser.anon"
-
-func foreignHomeDirs(body []byte) []string {
-	var found []string
-
-	for _, enc := range []func(string) string{
+//nolint:gochecknoglobals // read-only
+var (
+	allowedUsers   = []string{"xcodeuser.anon", "vagrant", "runner", "Shared"}
+	userPrefixes   = []string{"/Users/", `\/Users\/`, `USER\=`, `_OWNER\=`, `VERSION_INFO_BUILDER\=`}
+	tempDirPrefix  = "/var/folders/"
+	zeroedTempDir  = "00/000000000000000000000000000000"
+	base64JSONRuns = regexp.MustCompile(`eyJ[A-Za-z0-9+/]+={0,2}`)
+	encodings      = []func(string) string{
 		func(s string) string { return s },
 		func(s string) string { return strings.ToUpper(hex.EncodeToString([]byte(s))) },
 		func(s string) string { return hex.EncodeToString([]byte(s)) },
-	} {
-		prefix, want := []byte(enc("/Users/")), []byte(enc(anonUser))
+	}
+)
 
-		for rest := body; ; {
-			idx := bytes.Index(rest, prefix)
-			if idx < 0 {
-				break
-			}
+// personalData returns what follows every user/temp-dir prefix that is not an allowed placeholder.
+func personalData(body []byte) []string {
+	scanned := append([]byte{}, body...)
+	for _, run := range base64JSONRuns.FindAll(body, -1) {
+		decoded := make([]byte, base64.StdEncoding.DecodedLen(len(run)))
+		n, _ := base64.StdEncoding.Decode(decoded, run)
+		scanned = append(append(scanned, '\n'), decoded[:n]...)
+	}
 
-			rest = rest[idx+len(prefix):]
-			if !bytes.HasPrefix(rest, want) {
-				found = append(found, string(rest[:min(len(rest), len(want))]))
-			}
+	var found []string
+
+	for _, enc := range encodings {
+		for _, p := range userPrefixes {
+			found = append(found, unallowedAfter(scanned, enc(p), allowedUsers, enc)...)
 		}
+
+		found = append(found, unallowedAfter(scanned, enc(tempDirPrefix), []string{zeroedTempDir}, enc)...)
 	}
 
 	return found
 }
 
-func TestFixtures_NoForeignHomeDir(t *testing.T) {
+func unallowedAfter(body []byte, prefix string, allowed []string, enc func(string) string) []string {
+	var found []string
+
+	for rest := body; ; {
+		idx := bytes.Index(rest, []byte(prefix))
+		if idx < 0 {
+			return found
+		}
+
+		rest = rest[idx+len(prefix):]
+		if !slices.ContainsFunc(allowed, func(a string) bool { return bytes.HasPrefix(rest, []byte(enc(a))) }) {
+			found = append(found, prefix+string(rest[:min(len(rest), 32)]))
+		}
+	}
+}
+
+func TestFixtures_NoPersonalData(t *testing.T) {
 	entries, err := os.ReadDir("testdata")
 	require.NoError(t, err)
 
@@ -57,30 +84,45 @@ func TestFixtures_NoForeignHomeDir(t *testing.T) {
 				body = raw
 			}
 
-			assert.Empty(t, foreignHomeDirs(body))
+			assert.Empty(t, personalData(body))
 		})
 	}
 }
 
-func TestForeignHomeDirs(t *testing.T) {
+func TestPersonalData(t *testing.T) {
 	hexU := func(s string) string { return strings.ToUpper(hex.EncodeToString([]byte(s))) }
+	b64 := func(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) }
 
 	cases := []struct {
 		name string
 		body string
 		want int
 	}{
-		{name: "anonymised plain", body: "/Users/" + anonUser + "/x", want: 0},
-		{name: "anonymised hex", body: hexU("/Users/"+anonUser+"/x") + hex.EncodeToString([]byte("/Users/"+anonUser)), want: 0},
+		{name: "anonymised plain", body: "/Users/xcodeuser.anon/x", want: 0},
+		{name: "anonymised hex", body: hexU("/Users/xcodeuser.anon/x") + hex.EncodeToString([]byte("/Users/xcodeuser.anon")), want: 0},
+		{name: "CI homes", body: "/Users/vagrant/x /Users/runner/x /Users/Shared/x", want: 0},
 		{name: "plain leak", body: "/Users/someone/x", want: 1},
 		{name: "upper hex leak", body: "ab" + hexU("/Users/someone.else/x"), want: 1},
 		{name: "lower hex leak", body: hex.EncodeToString([]byte("/Users/someone.else/x")), want: 1},
 		{name: "leak at end of body", body: "/Users/", want: 1},
+		{name: "anonymised JSON-escaped", body: `"\/Users\/xcodeuser.anon\/dev"`, want: 0},
+		{name: "JSON-escaped leak", body: `"\/Users\/someone\/dev"`, want: 1},
+		{name: "anonymised owner settings", body: `USER\=xcodeuser.anon INSTALL_OWNER\=runner ALTERNATE_OWNER\=vagrant VERSION_INFO_BUILDER\=xcodeuser.anon`, want: 0},
+		{name: "USER leak", body: `USER\=someone `, want: 1},
+		{name: "INSTALL_OWNER leak", body: `INSTALL_OWNER\=someone `, want: 1},
+		{name: "ALTERNATE_OWNER leak", body: `ALTERNATE_OWNER\=someone `, want: 1},
+		{name: "VERSION_INFO_BUILDER leak", body: `VERSION_INFO_BUILDER\=someone `, want: 1},
+		{name: "anonymised base64 JSON", body: `216"` + b64(`{"path":"\/Users\/xcodeuser.anon\/dev"}`) + `0#`, want: 0},
+		{name: "base64 JSON leak", body: `216"` + b64(`{"path":"\/Users\/someone\/dev"}`) + `0#`, want: 1},
+		{name: "base64 JSON leak, unpadded run followed by digits", body: `216"` + b64(`{"path":"\/Users\/someone\/dev"}1`) + `12#`, want: 1},
+		{name: "zeroed temp dir", body: "/var/folders/" + zeroedTempDir + "/T/x", want: 0},
+		{name: "temp dir leak", body: "/var/folders/3d/abcdefghijklmnopqrstuvwxyz0123/T/x", want: 1},
+		{name: "hex temp dir leak", body: hexU("/var/folders/3d/abcdefghijklmnopqrstuvwxyz0123/T/x"), want: 1},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			assert.Len(t, foreignHomeDirs([]byte(tc.body)), tc.want)
+			assert.Len(t, personalData([]byte(tc.body)), tc.want)
 		})
 	}
 }
