@@ -6,10 +6,12 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -402,7 +404,7 @@ func TestToken_BackoffStillServesAnUnexpiredToken(t *testing.T) {
 	assert.Equal(t, int32(2), atomic.LoadInt32(&calls), "the second early refresh is backed off")
 }
 
-// A redirect would carry the VM token to wherever the response points.
+// A same-host or subdomain redirect would carry the VM token along.
 func TestToken_DoesNotFollowRedirects(t *testing.T) {
 	var followed int32
 	target := brokerServer(t, time.Now().Add(time.Hour), &followed)
@@ -418,4 +420,22 @@ func TestToken_DoesNotFollowRedirects(t *testing.T) {
 
 	require.ErrorContains(t, err, "status 307")
 	assert.Zero(t, atomic.LoadInt32(&followed))
+}
+
+func TestToken_ErrorCarriesAOneLineBoundedBodyExcerpt(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusBadGateway)
+		_, _ = w.Write([]byte("<html>\r\n\t<h1>502  Bad Gateway!!</h1>\n" + strings.Repeat("é\n", 800) + "</html>"))
+	}))
+	t.Cleanup(srv.Close)
+
+	c, ok := FromEnv(map[string]string{auth.EnvBuildHubVMToken: "vm-token", auth.EnvBuildHubVMTokenURL: srv.URL})
+	require.True(t, ok)
+
+	_, _, err := c.Token(context.Background())
+
+	require.ErrorContains(t, err, "status 502: <html> <h1>502 Bad Gateway!!</h1> é é")
+	assert.NotContains(t, err.Error(), "\n")
+	assert.LessOrEqual(t, len(err.Error()), 300)
+	assert.True(t, utf8.ValidString(err.Error()), "cut on a rune boundary")
 }

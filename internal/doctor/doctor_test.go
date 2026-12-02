@@ -1052,21 +1052,49 @@ func TestAuthCheck_VMTokenBeatsAWorkspacelessLogin(t *testing.T) {
 	assert.Contains(t, res.Detail, "VM token (brokered)")
 }
 
-// The probe never brokers, so it has no credential a build would send.
-func TestAuthBackendCheck_skippedWhenBuildsExchangeTheVMToken(t *testing.T) {
+// Builds send the exchanged token, so that is what the probe must test.
+func TestAuthBackendCheck_probesWithTheExchangedVMToken(t *testing.T) {
 	r := newMinimalDoctor(t)
 	r.AuthBackends = []store.Store{fakeAuthStore{err: keychain.ErrNotFound}}
 	r.Envs = vmTokenEnvs()
+	r.AuthBroker = func(context.Context, map[string]string) (authpkg.Credential, error) {
+		return authpkg.Credential{Token: "brokered-jwt", WorkspaceID: "brokered-ws"}, nil
+	}
+	var probed authpkg.Credential
+	r.BackendProbe = func(_ context.Context, cred authpkg.Credential, _ map[string]string) (time.Duration, error) {
+		probed = cred
+
+		return time.Millisecond, nil
+	}
+
+	res := r.authBackendCheck().Diagnose(context.Background())
+
+	assert.Equal(t, StateOK, res.State)
+	assert.Equal(t, "brokered-jwt", probed.Token)
+	assert.Contains(t, res.Detail, "workspace=brokered-ws")
+	assert.NotContains(t, res.Detail, "brokered-jwt")
+}
+
+func TestAuthBackendCheck_failedVMTokenExchangeIsAnError(t *testing.T) {
+	r := newMinimalDoctor(t)
+	r.AuthBackends = []store.Store{fakeAuthStore{err: keychain.ErrNotFound}}
+	r.Envs = vmTokenEnvs()
+	r.Envs[authpkg.EnvVMToken] = "s3cret"
+	r.AuthBroker = func(context.Context, map[string]string) (authpkg.Credential, error) {
+		return authpkg.Credential{}, errors.New("broker a Build Cache token: status 401: revoked")
+	}
 	r.BackendProbe = func(context.Context, authpkg.Credential, map[string]string) (time.Duration, error) {
-		t.Fatal("the probe must not run")
+		t.Error("nothing to probe with")
 
 		return 0, nil
 	}
 
 	res := r.authBackendCheck().Diagnose(context.Background())
 
-	assert.Equal(t, StateOK, res.State)
-	assert.Contains(t, res.Detail, "builds exchange the VM token")
+	assert.Equal(t, StateError, res.State)
+	assert.Contains(t, res.Detail, "vm-token-exchange-failed")
+	assert.Contains(t, res.Detail, "status 401: revoked")
+	assert.NotContains(t, res.Detail, "s3cret")
 }
 
 // A stored login wins over the VM token, so it is what the check names.

@@ -494,9 +494,9 @@ cmd/common.currentAuthStatus
 ```
 
 The doctor's `auth-backend` probe resolves through this path with default precedence,
-so it agrees with a build about which credential is current. It never brokers: where
-`BrokeringEnv` says builds will exchange the VM token, the probe is skipped rather than
-run with a credential builds would not send. The doctor's `auth` check is
+so it agrees with a build about which credential is current. The one exception: where
+`BrokeringEnv` says builds will exchange the VM token, it calls `Resolve` and probes with
+the exchanged token, and a failed exchange fails the check. The doctor's `auth` check is
 `PreferStored`, so a stale shell-rc export is not what it names, and it too asks
 `BrokeringEnv` first: a pending VM token exchange is reported as the credential, ahead
 of a token left in the `authConfig` block or a login with no workspace selected.

@@ -30,8 +30,7 @@ func (r *Resolver) ResolvePinned(ctx context.Context, envs map[string]string, is
 		return cred, origin, nil
 	}
 
-	// In a store the legacy block's token would outrank the VM token it only stood in for.
-	if origin.Provenance == auth.ProvenanceStatic && buildhub.TokenEnv(envs) != "" {
+	if StandsInForVMToken(origin, envs) {
 		return cred, origin, nil
 	}
 
@@ -57,6 +56,12 @@ func (r *Resolver) ResolvePinned(ctx context.Context, envs map[string]string, is
 	result.WarnFallback(r.Logger)
 
 	return cred, origin, nil
+}
+
+// StandsInForVMToken reports the legacy block's token resolved beside a VM token. It must
+// not be stored or exported: there it would outrank the VM token it only stood in for.
+func StandsInForVMToken(origin auth.Origin, envs map[string]string) bool {
+	return origin.Provenance == auth.ProvenanceStatic && buildhub.TokenEnv(envs) != ""
 }
 
 func (r *Resolver) pinTarget(isCI bool) store.Store {

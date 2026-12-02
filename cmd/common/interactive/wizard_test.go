@@ -4,6 +4,7 @@ package interactive
 
 import (
 	"context"
+	"errors"
 	"maps"
 	"testing"
 	"time"
@@ -70,6 +71,7 @@ func TestUsernamePersistable(t *testing.T) {
 	assert.True(t, usernamePersistable(authpkg.Origin{}))
 	assert.True(t, usernamePersistable(authpkg.Origin{Backend: authpkg.BackendFile, Provenance: authpkg.ProvenanceStatic}))
 	assert.False(t, usernamePersistable(authpkg.Origin{Backend: authpkg.BackendJWT}))
+	assert.False(t, usernamePersistable(authpkg.Origin{Backend: authpkg.BackendEnv, Provenance: authpkg.ProvenanceOIDC}))
 }
 
 func TestDebugFlag_ORsGlobal_ActivateInteractive(t *testing.T) {
@@ -146,4 +148,65 @@ func TestExportWizardCredential_BrokeredTokenNeverReachesTheStore(t *testing.T) 
 	require.NoError(t, err)
 	assert.Equal(t, authpkg.ProvenanceBrokered, origin.Provenance)
 	assert.Equal(t, 3, brokered)
+}
+
+func TestPersistWizardCredentials_ShortLivedIsNeverSaved(t *testing.T) {
+	for name, origin := range map[string]authpkg.Origin{
+		"OIDC token":     {Backend: authpkg.BackendEnv, Provenance: authpkg.ProvenanceOIDC},
+		"brokered token": {Backend: authpkg.BackendJWT, Provenance: authpkg.ProvenanceBrokered},
+	} {
+		kc := &stubKeychain{}
+		fake := &fakeSaveFn{}
+
+		persistWizardCredentialsTo(silentLogger(), kc, fake.fn(),
+			wizardAuth{Origin: origin},
+			wizardCredentials{WorkspaceID: "ws-1", AuthToken: "tok-1", Username: "alice"})
+
+		assert.Empty(t, fake.calls, name)
+		assert.Empty(t, kc.saved.AuthToken, name)
+	}
+}
+
+// Saved or exported, the block's PAT would outrank the VM token whose exchange only failed
+// this once.
+func TestWizard_BlockPATBesideAVMTokenIsNeitherSavedNorExported(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	static := authpkg.Origin{Backend: authpkg.BackendFile, Provenance: authpkg.ProvenanceStatic}
+	blockPAT := func(envs map[string]string) wizardAuth {
+		kc := &stubKeychain{}
+		r := newResolver(kc, envs, "")
+		r.Resolver.AnalyticsBlock = func() (authpkg.Credential, authpkg.Origin, bool) {
+			return authpkg.Credential{Token: "block-pat", WorkspaceID: "block-ws"}, static, true
+		}
+		r.Resolver.Broker = func(context.Context, map[string]string) (authpkg.Credential, error) {
+			return authpkg.Credential{}, errors.New("instance-manager unavailable")
+		}
+
+		return r.Resolve(t.Context())
+	}
+	vmEnvs := map[string]string{
+		authpkg.EnvVMToken:    "vm-token",
+		authpkg.EnvVMTokenURL: "https://instance-manager.services.bitrise.io/vm/tokens",
+	}
+
+	for name, tc := range map[string]struct {
+		envs map[string]string
+		kept bool
+	}{
+		"beside a VM token": {vmEnvs, false},
+		"no VM token":       {map[string]string{}, true},
+	} {
+		auth := blockPAT(tc.envs)
+		require.Equal(t, static, auth.Origin, name)
+		require.Equal(t, "block-pat", auth.Config.Token, name)
+
+		fake := &fakeSaveFn{}
+		persistWizardCredentialsTo(silentLogger(), &stubKeychain{}, fake.fn(), auth,
+			wizardCredentials{WorkspaceID: auth.Config.WorkspaceID, AuthToken: auth.Config.Token})
+		activationEnvs := maps.Clone(tc.envs)
+		exportWizardCredential(activationEnvs, auth.Origin, auth.Config.WorkspaceID, auth.Config.Token)
+
+		assert.Equal(t, tc.kept, len(fake.calls) == 1, name)
+		assert.Equal(t, tc.kept, activationEnvs[authpkg.EnvAuthToken] == "block-pat", name)
+	}
 }

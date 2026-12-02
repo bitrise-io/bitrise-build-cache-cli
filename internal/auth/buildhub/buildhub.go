@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/auth"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/trustedurl"
@@ -37,6 +38,8 @@ const requestTimeout = 10 * time.Second
 const failureBackoff = 30 * time.Second
 
 const maxResponseSize = 1 << 20
+
+const maxErrorExcerpt = 200
 
 var errEmptyToken = errors.New("instance-manager returned an empty token")
 
@@ -82,8 +85,7 @@ func FromEnv(envs map[string]string) (*Client, bool) {
 	}, true
 }
 
-// newHTTPClient never follows a redirect: it would carry the VM token to wherever the
-// response points.
+// newHTTPClient never follows a redirect: a same-host or subdomain one would carry the VM token along.
 func newHTTPClient() *http.Client {
 	return &http.Client{
 		Timeout: requestTimeout,
@@ -239,7 +241,7 @@ func (c *Client) exchange(ctx context.Context) (string, time.Time, error) {
 		respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 2048)) //nolint:mnd
 
 		return "", time.Time{}, fmt.Errorf("broker a Build Cache token: status %d: %s", //nolint:err113
-			resp.StatusCode, string(respBody))
+			resp.StatusCode, excerpt(respBody))
 	}
 
 	var result struct {
@@ -263,6 +265,21 @@ func (c *Client) exchange(ctx context.Context) (string, time.Time, error) {
 	c.store(result.AccessToken, expiresAt)
 
 	return result.AccessToken, expiresAt, nil
+}
+
+// excerpt flattens a response body to one bounded line, fit for an error message.
+func excerpt(body []byte) string {
+	line := strings.Join(strings.Fields(string(body)), " ")
+	if len(line) <= maxErrorExcerpt {
+		return line
+	}
+
+	cut := maxErrorExcerpt
+	for cut > 0 && !utf8.RuneStart(line[cut]) {
+		cut--
+	}
+
+	return line[:cut]
 }
 
 func (c *Client) cached() (string, time.Time, bool) {

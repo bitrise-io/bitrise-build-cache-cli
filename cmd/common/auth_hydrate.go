@@ -12,7 +12,8 @@ import (
 
 // Skip where Resolve would not reach a stored login, or would get past it to an
 // exchange: minting a credential here would cost one on every command, including
-// ones that never authenticate.
+// ones that never authenticate. An expired login that cannot be refreshed still
+// falls through to the VM token.
 func hydrateStoredAuth(ctx context.Context) {
 	envs := utils.AllEnvs()
 	if envs[auth.EnvJWT] != "" || auth.OnGitHubActionsOIDC(envs) {

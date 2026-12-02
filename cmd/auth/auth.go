@@ -680,7 +680,7 @@ func clearTargets(logger log.Logger, targets []store.Store) error {
 var authTokenCmd = &cobra.Command{
 	Use:           "token",
 	Short:         "Resolve and print the Bitrise Build Cache auth token to stdout",
-	Long:          "Resolves the auth token via the same precedence chain as the rest of the CLI (env vars → OS keychain or config file → a VM token the machine offers, exchanged for a short-lived token → multiplatform analytics config) and prints it to stdout. Intended for build-time consumers (Gradle init script, future Bazel workspace_status_command) that need the resolved token without baking it into a config file. On failure exits non-zero with a short one-line message on stderr (no cobra Error: prefix) — callers framing the wrapper script own the wording.",
+	Long:          "Resolves the auth token via the same precedence chain as the rest of the CLI (env vars → a GitHub Actions OIDC exchange under a configured trust policy → OS keychain or config file → a VM token the machine offers, exchanged for a short-lived token → multiplatform analytics config) and prints it to stdout. Intended for build-time consumers (Gradle init script, future Bazel workspace_status_command) that need the resolved token without baking it into a config file. On failure exits non-zero with a short one-line message on stderr (no cobra Error: prefix) — callers framing the wrapper script own the wording.",
 	SilenceUsage:  true,
 	SilenceErrors: true,
 	RunE: func(cmd *cobra.Command, _ []string) error {

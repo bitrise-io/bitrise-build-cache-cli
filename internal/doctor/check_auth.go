@@ -106,6 +106,7 @@ func (d *Doctor) resolver() *live.Resolver {
 			return auth.Credential{}, auth.Origin{}, false
 		}
 	}
+	r.Broker = d.AuthBroker
 
 	return r
 }

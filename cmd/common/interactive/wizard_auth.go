@@ -28,6 +28,8 @@ type wizardAuth struct {
 	// keychain-less host stores a fresh login in the config file, and a later
 	// display-name write has to go to the same place.
 	Origin authpkg.Origin
+	// StandsIn mirrors live.StandsInForVMToken for Config.
+	StandsIn bool
 	// StdinUnusable means the sign-in left a reader holding stdin, so the wizard
 	// must not run any further form.
 	StdinUnusable bool
@@ -83,7 +85,7 @@ func (r wizardAuthResolver) Resolve(ctx context.Context) wizardAuth {
 	default:
 		r.Logger.Warnf("Could not refresh the stored login right now (%v); using the credential as-is.", err)
 	}
-	auth := wizardAuth{Config: cred, Origin: origin, Stored: storedCreds}
+	auth := wizardAuth{Config: cred, Origin: origin, Stored: storedCreds, StandsIn: live.StandsInForVMToken(origin, r.Envs)}
 
 	if origin.StoreManaged() {
 		auth.Stored = loadStoredCredentials(r.Logger, r.Store)

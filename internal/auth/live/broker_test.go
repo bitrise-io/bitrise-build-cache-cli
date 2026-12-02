@@ -304,6 +304,12 @@ func TestResolve_UnexpiredLoginSurvivesAFailedRefresh(t *testing.T) {
 	assert.Zero(t, calls)
 }
 
+func withEnvCredential(envs map[string]string) map[string]string {
+	envs[auth.EnvAuthToken], envs[auth.EnvWorkspaceID] = "env-pat", "env-ws"
+
+	return envs
+}
+
 func TestResolve_ExpiredLoginIsServedWhereNoVMTokenCanReplaceIt(t *testing.T) {
 	failingBroker := func(context.Context, map[string]string) (auth.Credential, error) {
 		return auth.Credential{}, errors.New("instance-manager unavailable")
@@ -312,12 +318,15 @@ func TestResolve_ExpiredLoginIsServedWhereNoVMTokenCanReplaceIt(t *testing.T) {
 		envs   map[string]string
 		broker func(context.Context, map[string]string) (auth.Credential, error)
 		onFail OnRefreshFailure
+		prefer Prefer
 	}{
-		"no VM pair":      {map[string]string{}, brokerReturning(t, "brokered-org", nil), ServeStale},
-		"failing broker":  {rdeEnvs(), failingBroker, ServeStale},
-		"FailFast caller": {rdeEnvs(), brokerReturning(t, "brokered-org", nil), FailFast},
+		"no VM pair":      {map[string]string{}, brokerReturning(t, "brokered-org", nil), ServeStale, PreferEnv},
+		"failing broker":  {rdeEnvs(), failingBroker, ServeStale, PreferEnv},
+		"FailFast caller": {rdeEnvs(), brokerReturning(t, "brokered-org", nil), FailFast, PreferEnv},
+		"env credential":  {withEnvCredential(rdeEnvs()), brokerReturning(t, "brokered-org", nil), ServeStale, PreferStored},
 	} {
 		r := &Resolver{
+			Prefer:           tc.prefer,
 			Broker:           tc.broker,
 			Backends:         []store.Store{expiredLogin(time.Now().Add(-time.Hour))},
 			Refresh:          failingRefresh,

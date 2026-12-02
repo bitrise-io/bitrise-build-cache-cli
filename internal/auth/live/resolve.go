@@ -38,9 +38,9 @@ const (
 type OnRefreshFailure int
 
 const (
-	// ServeStale is the default: hand back the stored credential. A slightly stale
-	// token still authenticates far more often than it doesn't, and failing here
-	// would take a whole build down over a transient network error.
+	// ServeStale is the default: hand back the stored credential, unless it has expired
+	// and a VM token can stand in. A slightly stale token still authenticates far more
+	// often than it doesn't, and failing here would take a whole build down.
 	ServeStale OnRefreshFailure = iota
 	// FailFast reports the failure instead. For interactive callers, where a dead
 	// refresh token means "ask the user to sign in again" rather than "let the
@@ -74,8 +74,7 @@ type Resolver struct {
 
 // Resolve returns the credential to use, refreshing it first when it lives in a
 // store this CLI manages. A refresh failure is not fatal: the stored credential is
-// served as-is, because a slightly stale token still authenticates far more often
-// than it doesn't, and failing here would take the whole build down.
+// served as-is, unless it has expired and a VM token can stand in.
 func (r *Resolver) Resolve(ctx context.Context, envs map[string]string) (auth.Credential, auth.Origin, error) {
 	return r.resolveAndRefresh(ctx, envs, auth.TokenSet.Populated)
 }
