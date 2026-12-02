@@ -27,6 +27,9 @@ const EnvSnapshotRoot = "BITRISE_BUILD_ANALYZER_SNAPSHOT_ROOT"
 // tens of MB, so a tight cap trumps unbounded growth.
 const maxSnapshotsPerBuild = 10
 
+// staleSnapshotTmpAge outlasts any VACUUM INTO, so an older `.db.tmp` is a killed run's.
+const staleSnapshotTmpAge = time.Hour
+
 // SnapshotMeta is one snapshot's identity — enough to pick the right prior
 // snapshot from a directory listing without re-opening the file.
 type SnapshotMeta struct {
@@ -143,6 +146,8 @@ func ListSnapshots(storeRoot, buildHex string) ([]SnapshotMeta, error) {
 
 		meta, ok := parseSnapshotName(e.Name())
 		if !ok {
+			removeStaleSnapshotTmp(dir, e)
+
 			continue
 		}
 
@@ -271,6 +276,8 @@ func pruneSnapshots(dir string) error {
 
 		meta, ok := parseSnapshotName(e.Name())
 		if !ok {
+			removeStaleSnapshotTmp(dir, e)
+
 			continue
 		}
 
@@ -291,6 +298,16 @@ func pruneSnapshots(dir string) error {
 	}
 
 	return nil
+}
+
+func removeStaleSnapshotTmp(dir string, e fs.DirEntry) {
+	if !strings.HasSuffix(e.Name(), ".db.tmp") {
+		return
+	}
+
+	if info, err := e.Info(); err == nil && time.Since(info.ModTime()) > staleSnapshotTmpAge {
+		_ = os.Remove(filepath.Join(dir, e.Name()))
+	}
 }
 
 // sortSnapshots orders newest first. Iteration only breaks ties: Clean Build Folder resets it.

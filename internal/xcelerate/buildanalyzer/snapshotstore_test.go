@@ -80,6 +80,46 @@ func TestSnapshotBuildDB_RefusesABuildInProgress(t *testing.T) {
 	assert.Empty(t, entries)
 }
 
+func TestSnapshotBuildDB_FailedRenameRemovesTheTempFile(t *testing.T) {
+	derivedData, buildHex := prepareDerivedDataWithSrcDB(t, 7)
+	storeRoot := t.TempDir()
+	dir := filepath.Join(storeRoot, buildHex)
+	now := time.Now().Unix()
+	for ts := now - 1; ts <= now+5; ts++ {
+		blocker := filepath.Join(dir, fmt.Sprintf("%010d-%d.db", 7, ts))
+		require.NoError(t, os.MkdirAll(filepath.Join(blocker, "x"), 0o755))
+	}
+
+	_, err := SnapshotBuildDB(derivedData, storeRoot)
+
+	require.ErrorContains(t, err, "store snapshot")
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	for _, e := range entries {
+		assert.True(t, e.IsDir(), "left behind: %s", e.Name())
+	}
+}
+
+func TestSnapshotBuildDB_RemovesOnlyAKilledRunsTempFile(t *testing.T) {
+	derivedData, buildHex := prepareDerivedDataWithSrcDB(t, 7)
+	storeRoot := t.TempDir()
+	dir := filepath.Join(storeRoot, buildHex)
+	require.NoError(t, os.MkdirAll(dir, 0o755))
+	killed := filepath.Join(dir, "0000000005-100.db.tmp")
+	running := filepath.Join(dir, "0000000006-200.db.tmp")
+	for _, tmp := range []string{killed, running} {
+		require.NoError(t, os.WriteFile(tmp, []byte("x"), 0o600))
+	}
+	old := time.Now().Add(-staleSnapshotTmpAge - time.Minute)
+	require.NoError(t, os.Chtimes(killed, old, old))
+
+	_, err := SnapshotBuildDB(derivedData, storeRoot)
+
+	require.NoError(t, err)
+	assert.NoFileExists(t, killed)
+	assert.FileExists(t, running, "a concurrent run's copy is left alone")
+}
+
 // TestSnapshotBuildDB_ErrorsOnDBWithoutBuildHex writes a build.db directly
 // but no `*.xcbuilddata` directory to associate it with — the caller should
 // get a clear error so they don't accidentally scatter snapshots under an
