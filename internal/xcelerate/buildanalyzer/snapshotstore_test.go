@@ -209,6 +209,27 @@ func TestSnapshotBuildDB_PruneKeepsNewestAfterIterationReset(t *testing.T) {
 	assert.NoFileExists(t, filepath.Join(dir, "0000000100-1000.db"))
 }
 
+func TestListSnapshots_RemovesOnlyAKilledRunsTempFile(t *testing.T) {
+	storeRoot := t.TempDir()
+	hex := "d3b07384d113edec49eaa6238ad5ff00"
+	dir := filepath.Join(storeRoot, hex)
+	require.NoError(t, os.MkdirAll(dir, 0o755))
+	killed := filepath.Join(dir, "0000000005-100.db.tmp")
+	running := filepath.Join(dir, "0000000006-200.db.tmp")
+	for _, tmp := range []string{killed, running} {
+		require.NoError(t, os.WriteFile(tmp, []byte("x"), 0o600))
+	}
+	old := time.Now().Add(-staleSnapshotTmpAge - time.Minute)
+	require.NoError(t, os.Chtimes(killed, old, old))
+
+	list, err := ListSnapshots(storeRoot, hex)
+
+	require.NoError(t, err)
+	assert.Empty(t, list)
+	assert.NoFileExists(t, killed)
+	assert.FileExists(t, running, "a concurrent run's copy is left alone")
+}
+
 // TestListSnapshots_MissingDirReturnsEmpty covers the fresh-storeRoot case.
 func TestListSnapshots_MissingDirReturnsEmpty(t *testing.T) {
 	list, err := ListSnapshots(t.TempDir(), "does-not-exist")

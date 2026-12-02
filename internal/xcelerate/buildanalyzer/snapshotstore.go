@@ -123,42 +123,22 @@ func SnapshotBuildDB(derivedData, storeRoot string) (string, error) {
 	return dst, nil
 }
 
-// ListSnapshots returns the retained snapshots for buildHex, newest first.
-// Returns an empty slice when the directory does not exist.
+// ListSnapshots returns the retained snapshots for buildHex, newest first, and
+// removes stale `.db.tmp` files. Returns an empty slice when the directory does not exist.
 func ListSnapshots(storeRoot, buildHex string) ([]SnapshotMeta, error) {
-	dir := filepath.Join(storeRoot, buildHex)
-
-	entries, err := os.ReadDir(dir)
+	metas, err := listSnapshotDir(filepath.Join(storeRoot, buildHex))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
 	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil, nil
-		}
-
-		return nil, fmt.Errorf("read snapshot dir %s: %w", dir, err)
+		return nil, err
 	}
 
-	out := make([]SnapshotMeta, 0, len(entries))
-
-	for _, e := range entries {
-		if e.IsDir() {
-			continue
-		}
-
-		meta, ok := parseSnapshotName(e.Name())
-		if !ok {
-			removeStaleSnapshotTmp(dir, e)
-
-			continue
-		}
-
-		meta.Path = filepath.Join(dir, e.Name())
-		meta.BuildHex = buildHex
-		out = append(out, meta)
+	for i := range metas {
+		metas[i].BuildHex = buildHex
 	}
 
-	sortSnapshots(out)
-
-	return out, nil
+	return metas, nil
 }
 
 // Private — snapshot storage internals.
@@ -262,9 +242,29 @@ func vacuumInto(src, dst string) error {
 // pruneSnapshots deletes older snapshots so no build-hex dir keeps more than
 // maxSnapshotsPerBuild entries; oldest get removed first.
 func pruneSnapshots(dir string) error {
+	metas, err := listSnapshotDir(dir)
+	if err != nil {
+		return err
+	}
+
+	if len(metas) <= maxSnapshotsPerBuild {
+		return nil
+	}
+
+	for _, meta := range metas[maxSnapshotsPerBuild:] {
+		if err := os.Remove(meta.Path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("prune %s: %w", meta.Path, err)
+		}
+	}
+
+	return nil
+}
+
+// listSnapshotDir returns dir's snapshots newest first and removes stale `.db.tmp` files.
+func listSnapshotDir(dir string) ([]SnapshotMeta, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return fmt.Errorf("read snapshot dir %s: %w", dir, err)
+		return nil, fmt.Errorf("read snapshot dir %s: %w", dir, err)
 	}
 
 	metas := make([]SnapshotMeta, 0, len(entries))
@@ -285,19 +285,9 @@ func pruneSnapshots(dir string) error {
 		metas = append(metas, meta)
 	}
 
-	if len(metas) <= maxSnapshotsPerBuild {
-		return nil
-	}
-
 	sortSnapshots(metas)
 
-	for _, meta := range metas[maxSnapshotsPerBuild:] {
-		if err := os.Remove(meta.Path); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return fmt.Errorf("prune %s: %w", meta.Path, err)
-		}
-	}
-
-	return nil
+	return metas, nil
 }
 
 func removeStaleSnapshotTmp(dir string, e fs.DirEntry) {
@@ -325,8 +315,7 @@ func sortSnapshots(metas []SnapshotMeta) {
 var snapshotRegex = regexp.MustCompile(`^(\d+)-(\d+)\.db$`) //nolint:gochecknoglobals
 
 // parseSnapshotName extracts (iteration, unix timestamp) from a snapshot
-// filename. The sort routines use these fields; non-matching entries (e.g. a
-// stray `.tmp` SQLite leaves on rare Linux OOM paths) are silently ignored.
+// filename. The sort routines use these fields; non-matching entries are skipped.
 func parseSnapshotName(name string) (SnapshotMeta, bool) {
 	match := snapshotRegex.FindStringSubmatch(name)
 	if match == nil {
