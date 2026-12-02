@@ -1,18 +1,17 @@
 #!/usr/bin/env bash
 # Publish the Homebrew formula to bitrise-io/homebrew-bitrise-build-cache.
 #
-# Decoupled from goreleaser: reads SHA256s from dist/checksums.txt (already
-# written by the goreleaser step earlier in the release workflow) and
-# templates Formula/bitrise-build-cache.rb directly, then pushes to the tap.
-# This avoids a second goreleaser invocation that would rebuild + re-upload
-# all binaries to the existing GH release.
+# Decoupled from goreleaser: reads SHA256s from the release's checksums file
+# (see DIST_DIR), templates Formula/bitrise-build-cache.rb and pushes it to the
+# tap. This avoids a second goreleaser run, which would rebuild and re-upload
+# the binaries.
 #
 # Inputs (env):
 #   BITRISE_GIT_TAG   release tag, e.g. v2.6.2 (or pass TAG to override)
 #   GITHUB_TOKEN      PAT with push access to bitrise-io/homebrew-bitrise-build-cache
 #
 # Optional (env):
-#   DIST_DIR          directory containing checksums.txt (default: dist)
+#   DIST_DIR          directory containing bitrise-build-cache_<ver>_checksums.txt (default: dist)
 #   TAP_REMOTE        tap repo URL (default: bitrise-io/homebrew-bitrise-build-cache)
 #   TAP_BRANCH        tap branch to push to (default: main)
 #   DRY_RUN           if "1", template the formula and print it; do not push
