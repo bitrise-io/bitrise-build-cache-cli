@@ -131,3 +131,31 @@ func TestPipeline_OnBucketReady_CancelNormalisesPersistedBucket(t *testing.T) {
 	assert.False(t, payload.Bucket.Success)
 	assert.True(t, payload.Bucket.SuccessKnown)
 }
+
+type captureChildStats struct {
+	calls []ChildStats
+}
+
+func (c *captureChildStats) WriteChildStats(stats ChildStats) error {
+	c.calls = append(c.calls, stats)
+
+	return nil
+}
+
+func TestPipeline_OnBucketReady_CancelledChildStatsAreFailed(t *testing.T) {
+	stats := &captureChildStats{}
+	p := &Pipeline{Emitter: &Emitter{Client: &capturePutter{}, ChildStats: stats}} //nolint:exhaustruct
+
+	p.onBucketReady(Bucket{ //nolint:exhaustruct
+		InvocationID:       "inv-1",
+		Success:            true,
+		SuccessKnown:       true,
+		Reason:             BucketReasonEndMatched,
+		XCActivityLogPath:  writeRootTailLog(t, "1#1#0#0#", `13"Build stopped`),
+		ParentInvocationID: "rn-parent",
+	})
+
+	require.Len(t, stats.calls, 1)
+	assert.True(t, stats.calls[0].Failed, "a cancelled child must not count as a successful one in the parent roll-up")
+	assert.Equal(t, HitStats{Rate: 0.75, Hits: 3, Total: 4}, stats.calls[0].HitStats)
+}
