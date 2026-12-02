@@ -261,7 +261,7 @@ func (runner *DefaultRunner) forwardSignals(ctx context.Context, process *os.Pro
 		if errors.Is(err, os.ErrProcessDone) {
 			signal.Stop(sig)
 			if s, ok := code.(syscall.Signal); ok {
-				_ = syscall.Kill(os.Getpid(), s)
+				reraise(s)
 			}
 
 			return
@@ -279,6 +279,15 @@ func (runner *DefaultRunner) forwardSignals(ctx context.Context, process *os.Pro
 
 		go runner.killAfterGracePeriod(ctx, process)
 	}
+}
+
+// reraise ends the wrapper by s; Go's own SIGQUIT handler would dump goroutines and exit 2 instead.
+func reraise(s syscall.Signal) {
+	if s == syscall.SIGQUIT {
+		os.Exit(128 + int(s))
+	}
+
+	_ = syscall.Kill(os.Getpid(), s)
 }
 
 // nextSignal prefers a pending signal over cancellation, so one caught while stop runs still ends the wrapper.
