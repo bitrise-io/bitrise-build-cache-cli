@@ -18,10 +18,10 @@ L5  CONSUMERS
          │  imports: live, auth · (store/oauth only for login, logout, clear)
          ▼
 L4  internal/auth/live                  the resolver
-         │  imports: auth, store, oauth, buildhub, githuboidc
+         │  imports: auth, store, oauth, vmtoken, githuboidc
          ▼
 L3  internal/auth/oauth                 sign-in · refresh · token exchange
-    internal/auth/buildhub              VM token (Build Hub, RDE) → Build Cache token
+    internal/auth/vmtoken               VM token (Build Hub, RDE) → Build Cache token
     internal/auth/githuboidc            GitHub Actions OIDC token → Workspace API token
          │  imports: auth, store
          ▼
@@ -153,7 +153,7 @@ The shared vocabulary. Imports nothing internal.
 | `EnvAuthToken`, `EnvWorkspaceID`, `EnvJWT`, `EnvUsername` | The four environment keys. |
 | `JWTExpiry(string) (time.Time, bool)` | The unverified `exp` claim; false for a non-JWT or one without `exp`. |
 | `EnvBuildHubVMToken`, `EnvBuildHubVMTokenURL` | The Build Hub pair. `OnBuildHub` checks only that both are present, and `IsCI` builds on that; brokering also needs the URL to be a trusted https one (see `EnvVMToken`). |
-| `EnvVMToken`, `EnvVMTokenURL` | The product-neutral pair instance-manager exports on other VMs, such as Remote Dev Envs, and also writes to `~/.bitrise-vm.env` for processes that do not inherit it. Brokerable like the Build Hub pair, but does not make the machine count as CI. `buildhub.FromEnv` picks the first usable pair (both halves set, trusted https URL): the Build Hub one, this one from the environment, then this one from the file. Halves are never combined across pairs. |
+| `EnvVMToken`, `EnvVMTokenURL` | The product-neutral pair instance-manager exports on other VMs, such as Remote Dev Envs, and also writes to `~/.bitrise-vm.env` for processes that do not inherit it. Brokerable like the Build Hub pair, but does not make the machine count as CI. `vmtoken.FromEnv` picks the first usable pair (both halves set, trusted https URL): the Build Hub one, this one from the environment, then this one from the file. Halves are never combined across pairs. |
 | `ErrTokenNotProvided`, `ErrWorkspaceIDNotProvided` | Distinguish "nothing configured" from a genuine failure. |
 | `ErrWorkspaceNotSelected` | A stored token with no workspace — what `auth login --no-workspace` leaves behind. Distinct from "nothing configured", which would send the user off to make a token they already have. |
 
@@ -279,7 +279,7 @@ call, so they are passed into `resolveWith` as steps rather than called from it:
 the doctor depend on (the doctor's `auth-backend` check exchanges a VM token separately). A failed exchange is not fatal — resolution falls through to
 the next step; when nothing resolves, a failed VM token exchange is appended to the
 "no token set" error. Each
-exchange client is process-wide (`githuboidc.Shared`, `buildhub.Shared`), so every
+exchange client is process-wide (`githuboidc.Shared`, `vmtoken.Shared`), so every
 resolver in one command shares a single cached token, and each backs off for 30
 seconds after a failed exchange, so a down issuer does not cost every per-RPC resolve
 another request timeout. The VM token exchange does not back off when its caller

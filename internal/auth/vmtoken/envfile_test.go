@@ -1,6 +1,6 @@
 //go:build unit
 
-package buildhub
+package vmtoken
 
 import (
 	"os"

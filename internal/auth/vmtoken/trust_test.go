@@ -1,6 +1,6 @@
 //go:build unit || integration
 
-package buildhub
+package vmtoken
 
 import "github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/trustedurl"
 

@@ -1,6 +1,6 @@
 // Package githuboidc exchanges a GitHub Actions OIDC token for a short-lived
 // Bitrise Workspace API token under a Bitrise OIDC trust policy, and exchanges
-// again before that token expires. L3, beside oauth and buildhub; see docs/auth.md.
+// again before that token expires. L3, beside oauth and vmtoken; see docs/auth.md.
 package githuboidc
 
 import (

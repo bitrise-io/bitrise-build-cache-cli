@@ -14,10 +14,10 @@ import (
 	"github.com/bitrise-io/go-utils/v2/log"
 
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/auth"
-	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/auth/buildhub"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/auth/githuboidc"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/auth/oauth"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/auth/store"
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/auth/vmtoken"
 )
 
 type Prefer int
@@ -105,7 +105,7 @@ const expiredLoginWarning = "the stored login has expired and could not be refre
 // brokerOverExpired gives the VM token a turn when the stored login is past its expiry
 // and could not be renewed: that credential is dead, not merely stale.
 func (r *Resolver) brokerOverExpired(ctx context.Context, envs map[string]string, stored auth.Credential) (auth.Credential, auth.Origin, bool) {
-	if !stored.Expired() || hasAuthEnvVars(envs) || buildhub.TokenEnv(envs) == "" {
+	if !stored.Expired() || hasAuthEnvVars(envs) || vmtoken.TokenEnv(envs) == "" {
 		return auth.Credential{}, auth.Origin{}, false
 	}
 
@@ -322,14 +322,14 @@ func (r *Resolver) brokerCredential(ctx context.Context, envs map[string]string)
 		return r.Broker(ctx, envs)
 	}
 
-	client, ok := buildhub.Shared(envs)
+	client, ok := vmtoken.Shared(envs)
 	if !ok {
 		return auth.Credential{}, nil
 	}
 
 	token, expiresAt, err := client.Token(ctx)
 	if err != nil {
-		return auth.Credential{}, err //nolint:wrapcheck // buildhub wraps its own failures
+		return auth.Credential{}, err //nolint:wrapcheck // vmtoken wraps its own failures
 	}
 
 	// The brokered token embeds the workspace, same as the CI JWT.
@@ -362,7 +362,7 @@ func (r *Resolver) Brokered(ctx context.Context, envs map[string]string) (auth.C
 // Offline callers use it to name the credential builds will send, which
 // ResolveNoRefresh never brokers.
 func (r *Resolver) BrokeringEnv(envs map[string]string) string {
-	env := buildhub.TokenEnv(envs)
+	env := vmtoken.TokenEnv(envs)
 	if env == "" || hasAuthEnvVars(envs) || oidcCanExchange(envs) {
 		return ""
 	}

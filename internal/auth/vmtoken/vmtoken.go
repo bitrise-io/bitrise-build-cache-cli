@@ -1,8 +1,8 @@
-// Package buildhub exchanges the per-VM token a Bitrise Build Hub runner or Remote
+// Package vmtoken exchanges the per-VM token a Bitrise Build Hub runner or Remote
 // Dev Env carries for a short-lived, workspace-scoped Build Cache token. It sits at L3 beside
 // oauth: both turn something long-lived into a credential, and neither knows about
 // precedence. See docs/auth.md.
-package buildhub
+package vmtoken
 
 import (
 	"bytes"

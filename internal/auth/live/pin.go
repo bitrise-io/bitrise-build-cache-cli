@@ -4,8 +4,8 @@ import (
 	"context"
 
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/auth"
-	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/auth/buildhub"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/auth/store"
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/auth/vmtoken"
 )
 
 // Writes an env- or JWT-sourced credential to disk so the processes activation
@@ -61,7 +61,7 @@ func (r *Resolver) ResolvePinned(ctx context.Context, envs map[string]string, is
 // StandsInForVMToken reports the legacy block's token resolved beside a VM token. It must
 // not be stored or exported: there it would outrank the VM token it only stood in for.
 func StandsInForVMToken(origin auth.Origin, envs map[string]string) bool {
-	return origin.Provenance == auth.ProvenanceStatic && buildhub.TokenEnv(envs) != ""
+	return origin.Provenance == auth.ProvenanceStatic && vmtoken.TokenEnv(envs) != ""
 }
 
 func (r *Resolver) pinTarget(isCI bool) store.Store {

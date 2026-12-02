@@ -1,4 +1,4 @@
-package buildhub
+package vmtoken
 
 import (
 	"io"
