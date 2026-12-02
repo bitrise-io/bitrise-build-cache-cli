@@ -279,9 +279,14 @@ func (p Paths) BitriseCacheDir(tool string) string {
 	return filepath.Join(p.BitriseCacheRoot(), tool)
 }
 
+// ChildStatsLedgerRoot holds one child-stats ledger dir per parent invocation.
+func (p Paths) ChildStatsLedgerRoot() string {
+	return p.BitriseCacheDir(childStatsLedgerSubdir)
+}
+
 // InvocationParentRecordFile is the wrapper's parent record inside parentID's child-stats ledger dir.
 func (p Paths) InvocationParentRecordFile(parentID string) string {
-	return filepath.Join(p.BitriseCacheDir(childStatsLedgerSubdir), parentID, invocationParentRecordFilename)
+	return filepath.Join(p.ChildStatsLedgerRoot(), parentID, invocationParentRecordFilename)
 }
 
 // MachineConfigFile is the absolute path of the machine-wide build-cache config file.

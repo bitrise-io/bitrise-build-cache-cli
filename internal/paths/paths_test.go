@@ -35,6 +35,7 @@ func TestPaths_bitriseRoot(t *testing.T) {
 	assert.Equal(t, "/h/.bitrise", p.BitriseRoot())
 	assert.Equal(t, "/h/.bitrise/cache/ccache", p.BitriseCacheDir("ccache"))
 	assert.Equal(t, "/h/.bitrise/cache/reactnative/config.json", p.BitriseCacheFile("reactnative", "config.json"))
+	assert.Equal(t, "/h/.bitrise/cache/invocations", p.ChildStatsLedgerRoot())
 	assert.Equal(t, "/h/.bitrise/cache/invocations/rn-inv/parent.json", p.InvocationParentRecordFile("rn-inv"))
 }
 

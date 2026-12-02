@@ -127,7 +127,6 @@ func WriteParent(parentID string, rec ParentRecord) error {
 // ParentIndex maps a live wrapper process to its parent invocation; a reused PID never matches a stale record.
 type ParentIndex struct {
 	paths paths.Paths
-	root  string
 
 	mu        sync.Mutex
 	scanned   bool
@@ -137,9 +136,7 @@ type ParentIndex struct {
 
 // NewParentIndex returns an index over the ledger root; the first Lookup scans it.
 func NewParentIndex() *ParentIndex {
-	p := ledgerPaths()
-
-	return &ParentIndex{paths: p, root: ledgerRootIn(p)}
+	return &ParentIndex{paths: ledgerPaths()}
 }
 
 // Lookup returns the parent invocation recorded by the process (pid, startTimeMS).
@@ -148,7 +145,7 @@ func (x *ParentIndex) Lookup(pid int, startTimeMS int64) (string, bool) {
 		return "", false
 	}
 
-	info, err := os.Stat(x.root)
+	info, err := os.Stat(x.paths.ChildStatsLedgerRoot())
 	if err != nil {
 		return "", false
 	}
@@ -170,7 +167,7 @@ func (x *ParentIndex) Lookup(pid int, startTimeMS int64) (string, bool) {
 func (x *ParentIndex) scanParents() map[ParentRecord]string {
 	byProcess := map[ParentRecord]string{}
 
-	entries, err := os.ReadDir(x.root)
+	entries, err := os.ReadDir(x.paths.ChildStatsLedgerRoot())
 	if err != nil {
 		return byProcess
 	}
@@ -518,11 +515,7 @@ func Sweep(ttl time.Duration) error {
 }
 
 func ledgerRoot() string {
-	return ledgerRootIn(ledgerPaths())
-}
-
-func ledgerRootIn(p paths.Paths) string {
-	return p.BitriseCacheDir("invocations")
+	return ledgerPaths().ChildStatsLedgerRoot()
 }
 
 func ledgerPaths() paths.Paths {

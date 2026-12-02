@@ -188,7 +188,7 @@ func (a *Allocator) onFlush(f Flush) {
 	case f.ParentInvocationID == "" || a.open == nil || a.open.ParentInvocationID != f.ParentInvocationID:
 		return
 	case a.schemeEmittedSinceStart && isSpec(a.open) && a.lastEndParent == f.ParentInvocationID:
-		// The parent's own post-End tail: detaching keeps a later unrelated build from inheriting the parent.
+		// P's build already reported at its End: emitting the tail adds a second child, leaving it stamped leaks P into the next build.
 		a.open.ParentInvocationID = ""
 	default:
 		a.cancelIDETimer()
