@@ -5,6 +5,7 @@ package live
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -39,8 +40,7 @@ type OnRefreshFailure int
 
 const (
 	// ServeStale is the default: hand back the stored credential, unless it has expired
-	// and a VM token can stand in. A slightly stale token still authenticates far more
-	// often than it doesn't, and failing here would take a whole build down.
+	// and a VM token can stand in.
 	ServeStale OnRefreshFailure = iota
 	// FailFast reports the failure instead. For interactive callers, where a dead
 	// refresh token means "ask the user to sign in again" rather than "let the
@@ -73,8 +73,7 @@ type Resolver struct {
 }
 
 // Resolve returns the credential to use, refreshing it first when it lives in a
-// store this CLI manages. A refresh failure is not fatal: the stored credential is
-// served as-is, unless it has expired and a VM token can stand in.
+// store this CLI manages.
 func (r *Resolver) Resolve(ctx context.Context, envs map[string]string) (auth.Credential, auth.Origin, error) {
 	return r.resolveAndRefresh(ctx, envs, auth.TokenSet.Populated)
 }
@@ -340,6 +339,22 @@ func (r *Resolver) brokerCredential(ctx context.Context, envs map[string]string)
 	}
 
 	return auth.Credential{Token: token, WorkspaceID: workspaceID, Expiry: expiresAt}, nil
+}
+
+var errNothingBrokered = errors.New("the VM token exchange returned no token")
+
+// Brokered performs the VM token exchange alone, for a caller reporting on the exchange
+// itself rather than on what Resolve falls through to when it fails.
+func (r *Resolver) Brokered(ctx context.Context, envs map[string]string) (auth.Credential, auth.Origin, error) {
+	cred, origin, err := r.brokerStep(ctx)(envs)
+	if err == nil && cred.Token == "" {
+		err = errNothingBrokered
+	}
+	if err != nil {
+		return auth.Credential{}, auth.Origin{}, err
+	}
+
+	return cred, origin, nil
 }
 
 // BrokeringEnv names where the VM token Resolve would exchange comes from, or "": only when

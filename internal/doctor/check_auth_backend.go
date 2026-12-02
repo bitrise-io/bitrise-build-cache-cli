@@ -30,10 +30,7 @@ func (d *Doctor) authBackendCheck() Check {
 	return Check{
 		Name: "auth-backend",
 		Diagnose: func(ctx context.Context) Result {
-			probeCtx, cancel := context.WithTimeout(ctx, backendProbeTimeout)
-			defer cancel()
-
-			cfg, origin, err := d.probeCredential(probeCtx)
+			cfg, origin, err := d.probeCredential(ctx)
 			srcLabel := origin.ShortLabel()
 			if errors.Is(err, auth.ErrTokenNonPrintable) {
 				return Result{
@@ -52,6 +49,9 @@ func (d *Doctor) authBackendCheck() Check {
 			if probe == nil {
 				probe = defaultBackendProbe(d.Debug)
 			}
+
+			probeCtx, cancel := context.WithTimeout(ctx, backendProbeTimeout)
+			defer cancel()
 
 			latency, err := probe(probeCtx, cfg, d.Envs)
 			if err != nil {
@@ -77,16 +77,18 @@ func (d *Doctor) authBackendCheck() Check {
 
 var errVMTokenExchange = errors.New("vm-token-exchange-failed")
 
-// probeCredential is the credential builds will send. Where that is a VM token exchange
-// it is performed, unlike elsewhere in the doctor: probing anything else would test a
-// credential no build uses.
+// probeCredential performs the VM token exchange where BrokeringEnv says builds will,
+// unlike elsewhere in the doctor.
 func (d *Doctor) probeCredential(ctx context.Context) (auth.Credential, auth.Origin, error) {
 	resolver := d.resolver()
 	if resolver.BrokeringEnv(d.Envs) == "" {
 		return resolver.ResolveNoRefresh(d.Envs) //nolint:wrapcheck // sentinel; the check errors.Is on it
 	}
 
-	cred, origin, err := resolver.Resolve(ctx, d.Envs)
+	exchangeCtx, cancel := context.WithTimeout(ctx, backendProbeTimeout)
+	defer cancel()
+
+	cred, origin, err := resolver.Brokered(exchangeCtx, d.Envs)
 	if err != nil {
 		return cred, origin, fmt.Errorf("%w: %w", errVMTokenExchange, err)
 	}

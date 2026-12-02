@@ -340,3 +340,27 @@ func TestResolve_ExpiredLoginIsServedWhereNoVMTokenCanReplaceIt(t *testing.T) {
 		assert.Equal(t, auth.BackendKeychain, origin.Backend, name)
 	}
 }
+
+// Resolve would fall through to the block's token; Brokered reports the exchange.
+func TestBrokered_DoesNotFallThroughAFailedExchange(t *testing.T) {
+	exchangeErr := errors.New("status 401")
+	r := &Resolver{
+		Backends: []store.Store{},
+		Broker: func(context.Context, map[string]string) (auth.Credential, error) {
+			return auth.Credential{}, exchangeErr
+		},
+		AnalyticsBlock: func() (auth.Credential, auth.Origin, bool) {
+			return auth.Credential{Token: "block-pat", WorkspaceID: "block-ws"}, auth.Origin{Backend: auth.BackendFile}, true
+		},
+	}
+
+	cred, _, err := r.Brokered(context.Background(), rdeEnvs())
+
+	require.ErrorIs(t, err, exchangeErr)
+	assert.Empty(t, cred.Token)
+
+	r.Broker = func(context.Context, map[string]string) (auth.Credential, error) { return auth.Credential{}, nil }
+	_, _, err = r.Brokered(context.Background(), rdeEnvs())
+
+	require.ErrorIs(t, err, errNothingBrokered)
+}

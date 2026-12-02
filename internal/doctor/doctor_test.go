@@ -5,6 +5,7 @@ package doctor
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"os"
@@ -1095,6 +1096,68 @@ func TestAuthBackendCheck_failedVMTokenExchangeIsAnError(t *testing.T) {
 	assert.Contains(t, res.Detail, "vm-token-exchange-failed")
 	assert.Contains(t, res.Detail, "status 401: revoked")
 	assert.NotContains(t, res.Detail, "s3cret")
+}
+
+// Resolve falls through a failed exchange to the workspace error, which hides the cause.
+func TestAuthBackendCheck_failedVMTokenExchangeBesideAWorkspacelessLogin(t *testing.T) {
+	r := newMinimalDoctor(t)
+	r.AuthBackends = []store.Store{fakeAuthStore{creds: authpkg.TokenSet{AuthToken: "pat", RefreshToken: "refresh"}}}
+	r.Envs = vmTokenEnvs()
+	r.AuthBroker = func(context.Context, map[string]string) (authpkg.Credential, error) {
+		return authpkg.Credential{}, errors.New("broker a Build Cache token: status 401: revoked")
+	}
+
+	res := r.authBackendCheck().Diagnose(context.Background())
+
+	assert.Equal(t, StateError, res.State)
+	assert.Contains(t, res.Detail, "vm-token-exchange-failed: broker a Build Cache token: status 401: revoked")
+	assert.NotContains(t, res.Detail, authpkg.ErrWorkspaceNotSelected.Error())
+}
+
+// Builds would fall through to the block's token; the check is about the exchange.
+func TestAuthBackendCheck_failedVMTokenExchangeDoesNotProbeTheBlockToken(t *testing.T) {
+	keyring.MockInit()
+	t.Setenv("HOME", t.TempDir())
+	require.NoError(t, multiplatformconfig.Update(
+		utils.DefaultOsProxy{}, utils.DefaultEncoderFactory{}, utils.DefaultDecoderFactory{},
+		func(cfg *multiplatformconfig.Config) {
+			cfg.AuthConfig = multiplatformconfig.NewAnalyticsAuthConfig(
+				authpkg.Credential{Token: "block-pat", WorkspaceID: "block-ws"},
+				authpkg.Origin{Backend: authpkg.BackendFile, Provenance: authpkg.ProvenanceStatic},
+			)
+		},
+	))
+	r := newMinimalDoctor(t)
+	r.AuthBackends = nil
+	r.Envs = vmTokenEnvs()
+	r.AuthBroker = func(context.Context, map[string]string) (authpkg.Credential, error) {
+		return authpkg.Credential{}, errors.New("broker a Build Cache token: status 401: revoked")
+	}
+	r.BackendProbe = func(context.Context, authpkg.Credential, map[string]string) (time.Duration, error) {
+		t.Error("the block's token is not what the check tests")
+
+		return 0, nil
+	}
+
+	res := r.authBackendCheck().Diagnose(context.Background())
+
+	assert.Equal(t, StateError, res.State)
+	assert.Contains(t, res.Detail, "vm-token-exchange-failed")
+	assert.Contains(t, res.Detail, "status 401: revoked")
+}
+
+func TestAuthBackendCheck_slowVMTokenExchangeIsAWarning(t *testing.T) {
+	r := newMinimalDoctor(t)
+	r.AuthBackends = []store.Store{fakeAuthStore{err: keychain.ErrNotFound}}
+	r.Envs = vmTokenEnvs()
+	r.AuthBroker = func(context.Context, map[string]string) (authpkg.Credential, error) {
+		return authpkg.Credential{}, fmt.Errorf("broker a Build Cache token: %w", context.DeadlineExceeded)
+	}
+
+	res := r.authBackendCheck().Diagnose(context.Background())
+
+	assert.Equal(t, StateWarn, res.State)
+	assert.Contains(t, res.Detail, "vm-token-exchange-failed")
 }
 
 // A stored login wins over the VM token, so it is what the check names.

@@ -422,6 +422,22 @@ func TestToken_DoesNotFollowRedirects(t *testing.T) {
 	assert.Zero(t, atomic.LoadInt32(&followed))
 }
 
+func TestToken_ErrorWithABlankBodyEndsAtTheStatus(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusBadGateway)
+		_, _ = w.Write([]byte(" \r\n\t"))
+	}))
+	t.Cleanup(srv.Close)
+
+	c, ok := FromEnv(map[string]string{auth.EnvBuildHubVMToken: "vm-token", auth.EnvBuildHubVMTokenURL: srv.URL})
+	require.True(t, ok)
+
+	_, _, err := c.Token(context.Background())
+
+	require.Error(t, err)
+	assert.True(t, strings.HasSuffix(err.Error(), "status 502"), err.Error())
+}
+
 func TestToken_ErrorCarriesAOneLineBoundedBodyExcerpt(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusBadGateway)

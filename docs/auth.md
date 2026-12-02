@@ -239,7 +239,7 @@ The resolver. The only package a consumer needs.
 | `Prefer` (`PreferEnv` default, `PreferStored`) | `PreferStored` puts the store ahead of env vars. The interactive wizard uses it so a stale `BITRISE_BUILD_CACHE_AUTH_TOKEN` in a shell rc file can't shadow a real login. Nothing else should. |
 | `(*Resolver).Resolve(ctx, envs) (Credential, Origin, error)` | **The one resolve path.** Precedence, then refresh when store-managed. |
 | `Resolver.OnRefreshFailure` (`ServeStale` default, `FailFast`) | What to do when a store-managed credential cannot be refreshed. `ServeStale` hands back the stored token — a slightly stale token still authenticates far more often than it doesn't, and failing would take a build down over a transient error; the one exception is a stored login already past its expiry on a machine with a usable VM token, where the VM token is exchanged instead, with a one-time warning. `FailFast` reports it: the wizard and the Bazel helper both need to act on a dead refresh token rather than serve one the backend will reject. |
-| `(*Resolver).ResolveNoRefresh(envs) (Credential, Origin, error)` | Same precedence, no network, no writes. **Diagnostics only** — `status`, the doctor, `auth workspace`, and config reads shared with them. It never brokers, so anything that authenticates with the result gets whatever JWT activation left in the `authConfig` block — skipped once its `exp` has passed, but it may still expire while in use. |
+| `(*Resolver).ResolveNoRefresh(envs) (Credential, Origin, error)` | Same precedence, no network, no writes. **Diagnostics only** — `status`, the doctor (whose `auth-backend` check additionally exchanges a VM token where builds would), `auth workspace`, and config reads shared with them. It never brokers, so anything that authenticates with the result gets whatever JWT activation left in the `authConfig` block — skipped once its `exp` has passed, but it may still expire while in use. |
 | `(*Resolver).ResolveTokenOnly(ctx, envs) (Credential, Origin, error)` | Same precedence and refresh, but a stored record counts as usable on its token alone. **For `auth workspace` only** — it asks the API which workspaces the token can access, which is the one question that precedes having a workspace. The Credential it returns can carry an empty `WorkspaceID`, so nothing that talks to the cache may use it. |
 | `(*Resolver).ResolvePinned(ctx, envs, isCI) (Credential, Origin, error)` | Resolve, and materialise an ephemeral env- or JWT-sourced credential to disk so processes started by `activate` can find it without the env vars. Read-modify-write, and **not** exclusive — see `store.SaveWithFallback`. Returns the origin the credential *resolved* from, not where the copy landed. |
 | `(*Resolver).Bind(envs) *Bound` | Pins the environment for a long-lived process. |
@@ -247,6 +247,7 @@ The resolver. The only package a consumer needs.
 | `(*Bound).Cached(ttl) *Cached` | `Get` for a hot path: re-resolves at most once per ttl, or earlier near expiry, and serves the last good credential on failure. |
 | `(*Resolver).ResolveUsername(envs) (string, UsernameSource)` | Names the person behind a local invocation, for analytics attribution: env → stored record → OS user. Deliberately **not** part of `Resolve` — `auth username` writes the name independently of the token, so finding it costs a store read that the per-RPC callers must not pay for a value they never use. |
 | `Describe(Credential, Origin) string` | The one-line human description. Pure formatting, no I/O — `Origin` already carries everything it needs. |
+| `(*Resolver).Brokered(ctx, envs) (Credential, Origin, error)` | The VM token exchange alone, with no fall-through: the doctor's `auth-backend` check reports on the exchange itself. |
 | `(*Resolver).BrokeringEnv(envs) string`, `DescribePendingBroker() string` | For the offline callers: names the source (env var or `~/.bitrise-vm.env`) of the VM token `Resolve` would exchange — only when there is no injected credential, no OIDC exchange it could actually attempt and no usable stored credential — so `status`, the doctor and `auth status` name the credential builds will send. |
 
 **Precedence**, in `Resolve`, `ResolveNoRefresh` and `ResolvePinned` alike:
@@ -270,11 +271,12 @@ user's explicit choice and wins (a Build Hub VM is ephemeral and normally holds
 none). It still beats the `authConfig` block, which on such a machine normally holds
 only an earlier copy of the brokered token or a mirror of a credential the stores
 already hold; a PAT that an older CLI kept only in that block loses to the VM token,
-and `ResolvePinned` does not promote it into a store while a VM pair is usable.
+and while a VM pair is usable `ResolvePinned` does not promote it into a store, nor
+does the interactive wizard store or export it.
 The exchanges are the only precedence steps that make a network
 call, so they are passed into `resolveWith` as steps rather than called from it:
 `ResolveNoRefresh` passes nil and therefore stays offline, which is what `status` and
-the doctor depend on. A failed exchange is not fatal — resolution falls through to
+the doctor depend on (the doctor's `auth-backend` check exchanges a VM token separately). A failed exchange is not fatal — resolution falls through to
 the next step; when nothing resolves, a failed VM token exchange is appended to the
 "no token set" error. Each
 exchange client is process-wide (`githuboidc.Shared`, `buildhub.Shared`), so every
@@ -493,10 +495,10 @@ cmd/common.currentAuthStatus
    └─ cred.Expired()                                                 L0
 ```
 
-The doctor's `auth-backend` probe resolves through this path with default precedence,
-so it agrees with a build about which credential is current. The one exception: where
-`BrokeringEnv` says builds will exchange the VM token, it calls `Resolve` and probes with
-the exchanged token, and a failed exchange fails the check. The doctor's `auth` check is
+The doctor's `auth-backend` probe resolves through this path with default precedence.
+Where `BrokeringEnv` says builds will exchange the VM token, it instead performs that
+exchange alone (`Brokered`) and probes with the exchanged token; a failed exchange fails
+the check. The doctor's `auth` check is
 `PreferStored`, so a stale shell-rc export is not what it names, and it too asks
 `BrokeringEnv` first: a pending VM token exchange is reported as the credential, ahead
 of a token left in the `authConfig` block or a login with no workspace selected.

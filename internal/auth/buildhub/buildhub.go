@@ -240,8 +240,13 @@ func (c *Client) exchange(ctx context.Context) (string, time.Time, error) {
 	if resp.StatusCode != http.StatusOK {
 		respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 2048)) //nolint:mnd
 
-		return "", time.Time{}, fmt.Errorf("broker a Build Cache token: status %d: %s", //nolint:err113
-			resp.StatusCode, excerpt(respBody))
+		detail := excerpt(respBody)
+		if detail != "" {
+			detail = ": " + detail
+		}
+
+		return "", time.Time{}, fmt.Errorf("broker a Build Cache token: status %d%s", //nolint:err113
+			resp.StatusCode, detail)
 	}
 
 	var result struct {
