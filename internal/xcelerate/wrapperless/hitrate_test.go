@@ -119,7 +119,7 @@ func TestComputeHitRate(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := computeHitRate(tc.bucket)
+			got := computeHitRate(tc.bucket, readBucketLog(tc.bucket))
 			assert.InDelta(t, tc.want, got, 0.001)
 		})
 	}

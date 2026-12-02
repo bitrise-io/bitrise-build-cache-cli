@@ -129,8 +129,8 @@ func (e *Emitter) EmitEnriched(bucket Bucket, hitRate float32) {
 
 	e.appendLocalLog(bucket, inv, hitRate)
 
-	e.logDebug("Emitter: enriched PUT id=%s scheme=%s bytes=%d hitRate=%.2f",
-		inv.InvocationID, bucket.Scheme, snapshotBytes(bucket.BlobStats), hitRate)
+	e.logDebug("Emitter: enriched PUT id=%s scheme=%s bytes=%d hitRate=%.2f cancelled=%t",
+		inv.InvocationID, bucket.Scheme, snapshotBytes(bucket.BlobStats), hitRate, bucket.Cancelled)
 }
 
 // Start kicks off the background drain goroutine that replays entries from
@@ -336,7 +336,7 @@ func (e *Emitter) appendLocalLog(bucket Bucket, inv analytics.Invocation, hitRat
 
 func exitCodeFromBucket(bucket Bucket) int {
 	switch {
-	case bucket.CancelledKnown && bucket.Cancelled:
+	case bucket.Cancelled:
 		return 130
 	case bucket.SuccessKnown && !bucket.Success:
 		return 1
@@ -368,8 +368,7 @@ func (e *Emitter) buildInvocation(bucket Bucket, phase Phase, hitRate float32) a
 		run.Success = bucket.Success
 		run.CacheBlobStats = bucket.BlobStats
 		switch {
-		case bucket.CancelledKnown && bucket.Cancelled:
-			run.Success = false
+		case bucket.Cancelled:
 			run.Cancelled = true
 			run.Error = errors.New("cancelled by user")
 		case !bucket.Success && bucket.SuccessKnown:

@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/bitrise-io/go-utils/v2/log"
+
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcactivitylog"
 )
 
 type ProxyControl interface {
@@ -307,7 +309,14 @@ func (p *Pipeline) onBucketOpen(bucket Bucket) {
 }
 
 func (p *Pipeline) onBucketReady(b Bucket) {
-	p.enqueue(putJob{phase: PhaseEnriched, bucket: b, hitRate: computeHitRate(b)})
+	logMetrics := readBucketLog(b)
+	if logMetrics.Cancel == xcactivitylog.CancelCancelled {
+		b.Cancelled = true
+		b.Success = false
+		b.SuccessKnown = true
+	}
+
+	p.enqueue(putJob{phase: PhaseEnriched, bucket: b, hitRate: computeHitRate(b, logMetrics)})
 }
 
 func hostAndSelf() (string, int, int64) {

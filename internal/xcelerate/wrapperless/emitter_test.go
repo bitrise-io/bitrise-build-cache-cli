@@ -339,7 +339,7 @@ func TestEmitter_EmitEnriched_LocalLogOmittedOnFailure(t *testing.T) {
 	assert.Empty(t, appender.snapshot(), "failed PUT must not reach the local log")
 }
 
-func TestEmitter_EmitEnriched_CancelledOverridesSuccess(t *testing.T) {
+func TestEmitter_EmitEnriched_CancelledMapsToWireAndLocalLog(t *testing.T) {
 	putter := &recordingPutter{}
 	appender := &recordingAppender{}
 	e := &wrapperless.Emitter{
@@ -349,7 +349,6 @@ func TestEmitter_EmitEnriched_CancelledOverridesSuccess(t *testing.T) {
 
 	b := newBucket()
 	b.Cancelled = true
-	b.CancelledKnown = true
 	b.Success = false
 	b.SuccessKnown = true
 
@@ -372,7 +371,6 @@ func TestEmitter_EmitEnriched_CancelledJSONShape(t *testing.T) {
 
 	b := newBucket()
 	b.Cancelled = true
-	b.CancelledKnown = true
 	b.Success = false
 	b.SuccessKnown = true
 
@@ -411,7 +409,6 @@ func TestEmitter_EmitSlim_DoesNotCarryCancelled(t *testing.T) {
 
 	b := newBucket()
 	b.Cancelled = true
-	b.CancelledKnown = true
 	b.Success = false
 	b.SuccessKnown = true
 
