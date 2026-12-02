@@ -57,9 +57,9 @@ type Client struct {
 	lastErrAt   time.Time
 }
 
-// FromEnv builds a Client from the first usable pair, the Build Hub one first. A
-// pair is usable when both halves are set and the URL is a trusted https one; halves
-// are never combined across pairs.
+// FromEnv builds a Client from the first usable pair: the Build Hub one, the product-neutral
+// one, then the one in the VM env file. A pair is usable when both halves are set and the URL
+// is a trusted https one; halves are never combined across pairs.
 func FromEnv(envs map[string]string) (*Client, bool) {
 	p, ok := vmTokenPair(envs)
 	if !ok {
@@ -80,7 +80,7 @@ func FromEnv(envs map[string]string) (*Client, bool) {
 	}, true
 }
 
-// TokenEnv names the env var holding the VM token FromEnv would exchange, or "".
+// TokenEnv names the env var, or the file, holding the VM token FromEnv would exchange, or "".
 func TokenEnv(envs map[string]string) string {
 	p, ok := vmTokenPair(envs)
 	if !ok {
@@ -99,15 +99,29 @@ func vmTokenPair(envs map[string]string) (pair, bool) {
 		{auth.EnvBuildHubVMToken, auth.EnvBuildHubVMTokenURL},
 		{auth.EnvVMToken, auth.EnvVMTokenURL},
 	} {
-		vmToken := strings.TrimSpace(envs[keys[0]])
-		// The VM token is sent to this URL, so one outside Bitrise's domains is not a broker.
-		tokenURL := trustedurl.FromEnv(envs, keys[1], "https")
-		if vmToken != "" && tokenURL != "" {
-			return pair{tokenEnv: keys[0], vmToken: vmToken, tokenURL: tokenURL}, true
+		if p, ok := pairFrom(envs, keys[0], keys[1]); ok {
+			return p, true
 		}
 	}
 
+	if p, ok := pairFrom(vmEnvFileVars(envs), auth.EnvVMToken, auth.EnvVMTokenURL); ok {
+		p.tokenEnv = "~/" + vmEnvFileName
+
+		return p, true
+	}
+
 	return pair{}, false
+}
+
+func pairFrom(vars map[string]string, tokenKey, urlKey string) (pair, bool) {
+	vmToken := strings.TrimSpace(vars[tokenKey])
+	// The VM token is sent to this URL, so one outside Bitrise's domains is not a broker.
+	tokenURL := trustedurl.FromEnv(vars, urlKey, "https")
+	if vmToken == "" || tokenURL == "" {
+		return pair{}, false
+	}
+
+	return pair{tokenEnv: tokenKey, vmToken: vmToken, tokenURL: tokenURL}, true
 }
 
 // Process-wide, so every resolver in one command shares a single cached exchange.

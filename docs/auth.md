@@ -256,7 +256,8 @@ env vars (AUTH_TOKEN + WORKSPACE_ID)
   → GitHub Actions OIDC exchange (OIDC_POLICY_ID + WORKSPACE_ID + GitHub's ACTIONS_ID_TOKEN_REQUEST_*)
   → OS keychain
   → config file, `credentials` key
-  → brokered VM token (BITRISEIO_BUILD_HUB_VM_TOKEN + _URL, else BITRISEIO_VM_TOKEN + _URL)
+  → brokered VM token (BITRISEIO_BUILD_HUB_VM_TOKEN + _URL, else BITRISEIO_VM_TOKEN + _URL,
+    else the same pair in ~/.bitrise-vm.env)
   → config file, `authConfig` (analytics) block
 ```
 
