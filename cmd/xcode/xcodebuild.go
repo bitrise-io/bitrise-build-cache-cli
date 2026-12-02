@@ -408,8 +408,7 @@ type XcodebuildRunner struct {
 	resolveCredential func(ctx context.Context) (authpkg.Credential, authpkg.Origin, error)
 	// analyzerSidecar persists the post-run analyzer Report. If nil, one is
 	// built from Paths.
-	analyzerSidecar analyzerSidecarProducer
-	// injectedDerivedData is the -derivedDataPath assembleArgs added to argv.
+	analyzerSidecar     analyzerSidecarProducer
 	injectedDerivedData string
 }
 
