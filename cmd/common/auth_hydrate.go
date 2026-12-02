@@ -2,6 +2,7 @@ package common
 
 import (
 	"context"
+	"os"
 
 	"github.com/bitrise-io/go-utils/v2/log"
 
@@ -19,7 +20,8 @@ func hydrateStoredAuth(ctx context.Context) {
 	if envs[auth.EnvJWT] != "" || auth.OnGitHubActionsOIDC(envs) {
 		return
 	}
-	logger := log.NewLogger(log.WithDebugLog(IsDebugLogMode))
+	// Stderr: this runs ahead of commands whose stdout is read by a machine, like auth token.
+	logger := log.NewLogger(log.WithDebugLog(IsDebugLogMode), log.WithOutput(os.Stderr))
 	hydrateWith(ctx, envs, live.Default(logger), logger)
 }
 
