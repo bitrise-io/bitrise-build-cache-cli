@@ -4,6 +4,7 @@ package analyzersidecar
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bitrise-io/go-utils/v2/log"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -471,4 +473,53 @@ func TestDescribe_HidesDeadlineText(t *testing.T) {
 	got := describe(fmt.Errorf("buildanalyzer.Run: %w", context.DeadlineExceeded))
 
 	assert.Equal(t, "buildanalyzer.Run: timed out", got)
+}
+
+type recordingLogger struct {
+	log.Logger
+
+	mu    sync.Mutex
+	infos []string
+}
+
+func (r *recordingLogger) Infof(format string, args ...any) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	r.infos = append(r.infos, fmt.Sprintf(format, args...))
+}
+
+func (r *recordingLogger) Debugf(string, ...any) {}
+
+func TestProducer_BuildDBTimeoutIsLoggedAtInfo(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		warning  error
+		unjoined []string
+		want     bool
+	}{
+		{"build.db stage timed out", fmt.Errorf("classify: %w", context.DeadlineExceeded), []string{"build.db"}, true},
+		{"build.db read failed", errors.New("build.db read failed: malformed"), []string{"build.db"}, false},
+		{"build.db joined", fmt.Errorf("prior snapshot unusable: %w", context.DeadlineExceeded), nil, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			producer, _ := newTestProducer(t, func(context.Context, string, buildanalyzer.RunOptions) (buildanalyzer.Report, []error, error) {
+				return buildanalyzer.Report{Unjoined: tc.unjoined}, []error{tc.warning}, nil
+			})
+			logger := &recordingLogger{}
+			producer.Logger = logger
+			logs := writeLogs(t, t.TempDir(), "only.xcactivitylog")
+
+			spawnAndWait(t, producer, Job{InvocationID: "inv", LogPath: logs[0]})
+
+			if !tc.want {
+				assert.Empty(t, logger.infos)
+
+				return
+			}
+			require.Len(t, logger.infos, 1)
+			assert.Contains(t, logger.infos[0], "id=inv: build.db classification timed out")
+			assert.NotContains(t, logger.infos[0], context.DeadlineExceeded.Error())
+		})
+	}
 }

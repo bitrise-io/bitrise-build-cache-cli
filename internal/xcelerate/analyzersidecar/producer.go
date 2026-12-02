@@ -2,9 +2,11 @@ package analyzersidecar
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -186,6 +188,10 @@ func (p *Producer) run(job Job) {
 
 	for _, w := range warnings {
 		p.debugf("Analyzer sidecar id=%s warning: %s", job.InvocationID, describe(w))
+
+		if errors.Is(w, context.DeadlineExceeded) && slices.Contains(report.Unjoined, "build.db") {
+			p.infof("Analyzer sidecar id=%s: build.db classification timed out; the report has no execution reasons", job.InvocationID)
+		}
 	}
 
 	if err := p.Writer.Write(ctx, job.InvocationID, report); err != nil {
@@ -295,6 +301,12 @@ func (p *Producer) snapshotRoot() string {
 	}
 
 	return buildanalyzer.ResolveSnapshotRoot("", utils.AllEnvs(), p.Writer.Paths)
+}
+
+func (p *Producer) infof(format string, args ...any) {
+	if p.Logger != nil {
+		p.Logger.Infof(format, args...)
+	}
 }
 
 func (p *Producer) debugf(format string, args ...any) {
