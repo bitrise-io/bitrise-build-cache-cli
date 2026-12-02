@@ -242,15 +242,21 @@ func attributeRanTask(task *Task, matchedKey string, snap Snapshot, upstream *up
 		return
 	}
 
-	task.UpstreamRanCount = upstream.ranCount(matchedKey)
+	a, ok := upstream.attributed[matchedKey]
+	if !ok {
+		a.count = upstream.ranCount(matchedKey)
+		a.causes = immediateChangeCauses(snap, matchedKey, a.count > 0)
+		upstream.attributed[matchedKey] = a
+	}
+
+	task.UpstreamRanCount = a.count
 	// RootCause is a `task has no ran upstream` signal — head-of-chain
 	// Commands like ClangStatCache run on every build and flooded the
 	// root-cause set with false positives; collectRootCauseKeys filters
 	// them out at the Report level so we keep the Task-level flag honest
 	// even if the aggregate hides it.
-	task.RootCause = task.UpstreamRanCount == 0
-
-	task.ChangeCauseKeys = immediateChangeCauses(snap, matchedKey, task.UpstreamRanCount > 0)
+	task.RootCause = a.count == 0
+	task.ChangeCauseKeys = a.causes
 }
 
 // immediateChangeCauses walks the one-hop upstream Commands and keeps those

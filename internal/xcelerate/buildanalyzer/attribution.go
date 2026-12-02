@@ -109,10 +109,17 @@ type upstreamIndex struct {
 	mark  []uint32
 	gen   uint32
 	stack []int32
+	// attributed is per rule key: a swift driver's rule backs every one of its sub-events.
+	attributed map[string]attribution
+}
+
+type attribution struct {
+	count  int
+	causes []string
 }
 
 func newUpstreamIndex(snap Snapshot) *upstreamIndex {
-	return &upstreamIndex{snap: snap, ids: make(map[string]int32, len(snap.Deps))}
+	return &upstreamIndex{snap: snap, ids: make(map[string]int32, len(snap.Deps)), attributed: map[string]attribution{}}
 }
 
 // ranCount equals len(UpstreamRanCommands(snap, cmdKey)).
