@@ -144,24 +144,46 @@ func JoinManifest(report *Report, manifest Manifest) {
 	}
 
 	matched := make(map[string]struct{}, len(manifest.Commands))
+	// A driver's file lists go on one task only: its own row, else its first sub-event.
+	var subEvents []int
 
 	for i := range report.Tasks {
 		task := &report.Tasks[i]
 
-		hit, ok := matchCommand(task.Key, bySignature, byDescription, swiftDriverCompilations)
-		if !ok {
-			continue
+		hit, own := matchCommand(task.Key, bySignature, byDescription)
+		if !own {
+			var ok bool
+			if hit, ok = matchSwiftDriver(task.Key, swiftDriverCompilations); !ok {
+				continue
+			}
 		}
-
-		matched[hit.manifestKey] = struct{}{}
 
 		task.Planned = true
 		task.ManifestKey = hit.manifestKey
 		task.Priority = hit.priority
 		task.Tool = hit.cmd.Tool
+
+		if !own {
+			subEvents = append(subEvents, i)
+
+			continue
+		}
+
+		matched[hit.manifestKey] = struct{}{}
 		task.Inputs = hit.cmd.Inputs
 		task.Outputs = hit.cmd.Outputs
 		task.Args = hit.cmd.Args
+	}
+
+	for _, i := range subEvents {
+		task := &report.Tasks[i]
+		if _, done := matched[task.ManifestKey]; done {
+			continue
+		}
+
+		matched[task.ManifestKey] = struct{}{}
+		cmd := manifest.Commands[task.ManifestKey]
+		task.Inputs, task.Outputs, task.Args = cmd.Inputs, cmd.Outputs, cmd.Args
 	}
 
 	// Append planned-only Tasks so the dot renderer can render them greyed-out.
@@ -199,34 +221,37 @@ func JoinManifest(report *Report, manifest Manifest) {
 	report.Dependencies = deriveDependencies(manifest)
 }
 
-// matchCommand runs a Task.Key through the three lookup indexes in priority
-// order: exact signature match first (the strongest identity), then
-// normalized description (handles the `\ ` escape differences between
-// activity-log signatures and manifest descriptions), then the swift-driver
-// sub-event fallback that attributes SwiftCompile / SwiftEmitModule /
-// SwiftDriverJobDiscovery activity-log rows to their parent manifest
-// `SwiftDriver Compilation <target>` command.
-func matchCommand(taskKey string, bySignature, byDescription, swiftDrivers map[string]commandEntry) (commandEntry, bool) {
+// matchCommand finds the Command a Task.Key is the row of: exact signature
+// first (the strongest identity), then normalized description (handles the
+// `\ ` escape differences between activity-log signatures and manifest
+// descriptions).
+func matchCommand(taskKey string, bySignature, byDescription map[string]commandEntry) (commandEntry, bool) {
 	if entry, found := bySignature[taskKey]; found {
 		return entry, true
 	}
 
-	normalized := normalizeMatchKey(stripInTargetSuffix(taskKey))
-	if entry, found := byDescription[normalized]; found {
+	entry, found := byDescription[normalizeMatchKey(stripInTargetSuffix(taskKey))]
+
+	return entry, found
+}
+
+// matchSwiftDriver attributes a SwiftCompile / SwiftEmitModule /
+// SwiftDriverJobDiscovery row to its parent `SwiftDriver Compilation <target>`
+// Command, preferring the one for the row's own arch.
+func matchSwiftDriver(taskKey string, swiftDrivers map[string]commandEntry) (commandEntry, bool) {
+	target := extractSwiftSubEventTarget(taskKey)
+	if target == "" {
+		return commandEntry{}, false
+	}
+
+	_, rest, _ := strings.Cut(taskKey, " ")
+	if entry, found := swiftDrivers[target+" "+swiftVariantArch(rest)]; found {
 		return entry, true
 	}
 
-	if target := extractSwiftSubEventTarget(taskKey); target != "" {
-		_, rest, _ := strings.Cut(taskKey, " ")
-		if entry, found := swiftDrivers[target+" "+swiftVariantArch(rest)]; found {
-			return entry, true
-		}
-		if entry, found := swiftDrivers[target]; found {
-			return entry, true
-		}
-	}
+	entry, found := swiftDrivers[target]
 
-	return commandEntry{}, false
+	return entry, found
 }
 
 // putFirst keeps the lowest manifest key per index key, so a collision resolves the same way every run.

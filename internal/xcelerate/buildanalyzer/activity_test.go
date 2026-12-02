@@ -668,7 +668,7 @@ func TestJoinManifest_AttachesSwiftSubEventsToParentDriver(t *testing.T) {
 	// Activity-log SwiftCompile / SwiftEmitModule / SwiftDriverJobDiscovery
 	// rows are sub-events of the swift driver with no separate manifest
 	// entry. JoinManifest attributes them to the parent driver command by
-	// target name so Planned=true and the Tool/Inputs/Outputs match.
+	// target name so Planned=true and the Tool match.
 	report := buildanalyzer.Report{
 		Tasks: []buildanalyzer.Task{
 			{Key: `SwiftCompile normal arm64 Compiling\ App.swift /tmp/App.swift (in target 'MinimalApp' from project 'MinimalApp')`, Ran: true},
@@ -691,6 +691,38 @@ func TestJoinManifest_AttachesSwiftSubEventsToParentDriver(t *testing.T) {
 	for i, task := range report.Tasks[:3] {
 		assert.True(t, task.Planned, "swift sub-event %d should attach to parent driver", i)
 		assert.Equal(t, "swift-driver-compilation", task.Tool, "sub-event %d inherits driver's tool", i)
+	}
+	assert.Equal(t, []string{"MinimalApp.swiftmodule"}, report.Tasks[0].Outputs, "without a driver row, its first sub-event carries the lists")
+	assert.Empty(t, report.Tasks[1].Outputs)
+	assert.Empty(t, report.Tasks[2].Outputs)
+}
+
+func TestJoinManifest_DriverFileListsAreNotCopiedToEachSubEvent(t *testing.T) {
+	const desc = "SwiftDriver Compilation App normal arm64 com.apple.xcode.tools.swift.compiler"
+	report := buildanalyzer.Report{
+		Tasks: []buildanalyzer.Task{
+			{Key: `SwiftCompile normal arm64 /tmp/A.swift (in target 'App' from project 'App')`, Ran: true},
+			{Key: `SwiftDriver\ Compilation App normal arm64 com.apple.xcode.tools.swift.compiler (in target 'App' from project 'App')`, Ran: true},
+			{Key: `SwiftCompile normal arm64 /tmp/B.swift (in target 'App' from project 'App')`, Ran: true},
+		},
+	}
+	manifest := buildanalyzer.Manifest{Commands: map[string]buildanalyzer.ManifestCommand{
+		"P0:target-App:Debug:" + desc: {
+			Tool: "swift-driver-compilation", Description: desc,
+			Inputs: []string{"/tmp/A.swift", "/tmp/B.swift"}, Outputs: []string{"/dd/A.o", "/dd/B.o"}, Args: []string{"swiftc"},
+		},
+	}}
+
+	buildanalyzer.JoinManifest(&report, manifest)
+
+	require.Len(t, report.Tasks, 3, "the driver is matched, so no planned-only row")
+	assert.Equal(t, []string{"/dd/A.o", "/dd/B.o"}, report.Tasks[1].Outputs)
+	for _, i := range []int{0, 2} {
+		assert.True(t, report.Tasks[i].Planned)
+		assert.Equal(t, report.Tasks[1].ManifestKey, report.Tasks[i].ManifestKey)
+		assert.Empty(t, report.Tasks[i].Inputs)
+		assert.Empty(t, report.Tasks[i].Outputs)
+		assert.Empty(t, report.Tasks[i].Args)
 	}
 }
 
