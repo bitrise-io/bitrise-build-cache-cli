@@ -92,7 +92,7 @@ func Activate(
 		return fmt.Errorf(ErrFmtCreateXcodeConfig, err)
 	}
 
-	restartProxyOnConfigDelta(logger, osProxy, previous, config)
+	stopProxyOnConfigDelta(logger, osProxy, previous, config)
 
 	if runtime.GOOS == "darwin" {
 		// Resolve the CAS plugin path once so the toolchain install and the IDE
@@ -238,8 +238,8 @@ func proxyStartupDelta(previous, next Config) []string {
 	return changed
 }
 
-// restartProxyOnConfigDelta stops a live proxy running on stale startup config; the next request autostarts a fresh one.
-func restartProxyOnConfigDelta(logger log.Logger, osProxy utils.OsProxy, previous, next Config) {
+// stopProxyOnConfigDelta stops a live proxy running on stale startup config; the next request autostarts a fresh one.
+func stopProxyOnConfigDelta(logger log.Logger, osProxy utils.OsProxy, previous, next Config) {
 	changed := proxyStartupDelta(previous, next)
 	if len(changed) == 0 {
 		return
@@ -268,11 +268,12 @@ func overrideActivateXcodeParamsFromExistingConfig(
 ) Config {
 	existingConfig, err := ReadConfig(osProxy, decoderFactory, envs)
 	if err != nil {
+		logger.Debugf("No readable xcelerate config, comparing against an empty one: %s", err)
 		if isXcelerateInPath(osProxy, envs) {
-			logger.Warnf("It seems that the xcelerate config file is missing, but xcelerate is already in the PATH. \n" +
-				"This will lead to unexpected behavior when determining the xcodebuild path. \n" +
-				"Defaulting to /usr/bin/xcodebuild...")
-			activateXcodeParams.XcodePathOverride = "/usr/bin/xcodebuild"
+			logger.Warnf("It seems that the xcelerate config file is missing, but xcelerate is already in the PATH. \n"+
+				"This will lead to unexpected behavior when determining the xcodebuild path. \n"+
+				"Defaulting to %s...", DefaultXcodePath)
+			activateXcodeParams.XcodePathOverride = DefaultXcodePath
 		}
 
 		return Config{}

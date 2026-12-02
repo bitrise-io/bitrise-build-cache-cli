@@ -14,7 +14,7 @@ import (
 	utilsMocks "github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/utils/mocks"
 )
 
-func fakeProxyRestartSeams(t *testing.T, running bool, stopErr error) *int {
+func fakeProxyStopSeams(t *testing.T, running bool, stopErr error) *int {
 	t.Helper()
 
 	var stopCalls int
@@ -30,7 +30,7 @@ func fakeProxyRestartSeams(t *testing.T, running bool, stopErr error) *int {
 	return &stopCalls
 }
 
-func TestRestartProxyOnConfigDelta(t *testing.T) {
+func TestStopProxyOnConfigDelta(t *testing.T) {
 	base := Config{
 		PushEnabled:                     true,
 		BuildCacheEndpoint:              "grpcs://a",
@@ -64,24 +64,25 @@ func TestRestartProxyOnConfigDelta(t *testing.T) {
 		{"non-startup field change is ignored", base, with(func(c *Config) { c.XcodebuildTimestamps = true }), true, 0},
 		{"no delta leaves proxy alone", base, base, true, 0},
 		{"delta without a live proxy is a no-op", Config{}, base, false, 0},
+		{"unreadable previous config stops live proxy", Config{}, base, true, 1},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			stopCalls := fakeProxyRestartSeams(t, tt.running, nil)
+			stopCalls := fakeProxyStopSeams(t, tt.running, nil)
 
-			restartProxyOnConfigDelta(log.NewLogger(), &utilsMocks.OsProxyMock{}, tt.previous, tt.next)
+			stopProxyOnConfigDelta(log.NewLogger(), &utilsMocks.OsProxyMock{}, tt.previous, tt.next)
 
 			assert.Equal(t, tt.wantStops, *stopCalls)
 		})
 	}
 }
 
-func TestRestartProxyOnConfigDelta_StopFailureOnlyWarns(t *testing.T) {
-	stopCalls := fakeProxyRestartSeams(t, true, errors.New("no usable pid"))
+func TestStopProxyOnConfigDelta_StopFailureOnlyWarns(t *testing.T) {
+	stopCalls := fakeProxyStopSeams(t, true, errors.New("no usable pid"))
 
 	var out bytes.Buffer
-	restartProxyOnConfigDelta(log.NewLogger(log.WithOutput(&out)), &utilsMocks.OsProxyMock{}, Config{PushEnabled: true}, Config{PushEnabled: false})
+	stopProxyOnConfigDelta(log.NewLogger(log.WithOutput(&out)), &utilsMocks.OsProxyMock{}, Config{PushEnabled: true}, Config{PushEnabled: false})
 
 	assert.Equal(t, 1, *stopCalls)
 	assert.Contains(t, out.String(), "xcelerate config changed (cache-push); stopping the proxy so the next build starts it with the new config.")
