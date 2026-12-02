@@ -3,6 +3,7 @@
 package wrapperless
 
 import (
+	"context"
 	"sync"
 	"testing"
 	"time"
@@ -687,4 +688,202 @@ func TestAllocator_IDEBackground_SkipsWhenNoActivity(t *testing.T) {
 	mu.Lock()
 	defer mu.Unlock()
 	assert.Empty(t, buckets, "no activity + no open bucket → no IDE-background emission")
+}
+
+func TestAllocator_PeerParentStampsOpenBucket(t *testing.T) {
+	var buckets []Bucket
+	a, _ := newTestAllocator(t, func(b Bucket) { buckets = append(buckets, b) })
+	a.Init()
+
+	build := func(hex, scheme string, parents ...string) {
+		a.Handle(TimelineEvent{Kind: EventKindStart, Start: Start{At: time.Unix(1, 0), BuildRequestHex: hex, Action: PrimaryActionBuild}})
+		for _, p := range parents {
+			a.Handle(TimelineEvent{Kind: EventKindPeer, Peer: Peer{ParentInvocationID: p}})
+		}
+		a.Handle(TimelineEvent{Kind: EventKindEnd, End: End{At: time.Unix(2, 0), Scheme: scheme, Action: PrimaryActionBuild, UniqueIdentifier: hex, Success: true}})
+	}
+
+	build("aaaa", "A", "parent-A")
+	// Tail peer of build A lands on the spec that build B's Start discards.
+	a.Handle(TimelineEvent{Kind: EventKindPeer, Peer: Peer{ParentInvocationID: "parent-A"}})
+	build("bbbb", "B")
+	build("cccc", "C", "parent-A", "parent-C")
+	build("dddd", "D", "parent-D", "")
+
+	require.Len(t, buckets, 4)
+	assert.Equal(t, "parent-A", buckets[0].ParentInvocationID)
+	assert.Empty(t, buckets[1].ParentInvocationID, "a previous build's parent must not leak into a build without peers")
+	assert.Equal(t, "parent-C", buckets[2].ParentInvocationID, "last parented peer wins")
+	assert.Equal(t, "parent-D", buckets[3].ParentInvocationID, "a parentless peer keeps the parent")
+}
+
+func TestAllocator_PeerParentSurvivesSpecPromotion(t *testing.T) {
+	var buckets []Bucket
+	a, _ := newTestAllocator(t, func(b Bucket) { buckets = append(buckets, b) })
+	a.Init()
+
+	a.Handle(TimelineEvent{Kind: EventKindPeer, Peer: Peer{ParentInvocationID: "parent-warm"}})
+	a.Handle(TimelineEvent{Kind: EventKindEnd, End: End{At: time.Unix(2, 0), Scheme: "Warm", Action: PrimaryActionBuild, UniqueIdentifier: "WARM", Success: true}})
+
+	require.Len(t, buckets, 1)
+	assert.Equal(t, "parent-warm", buckets[0].ParentInvocationID)
+}
+
+func TestAllocator_FlushClosesOnlyTheParentsBucketAndPreemptsIDETimer(t *testing.T) {
+	var mu sync.Mutex
+	var buckets []Bucket
+	a, blobs := newTestAllocator(t, func(b Bucket) {
+		mu.Lock()
+		defer mu.Unlock()
+		buckets = append(buckets, b)
+	})
+	a.IDEBackgroundTO = time.Hour
+	a.Init()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	go a.Run(ctx)
+
+	a.PushStart(Start{At: time.Unix(1, 0), BuildRequestHex: "aaaa", Action: PrimaryActionBuild})
+	a.PushPeer(Peer{ParentInvocationID: "rn-parent"})
+
+	require.True(t, a.Flush(ctx, "other-parent"))
+	mu.Lock()
+	assert.Empty(t, buckets, "another parent's flush leaves the build open")
+	mu.Unlock()
+
+	blobs.set(3)
+	a.PushQuit(Quit{At: time.Unix(2, 0), PID: 7, AncestryIDE: true})
+
+	require.True(t, a.Flush(ctx, "rn-parent"))
+
+	mu.Lock()
+	defer mu.Unlock()
+	require.Len(t, buckets, 1, "the bucket is ready when Flush returns")
+	assert.Equal(t, "rn-parent", buckets[0].ParentInvocationID)
+	assert.Equal(t, BucketReasonCLIImplicit, buckets[0].Reason)
+	assert.Equal(t, int64(3), buckets[0].BlobStats.Download.OpCount)
+
+	a.ideTimerMu.Lock()
+	defer a.ideTimerMu.Unlock()
+	assert.Nil(t, a.ideTimer, "the pending IDE-quit flush is superseded")
+}
+
+func TestAllocator_FlushAfterAnotherBuildsEndEmitsWholeBuildWithParent(t *testing.T) {
+	for _, endParent := range []string{"", "other-parent"} {
+		t.Run("end parent "+endParent, func(t *testing.T) {
+			var buckets []Bucket
+			a, blobs := newTestAllocator(t, func(b Bucket) { buckets = append(buckets, b) })
+			a.IDEBackgroundTO = time.Hour
+			a.Init()
+
+			a.Handle(TimelineEvent{Kind: EventKindStart, Start: Start{At: time.Unix(1, 0), BuildRequestHex: "aaaa", Action: PrimaryActionBuild}})
+			a.Handle(TimelineEvent{Kind: EventKindPeer, Peer: Peer{ParentInvocationID: endParent}})
+			a.Handle(TimelineEvent{Kind: EventKindEnd, End: End{At: time.Unix(2, 0), Scheme: "Earlier", Action: PrimaryActionBuild, UniqueIdentifier: "aaaa", Success: true}})
+			a.Handle(TimelineEvent{Kind: EventKindPeer, Peer: Peer{ParentInvocationID: "rn-parent"}})
+			blobs.set(3)
+			a.Handle(TimelineEvent{Kind: EventKindQuit, Quit: Quit{At: time.Unix(3, 0), PID: 7, AncestryIDE: true}})
+
+			a.Handle(TimelineEvent{Kind: EventKindFlush, Flush: Flush{ParentInvocationID: "rn-parent"}})
+
+			require.Len(t, buckets, 2)
+			assert.Equal(t, "rn-parent", buckets[1].ParentInvocationID)
+			assert.Equal(t, BucketReasonCLIImplicit, buckets[1].Reason)
+			assert.Equal(t, int64(3), buckets[1].BlobStats.Download.OpCount)
+			a.ideTimerMu.Lock()
+			defer a.ideTimerMu.Unlock()
+			assert.Nil(t, a.ideTimer, "the pending IDE-quit flush is superseded")
+		})
+	}
+}
+
+func TestAllocator_FlushOfOwnPostEndTailDetachesItAndLeavesItToIDETimer(t *testing.T) {
+	var buckets []Bucket
+	a, blobs := newTestAllocator(t, func(b Bucket) { buckets = append(buckets, b) })
+	a.IDEBackgroundTO = time.Hour
+	t.Cleanup(a.cancelIDETimer)
+	a.Init()
+
+	a.Handle(TimelineEvent{Kind: EventKindStart, Start: Start{At: time.Unix(1, 0), BuildRequestHex: "aaaa", Action: PrimaryActionBuild}})
+	a.Handle(TimelineEvent{Kind: EventKindPeer, Peer: Peer{ParentInvocationID: "rn-parent"}})
+	a.Handle(TimelineEvent{Kind: EventKindEnd, End: End{At: time.Unix(2, 0), Scheme: "RN", Action: PrimaryActionBuild, UniqueIdentifier: "aaaa", Success: true}})
+	a.Handle(TimelineEvent{Kind: EventKindPeer, Peer: Peer{ParentInvocationID: "rn-parent"}})
+	blobs.set(3)
+	quit := Quit{At: time.Unix(3, 0), PID: 7, AncestryIDE: true}
+	a.Handle(TimelineEvent{Kind: EventKindQuit, Quit: quit})
+
+	a.Handle(TimelineEvent{Kind: EventKindFlush, Flush: Flush{ParentInvocationID: "rn-parent"}})
+
+	require.Len(t, buckets, 1, "the flush closes nothing after the parent's own End")
+	a.ideTimerMu.Lock()
+	timerPending := a.ideTimer != nil
+	a.ideTimerMu.Unlock()
+	require.True(t, timerPending, "the IDE-quit flush stays pending")
+
+	a.flushIDEBackground(quit)
+
+	require.Len(t, buckets, 2)
+	assert.Empty(t, buckets[1].ParentInvocationID)
+	assert.Equal(t, BucketReasonIDEBackground, buckets[1].Reason)
+	assert.Equal(t, int64(3), buckets[1].BlobStats.Download.OpCount)
+}
+
+func TestAllocator_FlushedParentDoesNotLeakIntoNextWarmBuild(t *testing.T) {
+	var buckets []Bucket
+	a, _ := newTestAllocator(t, func(b Bucket) { buckets = append(buckets, b) })
+	a.Init()
+
+	a.Handle(TimelineEvent{Kind: EventKindStart, Start: Start{At: time.Unix(1, 0), BuildRequestHex: "aaaa", Action: PrimaryActionBuild}})
+	a.Handle(TimelineEvent{Kind: EventKindPeer, Peer: Peer{ParentInvocationID: "rn-parent"}})
+	a.Handle(TimelineEvent{Kind: EventKindEnd, End: End{At: time.Unix(2, 0), Scheme: "RN", Action: PrimaryActionBuild, UniqueIdentifier: "aaaa", Success: true}})
+	a.Handle(TimelineEvent{Kind: EventKindPeer, Peer: Peer{ParentInvocationID: "rn-parent"}})
+	a.Handle(TimelineEvent{Kind: EventKindFlush, Flush: Flush{ParentInvocationID: "rn-parent"}})
+
+	a.Handle(TimelineEvent{Kind: EventKindPeer, Peer: Peer{}})
+	a.Handle(TimelineEvent{Kind: EventKindEnd, End: End{At: time.Unix(4, 0), Scheme: "Warm", Action: PrimaryActionBuild, UniqueIdentifier: "WARM", Success: true}})
+
+	require.Len(t, buckets, 2)
+	assert.Equal(t, "Warm", buckets[1].Scheme)
+	assert.Empty(t, buckets[1].ParentInvocationID)
+}
+
+func TestAllocator_FlushOfAnotherParentKeepsSpecParent(t *testing.T) {
+	var buckets []Bucket
+	a, _ := newTestAllocator(t, func(b Bucket) { buckets = append(buckets, b) })
+	a.Init()
+
+	a.Handle(TimelineEvent{Kind: EventKindStart, Start: Start{At: time.Unix(1, 0), BuildRequestHex: "aaaa", Action: PrimaryActionBuild}})
+	a.Handle(TimelineEvent{Kind: EventKindPeer, Peer: Peer{ParentInvocationID: "parent-Q"}})
+	a.Handle(TimelineEvent{Kind: EventKindEnd, End: End{At: time.Unix(2, 0), Scheme: "RN", Action: PrimaryActionBuild, UniqueIdentifier: "aaaa", Success: true}})
+	a.Handle(TimelineEvent{Kind: EventKindPeer, Peer: Peer{ParentInvocationID: "parent-P"}})
+	a.Handle(TimelineEvent{Kind: EventKindFlush, Flush: Flush{ParentInvocationID: "parent-Q"}})
+	a.Handle(TimelineEvent{Kind: EventKindEnd, End: End{At: time.Unix(4, 0), Scheme: "Warm", Action: PrimaryActionBuild, UniqueIdentifier: "WARM", Success: true}})
+
+	require.Len(t, buckets, 2)
+	assert.Equal(t, "parent-P", buckets[1].ParentInvocationID)
+}
+
+func TestAllocator_FlushAfterCloseIntakeReturnsFalse(t *testing.T) {
+	a, _ := newTestAllocator(t, func(Bucket) {})
+	a.CloseIntake()
+
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+
+	assert.False(t, a.Flush(ctx, "rn-parent"))
+}
+
+func TestAllocator_PeerEventsLeaveIntakeRoomForLifecycleEvents(t *testing.T) {
+	a := NewAllocator("h", 1, 0)
+
+	for range intakeCapacity {
+		a.PushPeer(Peer{ParentInvocationID: "p"})
+	}
+	require.Len(t, a.intake, peerIntakeLimit)
+
+	a.PushStart(Start{BuildRequestHex: "aa"})
+	a.PushEnd(End{UniqueIdentifier: "aa"})
+	a.PushQuit(Quit{})
+
+	assert.Len(t, a.intake, peerIntakeLimit+3)
 }

@@ -10,7 +10,6 @@ import (
 	"github.com/bitrise-io/go-utils/v2/log"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
-	"google.golang.org/protobuf/types/known/emptypb"
 
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/utils"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/enrichment"
@@ -22,7 +21,7 @@ const flushSessionRPCTimeout = 30 * time.Second
 // FlushSessionClient captures the subset of the proxy session RPC the flush
 // path depends on; `*grpc.ClientConn`-shaped callers wrap `session.NewSessionClient`.
 type FlushSessionClient interface {
-	FlushSession(ctx context.Context, in *emptypb.Empty, opts ...grpc.CallOption) (*session.FlushSessionResponse, error)
+	FlushSession(ctx context.Context, in *session.FlushSessionRequest, opts ...grpc.CallOption) (*session.FlushSessionResponse, error)
 }
 
 // noPendingMessage is the single stdout line both the proxy-missing branch and
@@ -65,7 +64,7 @@ func printEmittedURLs(ctx context.Context, logger log.Logger, stdout io.Writer, 
 	callCtx, cancel := context.WithTimeout(ctx, flushSessionRPCTimeout)
 	defer cancel()
 
-	resp, err := client.FlushSession(callCtx, &emptypb.Empty{})
+	resp, err := client.FlushSession(callCtx, &session.FlushSessionRequest{})
 	if err != nil {
 		logger.Warnf("FlushSession RPC failed: %s", err)
 
@@ -91,6 +90,44 @@ func printEmittedURLs(ctx context.Context, logger log.Logger, stdout io.Writer, 
 	}
 
 	return nil
+}
+
+// FlushWrapperlessParent has the wrapperless proxy write the parent's xcode child stats now; best-effort.
+func FlushWrapperlessParent(ctx context.Context, logger log.Logger, osProxy utils.OsProxy, parentInvocationID string, timeout time.Duration) {
+	config, err := ReadConfig(osProxy, utils.DefaultDecoderFactory{}, utils.AllEnvs())
+	if err != nil || !config.WrapperlessPipelineEnabled {
+		return
+	}
+
+	if _, running := ProxyOwner(osProxy); !running {
+		logger.Debugf("Wrapperless flush skipped: xcelerate-proxy not running")
+
+		return
+	}
+
+	clientConn, closeFn, err := dialProxy(config.ProxySocketPath)
+	if err != nil {
+		logger.Debugf("Wrapperless flush skipped: %s", err)
+
+		return
+	}
+	defer closeFn()
+
+	flushParent(ctx, logger, session.NewSessionClient(clientConn), parentInvocationID, timeout)
+}
+
+func flushParent(ctx context.Context, logger log.Logger, client FlushSessionClient, parentInvocationID string, timeout time.Duration) {
+	callCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	resp, err := client.FlushSession(callCtx, &session.FlushSessionRequest{ParentInvocationId: parentInvocationID})
+	if err != nil {
+		logger.Debugf("Wrapperless flush for %s failed: %s", parentInvocationID, err)
+
+		return
+	}
+
+	logger.Debugf("Wrapperless flush for %s done, pipeline active: %t", parentInvocationID, resp.GetWrapperlessPipelineActive())
 }
 
 func dialProxy(socketPath string) (*grpc.ClientConn, func(), error) {

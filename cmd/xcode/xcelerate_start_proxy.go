@@ -18,6 +18,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/cmd/common"
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/analytics/multiplatform"
 	authpkg "github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/auth"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/auth/live"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/build_cache/kv"
@@ -32,6 +33,7 @@ import (
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/wrapperless"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/xcodeversion"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/xcresult"
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/pkg/common/childstats"
 	remoteexecution "github.com/bitrise-io/bitrise-build-cache-cli/v3/proto/build/bazel/remote/execution/v2"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/proto/kv_storage"
 )
@@ -230,7 +232,7 @@ func StartXcodeCacheProxy(
 		go bundle.retrier(initialLogger).Run(enrichCtx)
 	}
 
-	pipeline := maybeStartWrapperlessPipeline(enrichCtx, bundle, p, initialLogger)
+	pipeline := maybeStartWrapperlessPipeline(enrichCtx, bundle, p, envProvider, initialLogger)
 
 	bgCtx := context.WithoutCancel(ctx)
 
@@ -257,6 +259,7 @@ func StartXcodeCacheProxy(
 type analyticsBundle struct {
 	client           *analytics.Client
 	authProvider     *live.Bound
+	tokenSupplier    func() string
 	metadata         configcommon.CacheConfigMetadata
 	pending          *enrichment.Store
 	handledManifests *enrichment.HandledManifestStore
@@ -296,10 +299,11 @@ func newAnalyticsBundle(
 	}
 
 	b := &analyticsBundle{
-		client:       client,
-		authProvider: authProvider,
-		metadata:     configcommon.NewMetadata(envProvider, invocationUsername(envProvider), commandFunc, utils.DefaultOsProxy{}, logger),
-		logger:       logger,
+		client:        client,
+		authProvider:  authProvider,
+		tokenSupplier: tokenSupplier,
+		metadata:      configcommon.NewMetadata(envProvider, invocationUsername(envProvider), commandFunc, utils.DefaultOsProxy{}, logger),
+		logger:        logger,
 	}
 
 	if version, buildNumber, err := xcodeversion.Resolve(ctx, config.OriginalXcodebuildPath, commandFunc); err != nil {
@@ -526,6 +530,7 @@ func buildSidecarOptions(listener net.Listener, logger log.Logger) (proxy.Sideca
 		Dir:                  dir,
 		Listener:             wrapped,
 		BuildRequestResolver: proxy.NewDefaultBuildRequestResolver(logger),
+		InvocationParents:    childstats.NewParentIndex().Lookup,
 	}, wrapped
 }
 
@@ -556,6 +561,7 @@ func maybeStartWrapperlessPipeline(
 	ctx context.Context,
 	bundle *analyticsBundle,
 	p *proxy.Proxy,
+	envProvider map[string]string,
 	logger log.Logger,
 ) *wrapperless.Pipeline {
 	if !wrapperlessPipelineEnabled {
@@ -574,25 +580,7 @@ func maybeStartWrapperlessPipeline(
 		return nil
 	}
 
-	emitter := &wrapperless.Emitter{
-		Client:              bundle.client,
-		Auth:                bundle.authProvider.Get(ctx),
-		Metadata:            bundle.metadata,
-		XcodeVersion:        bundle.xcodeVersion,
-		XcodeBuildNumber:    bundle.xcodeBuildNumber,
-		Logger:              logger,
-		PendingSlimPath:     resolver.WrapperlessPendingSlimPath(),
-		PendingEnrichedPath: resolver.WrapperlessPendingEnrichedPath(),
-		// Minted here because the `ensureWatcher` gate — which normally mints
-		// it on the enricher path — is off under wrapperless.
-		LocalLogAppender: invocationlog.Default(logger),
-	}
-	if bundle.healthPath != "" {
-		// Reuse the enricher's health.json so `doctor` observes the same health
-		// rhythm regardless of which flow (wrapper, enricher, wrapperless)
-		// emitted the row.
-		emitter.Health = &enrichment.HealthWriter{Path: bundle.healthPath}
-	}
+	emitter := newWrapperlessEmitter(ctx, bundle, resolver, envProvider, logger)
 
 	seenStore := &wrapperless.HandledManifestStore{Path: resolver.WrapperlessHandledManifestsPath()}
 
@@ -622,4 +610,81 @@ func maybeStartWrapperlessPipeline(
 	logger.Infof("Wrapperless pipeline running alongside enricher (opt-in).")
 
 	return pipeline
+}
+
+func newWrapperlessEmitter(
+	ctx context.Context,
+	bundle *analyticsBundle,
+	resolver paths.Paths,
+	envProvider map[string]string,
+	logger log.Logger,
+) *wrapperless.Emitter {
+	emitter := &wrapperless.Emitter{
+		Client:              bundle.client,
+		Auth:                bundle.authProvider.Get(ctx),
+		Metadata:            bundle.metadata,
+		XcodeVersion:        bundle.xcodeVersion,
+		XcodeBuildNumber:    bundle.xcodeBuildNumber,
+		Logger:              logger,
+		PendingSlimPath:     resolver.WrapperlessPendingSlimPath(),
+		PendingEnrichedPath: resolver.WrapperlessPendingEnrichedPath(),
+		// Minted here because the `ensureWatcher` gate — which normally mints
+		// it on the enricher path — is off under wrapperless.
+		LocalLogAppender: invocationlog.Default(logger),
+		RelationClient:   buildRelationClient(bundle, envProvider, logger),
+		ChildStats:       childStatsLedger{},
+	}
+	if bundle.healthPath != "" {
+		// Reuse the enricher's health.json so `doctor` observes the same health
+		// rhythm regardless of which flow (wrapper, enricher, wrapperless)
+		// emitted the row.
+		emitter.Health = &enrichment.HealthWriter{Path: bundle.healthPath}
+	}
+
+	return emitter
+}
+
+func buildRelationClient(bundle *analyticsBundle, envProvider map[string]string, logger log.Logger) wrapperless.InvocationRelationPutter {
+	if bundle.tokenSupplier == nil {
+		return nil
+	}
+
+	return relationPutter{
+		baseURL: configcommon.MultiplatformAnalyticsURL(envProvider),
+		token:   bundle.tokenSupplier,
+		logger:  logger,
+	}
+}
+
+// relationPutter resolves the token per PUT: the proxy outlives expiring
+// credentials.
+type relationPutter struct {
+	baseURL string
+	token   func() string
+	logger  log.Logger
+}
+
+func (r relationPutter) PutInvocationRelation(rel multiplatform.InvocationRelation) error {
+	client, err := multiplatform.NewClient(r.baseURL, r.token(), r.logger)
+	if err != nil {
+		return fmt.Errorf("create multiplatform analytics client: %w", err)
+	}
+
+	return client.PutInvocationRelation(rel) //nolint:wrapcheck // emitter logs it with parent/child context
+}
+
+type childStatsLedger struct{}
+
+func (childStatsLedger) WriteChildStats(s wrapperless.ChildStats) error {
+	//nolint:wrapcheck // emitter logs it with parent/child context
+	return (&childstats.Writer{RequireLedgerDir: true}).Write(childstats.Entry{
+		ChildInvocationID:  s.ChildInvocationID,
+		ParentInvocationID: s.ParentInvocationID,
+		BuildTool:          "xcode",
+		HitRate:            s.HitStats.Rate,
+		Hits:               s.HitStats.Hits,
+		Total:              s.HitStats.Total,
+		BenchmarkPhase:     s.BenchmarkPhase,
+		Failed:             s.Failed,
+	})
 }

@@ -42,6 +42,15 @@ type Quit struct {
 	AncestryIDE bool
 }
 
+type Peer struct {
+	ParentInvocationID string
+}
+
+type Flush struct {
+	ParentInvocationID string
+	done               chan struct{}
+}
+
 // EventKind tags which signal struct a TimelineEvent carries so Allocator's
 // single-reader goroutine can dispatch without a type switch across the
 // public signal types.
@@ -51,6 +60,8 @@ const (
 	EventKindStart EventKind = iota
 	EventKindEnd
 	EventKindQuit
+	EventKindPeer
+	EventKindFlush
 )
 
 type TimelineEvent struct {
@@ -58,4 +69,6 @@ type TimelineEvent struct {
 	Start Start
 	End   End
 	Quit  Quit
+	Peer  Peer
+	Flush Flush
 }

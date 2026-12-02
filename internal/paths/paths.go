@@ -116,6 +116,11 @@ const (
 	// bitriseCacheSubdir is the per-tool cache/marker root used by activate, refresh, and child-stats.
 	bitriseCacheSubdir = "cache"
 
+	// childStatsLedgerSubdir holds one child-stats ledger dir per parent invocation under BitriseCacheRoot.
+	childStatsLedgerSubdir = "invocations"
+
+	invocationParentRecordFilename = "parent.json"
+
 	// xcelerateBinSubdir holds the xcelerate wrapper scripts (xcodebuild / xcrun) and CLI copy.
 	xcelerateBinSubdir = "bin"
 
@@ -272,6 +277,16 @@ func (p Paths) BitriseCacheRoot() string {
 // BitriseCacheDir is the per-tool cache/marker dir under ~/.bitrise/cache.
 func (p Paths) BitriseCacheDir(tool string) string {
 	return filepath.Join(p.BitriseCacheRoot(), tool)
+}
+
+// ChildStatsLedgerRoot holds one child-stats ledger dir per parent invocation.
+func (p Paths) ChildStatsLedgerRoot() string {
+	return p.BitriseCacheDir(childStatsLedgerSubdir)
+}
+
+// InvocationParentRecordFile is the wrapper's parent record inside parentID's child-stats ledger dir.
+func (p Paths) InvocationParentRecordFile(parentID string) string {
+	return filepath.Join(p.ChildStatsLedgerRoot(), parentID, invocationParentRecordFilename)
 }
 
 // MachineConfigFile is the absolute path of the machine-wide build-cache config file.

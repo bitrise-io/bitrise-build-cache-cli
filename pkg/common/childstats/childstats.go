@@ -8,8 +8,10 @@
 // cross-language: the gradle plugin writes files to the same location.
 //
 // The .childstats.json suffix leaves the per-parent directory free for
-// other future per-invocation ledgers (with their own suffixes) without
-// path collisions.
+// other per-invocation files without path collisions, e.g. parent.json,
+// which the wrapper writes before its child starts (see ParentIndex). A
+// late writer (Writer.RequireLedgerDir) never creates the directory: its
+// absence means the parent already aggregated and cleaned up.
 package childstats
 
 import (
@@ -17,9 +19,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/bitrise-io/go-utils/v2/log"
@@ -77,8 +81,123 @@ func LedgerPath(parentID, childID string) string {
 	return filepath.Join(LedgerDir(parentID), childID+EntryFileSuffix)
 }
 
+// ParentPath returns the path of a parent's ParentRecord.
+func ParentPath(parentID string) string {
+	return ledgerPaths().InvocationParentRecordFile(parentID)
+}
+
+// ParentRecord identifies the wrapper process that hands parentID to its children.
+type ParentRecord struct {
+	PID         int   `json:"pid"`
+	StartTimeMS int64 `json:"start_time_ms"`
+}
+
+// WriteParent records rec as the owner of parentID's ledger dir, keeping existing child entries.
+func WriteParent(parentID string, rec ParentRecord) error {
+	if parentID == "" {
+		return nil
+	}
+
+	path := ParentPath(parentID)
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return fmt.Errorf("create ledger dir: %w", err)
+	}
+
+	data, err := json.Marshal(rec)
+	if err != nil {
+		return fmt.Errorf("marshal parent record: %w", err)
+	}
+
+	if err := writeAtomic(dir, filepath.Base(path), data); err != nil {
+		return err
+	}
+
+	// MkdirAll leaves an existing dir's root untouched; a dot-entry create+remove bumps its mtime for ParentIndex.
+	touch, err := os.CreateTemp(filepath.Dir(dir), ".touch-*")
+	if err != nil {
+		return fmt.Errorf("touch ledger root: %w", err)
+	}
+	_ = touch.Close()
+	_ = os.Remove(touch.Name())
+
+	return nil
+}
+
+// ParentIndex maps a live wrapper process to its parent invocation; a reused PID never matches a stale record.
+type ParentIndex struct {
+	paths paths.Paths
+
+	mu        sync.Mutex
+	scanned   bool
+	scannedAt time.Time
+	byProcess map[ParentRecord]string
+}
+
+// NewParentIndex returns an index over the ledger root; the first Lookup scans it.
+func NewParentIndex() *ParentIndex {
+	return &ParentIndex{paths: ledgerPaths()}
+}
+
+// Lookup returns the parent invocation recorded by the process (pid, startTimeMS).
+func (x *ParentIndex) Lookup(pid int, startTimeMS int64) (string, bool) {
+	if pid <= 0 || startTimeMS == 0 {
+		return "", false
+	}
+
+	info, err := os.Stat(x.paths.ChildStatsLedgerRoot())
+	if err != nil {
+		return "", false
+	}
+
+	x.mu.Lock()
+	defer x.mu.Unlock()
+
+	if !x.scanned || !info.ModTime().Equal(x.scannedAt) {
+		x.byProcess = x.scanParents()
+		x.scannedAt = info.ModTime()
+		x.scanned = true
+	}
+
+	id, ok := x.byProcess[ParentRecord{PID: pid, StartTimeMS: startTimeMS}]
+
+	return id, ok
+}
+
+func (x *ParentIndex) scanParents() map[ParentRecord]string {
+	byProcess := map[ParentRecord]string{}
+
+	entries, err := os.ReadDir(x.paths.ChildStatsLedgerRoot())
+	if err != nil {
+		return byProcess
+	}
+
+	for _, de := range entries {
+		if !de.IsDir() || strings.HasPrefix(de.Name(), ".") {
+			continue
+		}
+
+		data, err := os.ReadFile(x.paths.InvocationParentRecordFile(de.Name())) //nolint:gosec // path is composed from our own ledger root
+		if err != nil {
+			continue
+		}
+
+		var rec ParentRecord
+		if err := json.Unmarshal(data, &rec); err != nil || rec.PID <= 0 || rec.StartTimeMS == 0 {
+			continue
+		}
+
+		byProcess[rec] = de.Name()
+	}
+
+	return byProcess
+}
+
 // Writer persists ledger entries.
-type Writer struct{}
+type Writer struct {
+	// RequireLedgerDir skips the write instead of creating a missing ledger dir.
+	RequireLedgerDir bool
+}
 
 // NewWriter returns a Writer.
 func NewWriter() *Writer {
@@ -102,8 +221,10 @@ func (w *Writer) Write(entry Entry) error {
 	}
 
 	dir := LedgerDir(entry.ParentInvocationID)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return fmt.Errorf("create ledger dir: %w", err)
+	if !w.RequireLedgerDir {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return fmt.Errorf("create ledger dir: %w", err)
+		}
 	}
 
 	data, err := json.Marshal(entry)
@@ -111,8 +232,16 @@ func (w *Writer) Write(entry Entry) error {
 		return fmt.Errorf("marshal entry: %w", err)
 	}
 
-	finalPath := filepath.Join(dir, entry.ChildInvocationID+EntryFileSuffix)
-	tmp, err := os.CreateTemp(dir, entry.ChildInvocationID+".*.tmp")
+	err = writeAtomic(dir, entry.ChildInvocationID+EntryFileSuffix, data)
+	if w.RequireLedgerDir && errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+
+	return err
+}
+
+func writeAtomic(dir, name string, data []byte) error {
+	tmp, err := os.CreateTemp(dir, name+".*.tmp")
 	if err != nil {
 		return fmt.Errorf("create tmp file: %w", err)
 	}
@@ -131,10 +260,10 @@ func (w *Writer) Write(entry Entry) error {
 		return fmt.Errorf("close tmp file: %w", err)
 	}
 
-	if err := os.Rename(tmpPath, finalPath); err != nil {
+	if err := os.Rename(tmpPath, filepath.Join(dir, name)); err != nil {
 		_ = os.Remove(tmpPath)
 
-		return fmt.Errorf("rename ledger entry: %w", err)
+		return fmt.Errorf("rename %s: %w", name, err)
 	}
 
 	return nil
@@ -386,7 +515,11 @@ func Sweep(ttl time.Duration) error {
 }
 
 func ledgerRoot() string {
-	return paths.FromHome(os.Getenv("HOME")).BitriseCacheDir("invocations")
+	return ledgerPaths().ChildStatsLedgerRoot()
+}
+
+func ledgerPaths() paths.Paths {
+	return paths.FromHome(os.Getenv("HOME"))
 }
 
 func readEntry(path string) (Entry, error) {

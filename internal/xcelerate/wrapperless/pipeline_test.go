@@ -4,6 +4,8 @@ package wrapperless_test
 
 import (
 	"context"
+	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -11,12 +13,15 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/blobstats"
+	configcommon "github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/config/common"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/analytics"
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/buildidentity"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/wrapperless"
 )
 
 type fakeProxy struct {
-	mu sync.Mutex
+	mu  sync.Mutex
 	ids []string
 }
 
@@ -209,4 +214,206 @@ func TestPipeline_SlowPUTDoesNotBlockProxyStamp(t *testing.T) {
 
 	ids := proxy.snapshot()
 	require.GreaterOrEqual(t, len(ids), 3, "proxy must be reseated for build 2 while enriched PUT is still blocked")
+}
+
+func TestPipeline_RelationCarriesPerBuildParent(t *testing.T) {
+	putter := &recordingPutter{}
+	relMock := &InvocationRelationPutterMock{}
+	alloc := wrapperless.NewAllocator("h", 42, 1_000)
+
+	p := &wrapperless.Pipeline{
+		HomeDir:   t.TempDir(),
+		Allocator: alloc,
+		Proxy:     &fakeProxy{},
+		Emitter:   &wrapperless.Emitter{Client: putter, RelationClient: relMock, DrainInterval: time.Hour},
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	require.NoError(t, p.Start(ctx))
+
+	builds := []struct{ hex, scheme, parent string }{
+		{"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "BuildA", "parent-A"},
+		{"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "BuildB", "parent-B"},
+		{"cccccccccccccccccccccccccccccccc", "BuildC", ""},
+	}
+	for i, b := range builds {
+		alloc.PushStart(wrapperless.Start{At: time.Unix(int64(10*i), 0), BuildRequestHex: b.hex, Action: wrapperless.PrimaryActionBuild})
+		p.RegisterPeer(os.Getpid(), wrapperless.AncestryCLI, 1, b.parent)
+		alloc.PushEnd(wrapperless.End{
+			At:               time.Unix(int64(10*i+1), 0),
+			Scheme:           b.scheme,
+			Action:           wrapperless.PrimaryActionBuild,
+			UniqueIdentifier: b.hex,
+			Success:          true,
+		})
+	}
+
+	require.Eventually(t, func() bool {
+		n := 0
+		for _, c := range putter.snapshot() {
+			if c.Success {
+				n++
+			}
+		}
+
+		return n == len(builds)
+	}, 2*time.Second, 5*time.Millisecond)
+	p.Close()
+
+	childByScheme := map[string]string{}
+	for _, c := range putter.snapshot() {
+		for _, b := range builds {
+			if strings.Contains(c.Command, b.scheme) {
+				childByScheme[b.scheme] = c.InvocationID
+			}
+		}
+	}
+
+	parentByChild := map[string]string{}
+	for _, c := range relMock.PutInvocationRelationCalls() {
+		parentByChild[c.Rel.ChildInvocationID] = c.Rel.ParentInvocationID
+	}
+
+	assert.Equal(t, map[string]string{
+		childByScheme["BuildA"]: "parent-A",
+		childByScheme["BuildB"]: "parent-B",
+	}, parentByChild, "each relation carries its own build's parent; a parentless build sends none")
+}
+
+type busyBlobs struct{}
+
+func (busyBlobs) TakeSnapshot() *blobstats.Snapshot {
+	return &blobstats.Snapshot{Download: blobstats.DirectionSnapshot{OpCount: 1}} //nolint:exhaustruct
+}
+
+func startParentPipeline(t *testing.T, putter wrapperless.InvocationPutter, blobs wrapperless.BlobStatsSource) (*wrapperless.Pipeline, *wrapperless.Allocator, *ChildStatsWriterMock, *InvocationRelationPutterMock) {
+	t.Helper()
+
+	alloc := wrapperless.NewAllocator("h", 42, 1_000)
+	stats := &ChildStatsWriterMock{}
+	relations := &InvocationRelationPutterMock{}
+	p := &wrapperless.Pipeline{
+		HomeDir:   t.TempDir(),
+		Allocator: alloc,
+		BlobStats: blobs,
+		Proxy:     &fakeProxy{},
+		Emitter: &wrapperless.Emitter{
+			Client:         putter,
+			RelationClient: relations,
+			ChildStats:     stats,
+			Metadata:       configcommon.CacheConfigMetadata{BenchmarkPhase: "warmup"},
+			DrainInterval:  time.Hour,
+		},
+	}
+	require.NoError(t, p.Start(context.Background()))
+
+	return p, alloc, stats, relations
+}
+
+func bucketIDForHex(hex string) string {
+	return buildidentity.Derive(buildidentity.Anchor{Hostname: "h", PID: 42, StartTimeMS: 1_000, BuildRequestHex: hex})
+}
+
+const parentBuildHex = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+
+func TestPipeline_ChildStatsWrittenAtBucketReadyBeforePUT(t *testing.T) {
+	putter := &blockingPutter{block: make(chan struct{})}
+	p, alloc, stats, _ := startParentPipeline(t, putter, nil)
+	t.Cleanup(func() {
+		close(putter.block)
+		p.Close()
+	})
+
+	alloc.PushStart(wrapperless.Start{At: time.Unix(1, 0), BuildRequestHex: parentBuildHex, Action: wrapperless.PrimaryActionBuild})
+	p.RegisterPeer(os.Getpid(), wrapperless.AncestryCLI, 1, "rn-parent")
+	alloc.PushEnd(wrapperless.End{At: time.Unix(2, 0), Scheme: "App", Action: wrapperless.PrimaryActionBuild, UniqueIdentifier: parentBuildHex, Success: false})
+
+	require.Eventually(t, func() bool { return len(stats.WriteChildStatsCalls()) == 1 }, 2*time.Second, 5*time.Millisecond)
+	assert.Empty(t, putter.snapshot(), "no PUT has completed")
+	assert.Equal(t, wrapperless.ChildStats{
+		ParentInvocationID: "rn-parent",
+		ChildInvocationID:  bucketIDForHex(parentBuildHex),
+		BenchmarkPhase:     "warmup",
+		Failed:             true,
+	}, stats.WriteChildStatsCalls()[0].Stats)
+}
+
+func TestPipeline_FlushParentWritesChildStatsBeforeReturning(t *testing.T) {
+	p, alloc, stats, _ := startParentPipeline(t, &recordingPutter{}, nil)
+	t.Cleanup(p.Close)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	alloc.PushStart(wrapperless.Start{At: time.Unix(1, 0), BuildRequestHex: parentBuildHex, Action: wrapperless.PrimaryActionBuild})
+	p.RegisterPeer(os.Getpid(), wrapperless.AncestryCLI, 1, "rn-parent")
+
+	require.True(t, p.FlushParent(ctx, "other-parent"))
+	assert.Empty(t, stats.WriteChildStatsCalls(), "another parent's flush leaves the build open")
+
+	require.True(t, p.FlushParent(ctx, "rn-parent"))
+
+	calls := stats.WriteChildStatsCalls()
+	require.Len(t, calls, 1)
+	assert.Equal(t, "rn-parent", calls[0].Stats.ParentInvocationID)
+	assert.Equal(t, bucketIDForHex(parentBuildHex), calls[0].Stats.ChildInvocationID)
+}
+
+func TestPipeline_FlushParentAfterEndAddsNoSecondEntry(t *testing.T) {
+	p, alloc, stats, _ := startParentPipeline(t, &recordingPutter{}, busyBlobs{})
+	t.Cleanup(p.Close)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	alloc.PushStart(wrapperless.Start{At: time.Unix(1, 0), BuildRequestHex: parentBuildHex, Action: wrapperless.PrimaryActionBuild})
+	p.RegisterPeer(os.Getpid(), wrapperless.AncestryCLI, 1, "rn-parent")
+	alloc.PushEnd(wrapperless.End{At: time.Unix(2, 0), Scheme: "App", Action: wrapperless.PrimaryActionBuild, UniqueIdentifier: parentBuildHex, Success: true})
+	p.RegisterPeer(os.Getpid(), wrapperless.AncestryCLI, 1, "rn-parent")
+
+	require.True(t, p.FlushParent(ctx, "rn-parent"))
+
+	calls := stats.WriteChildStatsCalls()
+	require.Len(t, calls, 1, "the End already closed the build; queued events are handled before the flush")
+	assert.False(t, calls[0].Stats.Failed)
+
+	p.RegisterPeer(os.Getpid(), wrapperless.AncestryCLI, 1, "")
+	alloc.PushEnd(wrapperless.End{At: time.Unix(4, 0), Scheme: "App", Action: wrapperless.PrimaryActionBuild, UniqueIdentifier: "WARM", Success: true})
+	require.True(t, p.FlushParent(ctx, "barrier"))
+
+	assert.Len(t, stats.WriteChildStatsCalls(), 1, "a later parentless warm build inherits nothing from the flushed parent")
+}
+
+func TestPipeline_FlushParentEmitsStartlessBuildAfterAnotherParentsEnd(t *testing.T) {
+	p, alloc, stats, relations := startParentPipeline(t, &recordingPutter{}, busyBlobs{})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	alloc.PushStart(wrapperless.Start{At: time.Unix(1, 0), BuildRequestHex: parentBuildHex, Action: wrapperless.PrimaryActionBuild})
+	p.RegisterPeer(os.Getpid(), wrapperless.AncestryCLI, 1, "other-parent")
+	alloc.PushEnd(wrapperless.End{At: time.Unix(2, 0), Scheme: "Other", Action: wrapperless.PrimaryActionBuild, UniqueIdentifier: parentBuildHex, Success: true})
+	p.RegisterPeer(os.Getpid(), wrapperless.AncestryCLI, 1, "rn-parent")
+
+	require.True(t, p.FlushParent(ctx, "rn-parent"))
+
+	var rnChild string
+	for _, c := range stats.WriteChildStatsCalls() {
+		if c.Stats.ParentInvocationID == "rn-parent" {
+			require.Empty(t, rnChild, "exactly one child-stats entry for the flushed parent")
+			rnChild = c.Stats.ChildInvocationID
+		}
+	}
+	require.NotEmpty(t, rnChild)
+
+	p.Close()
+
+	var rnRelations []string
+	for _, c := range relations.PutInvocationRelationCalls() {
+		if c.Rel.ParentInvocationID == "rn-parent" {
+			rnRelations = append(rnRelations, c.Rel.ChildInvocationID)
+		}
+	}
+	assert.Equal(t, []string{rnChild}, rnRelations)
 }

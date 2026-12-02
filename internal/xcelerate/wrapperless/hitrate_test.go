@@ -50,7 +50,7 @@ func blobAndKVDownload(blobHits, blobMiss, kvHits, kvMiss int64) *blobstats.Snap
 	}
 }
 
-func TestComputeHitRate(t *testing.T) {
+func TestComputeHitStats(t *testing.T) {
 	dir := t.TempDir()
 	logBody := "prelude\nnote: 3 hits / 4 cacheable tasks (75%)\ntail\n"
 	logPath := writeXCActivityLog(t, dir, logBody)
@@ -58,39 +58,39 @@ func TestComputeHitRate(t *testing.T) {
 	cases := []struct {
 		name   string
 		bucket Bucket
-		want   float32
+		want   HitStats
 	}{
 		{
 			name:   "empty bucket yields zero",
 			bucket: Bucket{},
-			want:   0,
+			want:   HitStats{},
 		},
 		{
 			name:   "blob-only: 8 hits + 2 misses = 0.8",
 			bucket: Bucket{BlobStats: blobDownload(8, 2)},
-			want:   0.8,
+			want:   HitStats{Rate: 0.8, Hits: 8, Total: 10},
 		},
 		{
 			name:   "blob zero total stays zero",
 			bucket: Bucket{BlobStats: blobDownload(0, 0)},
-			want:   0,
+			want:   HitStats{},
 		},
 		{
 			name:   "zero hits, many misses stays 0",
 			bucket: Bucket{BlobStats: blobDownload(0, 5)},
-			want:   0,
+			want:   HitStats{Rate: 0, Hits: 0, Total: 5},
 		},
 		{
 			name: "blob+KV: KV overrides blob",
 			// Blob is 8 hits + 2 misses = 0.8; KV is 2 hits + 2 misses = 0.5, wins.
 			bucket: Bucket{BlobStats: blobAndKVDownload(8, 2, 2, 2)},
-			want:   0.5,
+			want:   HitStats{Rate: 0.5, Hits: 2, Total: 4},
 		},
 		{
 			name: "blob+KV with KV zero total: KV skipped, blob stays",
 			// KV OpCount + MissCount == 0 so KV tier doesn't apply.
 			bucket: Bucket{BlobStats: blobAndKVDownload(5, 5, 0, 0)},
-			want:   0.5,
+			want:   HitStats{Rate: 0.5, Hits: 5, Total: 10},
 		},
 		{
 			name: "blob+log: log overrides blob (0.75 vs 0.8)",
@@ -98,7 +98,7 @@ func TestComputeHitRate(t *testing.T) {
 				BlobStats:         blobDownload(8, 2),
 				XCActivityLogPath: logPath,
 			},
-			want: 0.75,
+			want: HitStats{Rate: 0.75, Hits: 3, Total: 4},
 		},
 		{
 			name: "blob+KV+log: log overrides KV (0.75 vs 0.5)",
@@ -106,7 +106,7 @@ func TestComputeHitRate(t *testing.T) {
 				BlobStats:         blobAndKVDownload(8, 2, 2, 2),
 				XCActivityLogPath: logPath,
 			},
-			want: 0.75,
+			want: HitStats{Rate: 0.75, Hits: 3, Total: 4},
 		},
 		{
 			name: "log path set but file missing: tier skipped",
@@ -114,14 +114,16 @@ func TestComputeHitRate(t *testing.T) {
 				BlobStats:         blobDownload(8, 2),
 				XCActivityLogPath: filepath.Join(dir, "nope.xcactivitylog"),
 			},
-			want: 0.8,
+			want: HitStats{Rate: 0.8, Hits: 8, Total: 10},
 		},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := computeHitRate(tc.bucket, readBucketLog(tc.bucket))
-			assert.InDelta(t, tc.want, got, 0.001)
+			got := computeHitStats(tc.bucket, readBucketLog(tc.bucket))
+			assert.InDelta(t, tc.want.Rate, got.Rate, 0.001)
+			assert.Equal(t, tc.want.Hits, got.Hits)
+			assert.Equal(t, tc.want.Total, got.Total)
 		})
 	}
 }

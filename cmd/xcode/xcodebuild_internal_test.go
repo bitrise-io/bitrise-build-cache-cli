@@ -17,8 +17,8 @@ import (
 	"google.golang.org/protobuf/types/known/emptypb"
 
 	cmdcommon "github.com/bitrise-io/bitrise-build-cache-cli/v3/cmd/common"
-	authpkg "github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/auth"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/analytics/multiplatform"
+	authpkg "github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/auth"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/config/common"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/config/xcelerate"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/invocations"
@@ -295,7 +295,7 @@ func (c *countingSessionClient) EndSession(_ context.Context, _ *session.EndSess
 	return &emptypb.Empty{}, nil
 }
 
-func (c *countingSessionClient) FlushSession(_ context.Context, _ *emptypb.Empty, _ ...grpc.CallOption) (*session.FlushSessionResponse, error) {
+func (c *countingSessionClient) FlushSession(_ context.Context, _ *session.FlushSessionRequest, _ ...grpc.CallOption) (*session.FlushSessionResponse, error) {
 	return &session.FlushSessionResponse{}, nil
 }
 
@@ -667,7 +667,6 @@ func Test_XcodebuildRunner_Run_UserResultBundlePath_LeftUntouched(t *testing.T) 
 	_, statErr := os.Stat(marker)
 	assert.NoError(t, statErr, "wrapper must not touch the user-supplied bundle")
 }
-
 
 func Test_XcodebuildRunner_refreshCredential(t *testing.T) {
 	stale := authpkg.Credential{Token: "stale", WorkspaceID: "ws"}

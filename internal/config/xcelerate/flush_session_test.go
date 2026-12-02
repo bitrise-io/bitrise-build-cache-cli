@@ -8,11 +8,11 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
-	"google.golang.org/protobuf/types/known/emptypb"
 
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/proto/llvm/session"
 )
@@ -20,9 +20,17 @@ import (
 type fakeFlushClient struct {
 	resp *session.FlushSessionResponse
 	err  error
+
+	gotReq      *session.FlushSessionRequest
+	gotDeadline time.Duration
 }
 
-func (f *fakeFlushClient) FlushSession(_ context.Context, _ *emptypb.Empty, _ ...grpc.CallOption) (*session.FlushSessionResponse, error) {
+func (f *fakeFlushClient) FlushSession(ctx context.Context, req *session.FlushSessionRequest, _ ...grpc.CallOption) (*session.FlushSessionResponse, error) {
+	f.gotReq = req
+	if d, ok := ctx.Deadline(); ok {
+		f.gotDeadline = time.Until(d)
+	}
+
 	return f.resp, f.err
 }
 
@@ -64,4 +72,22 @@ func TestPrintEmittedURLs_RPCErrorExitsZero(t *testing.T) {
 	require.NoError(t, printEmittedURLs(context.Background(), nullLogger{}, buf, client))
 
 	assert.Empty(t, buf.String())
+}
+
+func TestFlushParent_SendsParentWithinTimeout(t *testing.T) {
+	client := &fakeFlushClient{resp: &session.FlushSessionResponse{}}
+
+	flushParent(context.Background(), nullLogger{}, client, "rn-inv", 10*time.Second)
+
+	require.NotNil(t, client.gotReq)
+	assert.Equal(t, "rn-inv", client.gotReq.GetParentInvocationId())
+	assert.InDelta(t, float64(10*time.Second), float64(client.gotDeadline), float64(time.Second))
+}
+
+func TestFlushParent_RPCErrorIsSwallowed(t *testing.T) {
+	client := &fakeFlushClient{err: errors.New("unavailable")}
+
+	assert.NotPanics(t, func() {
+		flushParent(context.Background(), nullLogger{}, client, "rn-inv", time.Second)
+	})
 }

@@ -84,7 +84,8 @@ type Runner struct {
 	doctor buildHealthReporter
 	// resolver answers the readiness gate. Injected so tests do not consult the
 	// machine's real keychain.
-	resolver *live.Resolver
+	resolver     *live.Resolver
+	recordParent func(invocationID string) error
 }
 
 // NewRunner creates a Runner with production pre-run and post-run hooks.
@@ -127,6 +128,7 @@ func NewRunner(params RunnerParams) *Runner {
 		postRun:        newPostRunDeps(logger, resolver),
 		socket:         socket,
 		resolver:       resolver,
+		recordParent:   recordAsParent,
 	}
 
 	if !params.SkipDoctor && utils.AllEnvs()[doctorpkg.EnvSkipDoctor] == "" {
@@ -197,6 +199,12 @@ func (r *Runner) Run(ctx context.Context, args []string, wrapperInvocationID str
 		r.injectCcacheEnv(envMap)
 	}
 	r.maybeInjectEASWorkingDir(envMap, name, cmdArgs)
+
+	if r.recordParent != nil {
+		if err := r.recordParent(wrapperInvocationID); err != nil {
+			r.logger.Debugf("Parent invocation record skipped: %v", err)
+		}
+	}
 
 	start := time.Now()
 	exitCode, execErr := r.execFn(mapToEnviron(envMap), name, cmdArgs...)

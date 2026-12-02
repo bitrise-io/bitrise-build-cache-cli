@@ -64,6 +64,9 @@ type Proxy struct {
 	currentSession *SessionMeta
 	grpcServer     *grpc.Server
 
+	wrapperOwner       atomic.Pointer[wrapperOwner]
+	processStartTimeMS func(pid int) (int64, error)
+
 	// currentBucketID, when non-empty, preempts the per-conn derivedInvocationID
 	// on every unary RPC so wrapperless-pipeline Starts can reseat live
 	// connections to a fresh BE row without mutating per-conn state.
@@ -117,6 +120,8 @@ type SidecarOptions struct {
 	// TagConn ancestry gate (classifyAncestryKind) does not reject the test
 	// process as Unknown.
 	PeerAncestryEntries func(pid int) []AncestryEntry
+	// InvocationParents resolves parents registered by wrapper processes. Nil leaves only the env walk.
+	InvocationParents InvocationParentLookup
 }
 
 const defaultInactivityTimeout = 5 * time.Minute
@@ -137,12 +142,13 @@ func NewProxyWithOptions(
 ) *Proxy {
 	//nolint:exhaustruct
 	proxy := &Proxy{
-		kvClient:      kvClient,
-		pushEnabled:   pushEnabled,
-		sessionState:  newSessionState(),
-		logger:        logger,
-		loggerFactory: loggerFactory,
-		emitter:       emitter,
+		kvClient:           kvClient,
+		pushEnabled:        pushEnabled,
+		sessionState:       newSessionState(),
+		logger:             logger,
+		loggerFactory:      loggerFactory,
+		emitter:            emitter,
+		processStartTimeMS: buildidentity.ProcessStartTimeMS,
 		skipGetCapabilitiesCall: []grpc.ServiceDesc{
 			session.Session_ServiceDesc, // skip GetCapabilities call for session service methods
 		},
@@ -220,13 +226,14 @@ func (p *Proxy) installSidecar(opts SidecarOptions) {
 	}
 
 	p.sidecarStats = &sidecarStatsHandler{
-		listener:                   opts.Listener,
-		registry:                   p.sessionRegistry,
-		writer:                     newSidecarWriter(opts.Dir, p.logger),
-		peerAncestryEntries:        resolver,
-		derivedDataPathFromEntries: peerDerivedDataPath,
-		wrapperSessionActive:       p.wrapperSessionActive,
-		buildRequestResolver:       opts.BuildRequestResolver,
+		listener:                      opts.Listener,
+		registry:                      p.sessionRegistry,
+		writer:                        newSidecarWriter(opts.Dir, p.logger),
+		peerAncestryEntries:           resolver,
+		derivedDataPathFromEntries:    peerDerivedDataPath,
+		parentInvocationIDFromEntries: peerParentResolver{registered: opts.InvocationParents}.resolve,
+		wrapperSessionActive:          p.wrapperSessionActive,
+		buildRequestResolver:          opts.BuildRequestResolver,
 	}
 
 	p.perConnFlushTimer = time.AfterFunc(perConnIdleThreshold, p.firePerConnFlush)
@@ -286,6 +293,10 @@ func (p *Proxy) CurrentBucketID() string {
 // wrapperSessionActive reports whether the SetSession path currently owns the
 // InvocationID. Trampoline/wrapperless derivation defers to the wrapper when true.
 func (p *Proxy) wrapperSessionActive() bool {
+	if owner := p.wrapperOwner.Load(); owner != nil {
+		return owner.alive(p.processStartTimeMS)
+	}
+
 	p.sessionMutex.Lock()
 	defer p.sessionMutex.Unlock()
 
@@ -374,7 +385,7 @@ func (p *Proxy) FlushCurrentSession(ctx context.Context) {
 
 // emitCurrentSessionLocked snapshots + emits under the caller-held sessionMutex.
 func (p *Proxy) emitCurrentSessionLocked(ctx context.Context) {
-	if p.emitter == nil || p.currentSession == nil {
+	if p.currentSession == nil {
 		return
 	}
 
@@ -383,13 +394,13 @@ func (p *Proxy) emitCurrentSessionLocked(ctx context.Context) {
 		p.inactivityTimer = nil
 	}
 
-	meta := *p.currentSession
-	meta.EndTime = p.lastActivity
-	stats := p.sessionState.getStats().toPublic()
+	if p.emitter != nil {
+		meta := *p.currentSession
+		meta.EndTime = p.lastActivity
+		p.emitter.EmitSlim(ctx, meta, p.sessionState.getStats().toPublic())
+	}
 
-	p.emitter.EmitSlim(ctx, meta, stats)
-
-	p.currentSession = nil
+	p.currentSession = nil // even without an emitter: the gate's fallback reads it
 }
 
 func (p *Proxy) inactivityDuration() time.Duration {
@@ -459,6 +470,10 @@ func (p *Proxy) EndSession(ctx context.Context, req *session.EndSessionRequest) 
 	p.sessionMutex.Lock()
 	defer p.sessionMutex.Unlock()
 
+	if owner := p.wrapperOwner.Load(); owner != nil && owner.invocationID == req.GetInvocationId() {
+		p.wrapperOwner.Store(nil)
+	}
+
 	if p.currentSession == nil {
 		p.logger.TDebugf("EndSession no-op for %s: no active session", req.GetInvocationId())
 
@@ -481,10 +496,13 @@ func (p *Proxy) EndSession(ctx context.Context, req *session.EndSessionRequest) 
 }
 
 func (p *Proxy) SetSession(ctx context.Context, request *session.SetSessionRequest) (*emptypb.Empty, error) {
+	owner := p.sessionCaller(ctx, request.GetInvocationId())
+
 	p.sessionMutex.Lock()
 	defer p.sessionMutex.Unlock()
 
 	p.emitCurrentSessionLocked(ctx)
+	p.wrapperOwner.Store(owner)
 
 	p.capabilitiesCalled = false
 
@@ -522,8 +540,21 @@ func (p *Proxy) SetSession(ctx context.Context, request *session.SetSessionReque
 // invocation IDs the hook reports as emitted. nil hook → empty list.
 // WrapperlessPipelineActive signals the wrapperless flow is live so the CLI
 // can suppress the "nothing to flush" message (pipeline emits live).
-func (p *Proxy) FlushSession(ctx context.Context, _ *emptypb.Empty) (*session.FlushSessionResponse, error) {
-	active := p.sidecarStats != nil && p.sidecarStats.wrapperlessPipeline != nil
+// A request with a parent ID only flushes that parent's wrapperless bucket.
+func (p *Proxy) FlushSession(ctx context.Context, req *session.FlushSessionRequest) (*session.FlushSessionResponse, error) {
+	var pipeline WrapperlessPipeline
+	if p.sidecarStats != nil {
+		pipeline = p.sidecarStats.wrapperlessPipeline
+	}
+	active := pipeline != nil
+
+	if parent := req.GetParentInvocationId(); parent != "" {
+		if active && !pipeline.FlushParent(ctx, parent) {
+			p.logger.Debugf("FlushSession: wrapperless flush for parent %s did not complete", parent)
+		}
+
+		return &session.FlushSessionResponse{WrapperlessPipelineActive: active}, nil
+	}
 
 	if p.FlushHook == nil {
 		return &session.FlushSessionResponse{WrapperlessPipelineActive: active}, nil

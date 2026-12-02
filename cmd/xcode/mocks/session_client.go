@@ -24,7 +24,7 @@ var _ session.SessionClient = &SessionClientMock{}
 //			EndSessionFunc: func(ctx context.Context, in *session.EndSessionRequest, opts ...grpc.CallOption) (*emptypb.Empty, error) {
 //				panic("mock out the EndSession method")
 //			},
-//			FlushSessionFunc: func(ctx context.Context, in *emptypb.Empty, opts ...grpc.CallOption) (*session.FlushSessionResponse, error) {
+//			FlushSessionFunc: func(ctx context.Context, in *session.FlushSessionRequest, opts ...grpc.CallOption) (*session.FlushSessionResponse, error) {
 //				panic("mock out the FlushSession method")
 //			},
 //			GetSessionStatsFunc: func(ctx context.Context, in *emptypb.Empty, opts ...grpc.CallOption) (*session.GetSessionStatsResponse, error) {
@@ -44,7 +44,7 @@ type SessionClientMock struct {
 	EndSessionFunc func(ctx context.Context, in *session.EndSessionRequest, opts ...grpc.CallOption) (*emptypb.Empty, error)
 
 	// FlushSessionFunc mocks the FlushSession method.
-	FlushSessionFunc func(ctx context.Context, in *emptypb.Empty, opts ...grpc.CallOption) (*session.FlushSessionResponse, error)
+	FlushSessionFunc func(ctx context.Context, in *session.FlushSessionRequest, opts ...grpc.CallOption) (*session.FlushSessionResponse, error)
 
 	// GetSessionStatsFunc mocks the GetSessionStats method.
 	GetSessionStatsFunc func(ctx context.Context, in *emptypb.Empty, opts ...grpc.CallOption) (*session.GetSessionStatsResponse, error)
@@ -68,7 +68,7 @@ type SessionClientMock struct {
 			// Ctx is the ctx argument value.
 			Ctx context.Context
 			// In is the in argument value.
-			In *emptypb.Empty
+			In *session.FlushSessionRequest
 			// Opts is the opts argument value.
 			Opts []grpc.CallOption
 		}
@@ -142,10 +142,10 @@ func (mock *SessionClientMock) EndSessionCalls() []struct {
 }
 
 // FlushSession calls FlushSessionFunc.
-func (mock *SessionClientMock) FlushSession(ctx context.Context, in *emptypb.Empty, opts ...grpc.CallOption) (*session.FlushSessionResponse, error) {
+func (mock *SessionClientMock) FlushSession(ctx context.Context, in *session.FlushSessionRequest, opts ...grpc.CallOption) (*session.FlushSessionResponse, error) {
 	callInfo := struct {
 		Ctx  context.Context
-		In   *emptypb.Empty
+		In   *session.FlushSessionRequest
 		Opts []grpc.CallOption
 	}{
 		Ctx:  ctx,
@@ -171,12 +171,12 @@ func (mock *SessionClientMock) FlushSession(ctx context.Context, in *emptypb.Emp
 //	len(mockedSessionClient.FlushSessionCalls())
 func (mock *SessionClientMock) FlushSessionCalls() []struct {
 	Ctx  context.Context
-	In   *emptypb.Empty
+	In   *session.FlushSessionRequest
 	Opts []grpc.CallOption
 } {
 	var calls []struct {
 		Ctx  context.Context
-		In   *emptypb.Empty
+		In   *session.FlushSessionRequest
 		Opts []grpc.CallOption
 	}
 	mock.lockFlushSession.RLock()

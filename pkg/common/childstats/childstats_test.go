@@ -81,6 +81,35 @@ func TestWriter_Write_NoOpWhenIDsMissing(t *testing.T) {
 	assert.True(t, os.IsNotExist(err))
 }
 
+func TestWriter_RequireLedgerDir(t *testing.T) {
+	entry := Entry{ChildInvocationID: "child", ParentInvocationID: "parent", BuildTool: "xcode", Hits: 1, Total: 1}
+
+	t.Run("missing dir is skipped, not created", func(t *testing.T) {
+		setHome(t)
+
+		require.NoError(t, (&Writer{RequireLedgerDir: true}).Write(entry))
+
+		assert.NoDirExists(t, LedgerDir("parent"))
+	})
+
+	t.Run("existing dir is written", func(t *testing.T) {
+		setHome(t)
+		require.NoError(t, WriteParent("parent", ParentRecord{PID: 42, StartTimeMS: 1700}))
+
+		require.NoError(t, (&Writer{RequireLedgerDir: true}).Write(entry))
+
+		assert.FileExists(t, LedgerPath("parent", "child"))
+	})
+
+	t.Run("default writer still creates the dir", func(t *testing.T) {
+		setHome(t)
+
+		require.NoError(t, NewWriter().Write(entry))
+
+		assert.FileExists(t, LedgerPath("parent", "child"))
+	})
+}
+
 func TestAggregator_Compute_MissingDirReturnsEmpty(t *testing.T) {
 	setHome(t)
 
@@ -365,4 +394,127 @@ func TestAggregator_Compute_BaselineWithNoActivityIsExcluded(t *testing.T) {
 	assert.Equal(t, 0, summary.BaselineCount, "baseline child with no activity must not be counted")
 	assert.Equal(t, 1, summary.NoActivityCount)
 	assert.InDelta(t, 0.6, summary.MeanHitRate, 1e-6)
+}
+
+func writeRawParent(t *testing.T, dirName string, rec ParentRecord) {
+	t.Helper()
+	path := ParentPath(dirName)
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	data, err := json.Marshal(rec)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(path, data, 0o644))
+}
+
+func TestWriteParent_WritesSnakeCaseRecord(t *testing.T) {
+	setHome(t)
+
+	require.NoError(t, WriteParent("parent-1", ParentRecord{PID: 42, StartTimeMS: 1700}))
+
+	data, err := os.ReadFile(ParentPath("parent-1"))
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"pid":42,"start_time_ms":1700}`, string(data))
+}
+
+func TestWriteParent_KeepsExistingEntriesAndStaysOutOfCompute(t *testing.T) {
+	setHome(t)
+
+	require.NoError(t, NewWriter().Write(Entry{ChildInvocationID: "child", ParentInvocationID: "parent", BuildTool: "gradle", HitRate: 1, Hits: 1, Total: 1}))
+	require.NoError(t, WriteParent("parent", ParentRecord{PID: 42, StartTimeMS: 1700}))
+
+	assert.FileExists(t, LedgerPath("parent", "child"))
+
+	summary, err := NewAggregator("parent").Compute()
+	require.NoError(t, err)
+	assert.Equal(t, 1, summary.ChildCount)
+	assert.Equal(t, 0, summary.SkippedCount)
+}
+
+func TestWriteParent_EmptyIDIsNoOp(t *testing.T) {
+	home := setHome(t)
+
+	require.NoError(t, WriteParent("", ParentRecord{PID: 42, StartTimeMS: 1700}))
+
+	assert.NoDirExists(t, filepath.Join(home, ".bitrise", "cache", "invocations"))
+}
+
+func TestParentIndex_Lookup(t *testing.T) {
+	setHome(t)
+	root := ledgerRoot()
+
+	writeRawParent(t, "stale", ParentRecord{PID: 42, StartTimeMS: 1000})
+	writeRawParent(t, "live", ParentRecord{PID: 42, StartTimeMS: 2000})
+	writeRawParent(t, ".hidden", ParentRecord{PID: 43, StartTimeMS: 3000})
+	require.NoError(t, NewWriter().Write(Entry{ChildInvocationID: "child", ParentInvocationID: "no-record"}))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "parent.json"), []byte(`{"pid":44,"start_time_ms":4000}`), 0o644))
+
+	cases := map[string]struct {
+		pid    int
+		start  int64
+		wantID string
+	}{
+		"live record":               {42, 2000, "live"},
+		"stale record of the pid":   {42, 1000, "stale"},
+		"reused pid, unknown start": {42, 1500, ""},
+		"dot-prefixed dir":          {43, 3000, ""},
+		"file at the root":          {44, 4000, ""},
+		"no start time":             {42, 0, ""},
+		"no pid":                    {0, 2000, ""},
+	}
+
+	index := NewParentIndex()
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			id, ok := index.Lookup(tc.pid, tc.start)
+
+			assert.Equal(t, tc.wantID, id)
+			assert.Equal(t, tc.wantID != "", ok)
+		})
+	}
+}
+
+func TestParentIndex_RootAppearsAfterFirstLookup(t *testing.T) {
+	setHome(t)
+	index := NewParentIndex()
+
+	_, ok := index.Lookup(42, 1700)
+	require.False(t, ok)
+
+	require.NoError(t, WriteParent("parent", ParentRecord{PID: 42, StartTimeMS: 1700}))
+
+	id, ok := index.Lookup(42, 1700)
+	assert.True(t, ok)
+	assert.Equal(t, "parent", id)
+}
+
+func TestParentIndex_RescansAfterParentWrittenIntoExistingDir(t *testing.T) {
+	setHome(t)
+	require.NoError(t, NewWriter().Write(Entry{ChildInvocationID: "child", ParentInvocationID: "parent"}))
+	index := NewParentIndex()
+
+	_, ok := index.Lookup(42, 1700)
+	require.False(t, ok)
+
+	require.NoError(t, WriteParent("parent", ParentRecord{PID: 42, StartTimeMS: 1700}))
+
+	id, ok := index.Lookup(42, 1700)
+	assert.True(t, ok, "WriteParent must invalidate a scan cached before the dir got its record")
+	assert.Equal(t, "parent", id)
+
+	entries, err := os.ReadDir(ledgerRoot())
+	require.NoError(t, err)
+	assert.Len(t, entries, 1, "the mtime bump leaves nothing behind in the root")
+}
+
+func TestParentIndex_MissAfterCleanup(t *testing.T) {
+	setHome(t)
+	require.NoError(t, WriteParent("parent", ParentRecord{PID: 42, StartTimeMS: 1700}))
+	index := NewParentIndex()
+
+	_, ok := index.Lookup(42, 1700)
+	require.True(t, ok)
+
+	require.NoError(t, NewAggregator("parent").Cleanup())
+
+	_, ok = index.Lookup(42, 1700)
+	assert.False(t, ok)
 }

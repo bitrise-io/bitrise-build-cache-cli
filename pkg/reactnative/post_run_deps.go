@@ -16,6 +16,7 @@ import (
 	ccacheanalytics "github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/ccache/analytics"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/config/common"
 	machineconfig "github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/config/machine"
+	xcelerateconfig "github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/config/xcelerate"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/invocations"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/utils"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/invocationlog"
@@ -78,7 +79,13 @@ type postRunDeps struct {
 	// run() builds a client from the resolver. Tests inject a stub to assert
 	// the opt-out gate's observable behaviour without a live backend.
 	client invocationClient
+
+	// nil → flushWrapperlessXcode.
+	flushXcode func(ctx context.Context, parentInvocationID string)
 }
+
+// Ample for a bucket close incl. xcactivitylog parse; no longer than the 10 s IDE-quit flush it pre-empts.
+const wrapperlessFlushTimeout = 10 * time.Second
 
 // The credential is resolved in run: a brokered JWT resolved before the build can expire during it.
 func newPostRunDeps(logger log.Logger, resolver *live.Resolver) *postRunDeps {
@@ -122,6 +129,8 @@ func (d *postRunDeps) run(ctx context.Context, wrapperInvocationID string, args 
 			helper.CollectAndSendStats(ctx, "", "")
 		}
 	}
+
+	d.resolveFlushXcode()(ctx, wrapperInvocationID)
 
 	agg := childstats.NewAggregator(wrapperInvocationID)
 	agg.Logger = d.logger
@@ -280,6 +289,18 @@ func (d *postRunDeps) resolveOsProxy() utils.OsProxy {
 	}
 
 	return utils.DefaultOsProxy{}
+}
+
+func (d *postRunDeps) resolveFlushXcode() func(context.Context, string) {
+	if d.flushXcode != nil {
+		return d.flushXcode
+	}
+
+	return d.flushWrapperlessXcode
+}
+
+func (d *postRunDeps) flushWrapperlessXcode(ctx context.Context, parentInvocationID string) {
+	xcelerateconfig.FlushWrapperlessParent(ctx, d.logger, d.resolveOsProxy(), parentInvocationID, wrapperlessFlushTimeout)
 }
 
 func (d *postRunDeps) getMetadata() common.CacheConfigMetadata {

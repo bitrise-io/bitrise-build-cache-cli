@@ -183,3 +183,12 @@ func processStartTime(ctx context.Context, pid int32) (int64, error) {
 
 	return ct, nil
 }
+
+// ProcessStartTimeMS returns pid's start time in ms since epoch; an error means the process is gone.
+func ProcessStartTimeMS(pid int) (int64, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), ancestryLookupLimit)
+	defer cancel()
+
+	//nolint:gosec // PIDs fit in int32 on every OS we target.
+	return processStartTime(ctx, int32(pid))
+}

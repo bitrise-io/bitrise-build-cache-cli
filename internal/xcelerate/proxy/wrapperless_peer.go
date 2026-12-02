@@ -1,14 +1,15 @@
 package proxy
 
 import (
+	"context"
+
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/wrapperless"
 )
 
-// WrapperlessPipeline is the proxy's view of the opt-in single-ID pipeline:
-// only RegisterPeer is exercised from here (on TagConn). Full lifecycle lives
-// in cmd/xcode where the pipeline is constructed.
+// WrapperlessPipeline is the proxy's view of the opt-in single-ID pipeline.
 type WrapperlessPipeline interface {
-	RegisterPeer(pid int, ancestry wrapperless.Ancestry, startTimeMS int64)
+	RegisterPeer(pid int, ancestry wrapperless.Ancestry, startTimeMS int64, parentInvocationID string)
+	FlushParent(ctx context.Context, parentInvocationID string) bool
 }
 
 // SetWrapperlessPipeline wires the opt-in pipeline into the sidecar stats
@@ -41,9 +42,8 @@ func classifyAncestryKind(entries []AncestryEntry) (wrapperless.Ancestry, int, i
 	return wrapperless.AncestryUnknown, 0, 0
 }
 
-// registerWrapperlessPeer feeds the peer's anchorable ancestor into the
-// pipeline's QuitWatcher. No-op when the pipeline is not wired or the ancestry
-// has no anchorable kind.
+// registerWrapperlessPeer feeds the peer's anchorable ancestor and parent
+// invocation into the pipeline.
 func (h *sidecarStatsHandler) registerWrapperlessPeer(entries []AncestryEntry) {
 	if h.wrapperlessPipeline == nil || len(entries) == 0 {
 		return
@@ -54,5 +54,11 @@ func (h *sidecarStatsHandler) registerWrapperlessPeer(entries []AncestryEntry) {
 		return
 	}
 
-	h.wrapperlessPipeline.RegisterPeer(pid, kind, startMS)
+	// A wrapped build reports to its parent itself; stamping the bucket too would count it twice.
+	var parent string
+	if h.parentInvocationIDFromEntries != nil && (h.wrapperSessionActive == nil || !h.wrapperSessionActive()) {
+		parent = h.parentInvocationIDFromEntries(entries)
+	}
+
+	h.wrapperlessPipeline.RegisterPeer(pid, kind, startMS, parent)
 }
