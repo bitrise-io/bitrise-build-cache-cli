@@ -65,9 +65,8 @@ func PickSnapshotForLog(storeRoot, buildHex string, logFinishedAt time.Time) (Sn
 // Snapshot values with PriorRules populated on the current — the shape
 // Classify expects.
 //
-// An empty priorPath leaves PriorRules nil, so Classify runs the single-snapshot
-// path. So does a prior that fails to read or is not the state the current build
-// started from; the current Snapshot then comes back with a non-fatal error.
+// PriorRules stays nil for an empty priorPath, and for a prior that fails to read
+// or is not the state the current build started from, which also returns a non-fatal error.
 func ReadSnapshotPair(ctx context.Context, currentPath, priorPath string) (Snapshot, error) {
 	current, err := ReadBuildDB(ctx, currentPath)
 	if err != nil {

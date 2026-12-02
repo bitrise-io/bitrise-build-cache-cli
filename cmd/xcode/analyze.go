@@ -96,7 +96,7 @@ func runAnalyze(ctx context.Context, out, stderr io.Writer) error {
 	}
 }
 
-// resolveSnapshotRoot is empty, skipping snapshots, when neither is set and the home dir is unknown.
+// resolveSnapshotRoot is empty when neither is set and the home dir is unknown.
 func resolveSnapshotRoot(flag string) string {
 	p, _ := paths.Default()
 

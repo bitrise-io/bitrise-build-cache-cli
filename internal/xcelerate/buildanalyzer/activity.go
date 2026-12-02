@@ -221,10 +221,7 @@ func JoinManifest(report *Report, manifest Manifest) {
 	report.Dependencies = deriveDependencies(manifest)
 }
 
-// matchCommand finds the Command a Task.Key is the row of: exact signature
-// first (the strongest identity), then normalized description (handles the
-// `\ ` escape differences between activity-log signatures and manifest
-// descriptions).
+// matchCommand finds the Command a Task.Key is the row of: by signature, else by normalized description.
 func matchCommand(taskKey string, bySignature, byDescription map[string]commandEntry) (commandEntry, bool) {
 	if entry, found := bySignature[taskKey]; found {
 		return entry, true
@@ -235,9 +232,7 @@ func matchCommand(taskKey string, bySignature, byDescription map[string]commandE
 	return entry, found
 }
 
-// matchSwiftDriver attributes a SwiftCompile / SwiftEmitModule /
-// SwiftDriverJobDiscovery row to its parent `SwiftDriver Compilation <target>`
-// Command, preferring the one for the row's own arch.
+// matchSwiftDriver attributes a swift-driver sub-event row to its target's `SwiftDriver Compilation`, preferring its own arch's.
 func matchSwiftDriver(taskKey string, swiftDrivers map[string]commandEntry) (commandEntry, bool) {
 	target := extractSwiftSubEventTarget(taskKey)
 	if target == "" {

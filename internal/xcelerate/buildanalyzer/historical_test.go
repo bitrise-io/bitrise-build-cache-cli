@@ -39,8 +39,6 @@ func TestPickSnapshotForLog_PicksEarliestAfterCutoff(t *testing.T) {
 	assert.Equal(t, int64(100), prior.Timestamp.Unix())
 }
 
-// TestPickSnapshotForLog_NoneAfterCutoff_LiveIsCurrent: no capture after the
-// build, so the live build.db is current and the newest earlier capture prior.
 func TestPickSnapshotForLog_NoneAfterCutoff_LiveIsCurrent(t *testing.T) {
 	storeRoot := t.TempDir()
 	hex := "abc"

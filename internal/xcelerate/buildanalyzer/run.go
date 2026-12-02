@@ -40,13 +40,8 @@ type RunOptions struct {
 	BuildDBNotAfter time.Time
 }
 
-// Run composes ReadReport → JoinManifest (best-effort) → Classify (best-effort)
-// into a single call shared by the `xcode analyze` CLI and the wrapper /
-// wrapperless sidecar hooks. Honors ctx.Done() between stages. Non-fatal
-// errors from the manifest / classifier stages come back through the returned
-// Warnings slice so hooks can surface them to a debug logger and the CLI can
-// still print its stderr fallback strings without changing user-visible
-// output.
+// Run composes ReadReport → JoinManifest (best-effort) → Classify (best-effort),
+// honoring ctx between stages. Non-fatal manifest / build.db errors come back as warnings.
 func Run(ctx context.Context, logPath string, opts RunOptions) (Report, []error, error) {
 	if logPath == "" {
 		return Report{}, nil, errors.New("buildanalyzer.Run: logPath is required")
@@ -94,9 +89,7 @@ func Run(ctx context.Context, logPath string, opts RunOptions) (Report, []error,
 	return report, warnings, err
 }
 
-// Private — stage wrappers that mirror the CLI's soft-fail semantics without
-// taking a stderr writer. Both return nil on happy-path or no-source-available;
-// errors flow back as warnings the caller can log or format.
+// Private — stage wrappers; their errors come back as warnings.
 
 func joinBuildData(ctx, buildDBCtx context.Context, report *Report, derivedData, manifest string, joinManifest bool, opts RunOptions) ([]error, error) {
 	var warnings []error
@@ -217,10 +210,9 @@ func readBuildDBStage(ctx context.Context, report *Report, derivedData string, o
 	return Snapshot{}, false, fmt.Errorf("build.db read failed: %w", err)
 }
 
-// pickClassifySources mirrors cmd/xcode/analyze.go's precedence logic. Explicit
-// --build-db / empty derived-data / DisableSnapshot short-circuits to the live
-// DB. Otherwise a snapshot taken after the log wins over the live DB, and the
-// newest one taken before it is the prior.
+// pickClassifySources: explicit --build-db / empty derived-data / DisableSnapshot
+// short-circuits to the live DB. Otherwise a snapshot taken after the log wins
+// over the live DB, and the newest one taken before it is the prior.
 func pickClassifySources(report *Report, livePath string, opts RunOptions, derivedData string) (string, string) {
 	if opts.ExplicitBuildDB != "" || opts.DisableSnapshot || opts.SnapshotStoreRoot == "" || derivedData == "" {
 		return livePath, ""

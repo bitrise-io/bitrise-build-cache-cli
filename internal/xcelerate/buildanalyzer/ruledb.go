@@ -60,19 +60,13 @@ type RuleResult struct {
 // blob and resolves each int back to its key_names string so callers see a
 // pure `string -> []string` adjacency. Empty / absent BLOBs result in no
 // Deps entry for that rule.
-//
-// The struct shape is a small deviation from the task spec's `map[string]RuleResult`
-// — the iteration counter has to ride along somewhere and a sentinel key in a
-// bare map would be uglier than naming the field.
 type Snapshot struct {
 	Rules     map[string]RuleResult
 	Deps      map[string][]string
 	Iteration int64
-	// PriorRules carries the rule_results map from the immediately-earlier
-	// snapshot, when one is available (populated by ReadSnapshotPair /
-	// PickSnapshotForLog). Classify uses it to tell new-task from
-	// signature-changed on top of the single-snapshot buckets. Nil when no
-	// prior snapshot was found, leaving only the single-snapshot buckets.
+	// PriorRules is the immediately-earlier snapshot's rule_results, which lets
+	// Classify tell new-task and signature-changed apart; nil leaves only the
+	// single-snapshot buckets.
 	PriorRules map[string]RuleResult
 }
 
