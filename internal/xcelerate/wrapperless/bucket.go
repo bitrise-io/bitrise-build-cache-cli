@@ -41,6 +41,6 @@ type Bucket struct {
 	// XCActivityLogPath copied from the matching End; empty for Start-only
 	// buckets (CLI-implicit / IDE-background) because those have no manifest.
 	XCActivityLogPath string `json:"xcActivityLogPath,omitempty"`
-	// Parent invocation of the last peer that connected while this bucket was open.
+	// Parent invocation of the last parented peer that connected while this bucket was open.
 	ParentInvocationID string `json:"parentInvocationId,omitempty"`
 }

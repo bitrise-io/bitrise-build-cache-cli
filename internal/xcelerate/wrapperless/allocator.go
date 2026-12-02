@@ -164,18 +164,16 @@ func (a *Allocator) Handle(ev TimelineEvent) {
 	}
 }
 
-// Last peer wins, empty included, so a prior build's tail peer cannot leak its parent.
+// A parentless peer (lookup miss, non-descendant helper) never clears a known parent.
 func (a *Allocator) onPeer(p Peer) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
-	if a.open != nil {
+	if a.open != nil && p.ParentInvocationID != "" {
 		a.open.ParentInvocationID = p.ParentInvocationID
 	}
 }
 
-// A bucket of another parent, or none, is left for its own End / Quit. A spec after a
-// scheme End is left too: the CLI closure would drop it and cancel the IDE timer that emits it.
 func (a *Allocator) onFlush(f Flush) {
 	if f.done != nil {
 		defer close(f.done)
@@ -184,12 +182,15 @@ func (a *Allocator) onFlush(f Flush) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
-	if f.ParentInvocationID == "" || a.open == nil || a.open.ParentInvocationID != f.ParentInvocationID ||
-		(a.schemeEmittedSinceStart && isSpec(a.open)) {
+	switch {
+	case f.ParentInvocationID == "" || a.open == nil || a.open.ParentInvocationID != f.ParentInvocationID:
 		return
+	case a.schemeEmittedSinceStart && isSpec(a.open):
+		// Closing would drop the spec and cancel its IDE timer; detaching keeps a later unrelated build from inheriting the parent.
+		a.open.ParentInvocationID = ""
+	default:
+		a.closeAsCLILocked(Quit{At: a.now()}) //nolint:exhaustruct
 	}
-
-	a.closeAsCLILocked(Quit{At: a.now()}) //nolint:exhaustruct
 }
 
 // Run drains the internal intake channel into Handle. On CloseIntake or ctx

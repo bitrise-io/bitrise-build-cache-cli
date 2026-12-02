@@ -375,4 +375,10 @@ func TestPipeline_FlushParentAfterEndAddsNoSecondEntry(t *testing.T) {
 	calls := stats.WriteChildStatsCalls()
 	require.Len(t, calls, 1, "the End already closed the build; queued events are handled before the flush")
 	assert.False(t, calls[0].Stats.Failed)
+
+	p.RegisterPeer(os.Getpid(), wrapperless.AncestryCLI, 1, "")
+	alloc.PushEnd(wrapperless.End{At: time.Unix(4, 0), Scheme: "App", Action: wrapperless.PrimaryActionBuild, UniqueIdentifier: "WARM", Success: true})
+	require.True(t, p.FlushParent(ctx, "barrier"))
+
+	assert.Len(t, stats.WriteChildStatsCalls(), 1, "a later parentless warm build inherits nothing from the flushed parent")
 }
