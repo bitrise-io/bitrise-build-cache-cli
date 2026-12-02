@@ -492,19 +492,21 @@ func (r *recordingLogger) Infof(format string, args ...any) {
 func (r *recordingLogger) Debugf(string, ...any) {}
 
 func TestProducer_BuildDBTimeoutIsLoggedAtInfo(t *testing.T) {
+	timeout := fmt.Errorf("classify: %w", context.DeadlineExceeded)
 	for _, tc := range []struct {
-		name     string
-		warning  error
-		unjoined []string
-		want     bool
+		name      string
+		warnings  []error
+		unjoined  []string
+		wantInfos int
 	}{
-		{"build.db stage timed out", fmt.Errorf("classify: %w", context.DeadlineExceeded), []string{"build.db"}, true},
-		{"build.db read failed", errors.New("build.db read failed: malformed"), []string{"build.db"}, false},
-		{"build.db joined", fmt.Errorf("prior snapshot unusable: %w", context.DeadlineExceeded), nil, false},
+		{"build.db stage timed out", []error{timeout}, []string{"build.db"}, 1},
+		{"build.db read failed", []error{errors.New("build.db read failed: malformed")}, []string{"build.db"}, 0},
+		{"build.db joined", []error{fmt.Errorf("prior snapshot unusable: %w", context.DeadlineExceeded)}, nil, 0},
+		{"prior read and classify both timed out", []error{fmt.Errorf("prior snapshot unusable: %w", context.DeadlineExceeded), timeout}, []string{"build.db"}, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			producer, _ := newTestProducer(t, func(context.Context, string, buildanalyzer.RunOptions) (buildanalyzer.Report, []error, error) {
-				return buildanalyzer.Report{Unjoined: tc.unjoined}, []error{tc.warning}, nil
+			producer, p := newTestProducer(t, func(context.Context, string, buildanalyzer.RunOptions) (buildanalyzer.Report, []error, error) {
+				return buildanalyzer.Report{Unjoined: tc.unjoined}, tc.warnings, nil
 			})
 			logger := &recordingLogger{}
 			producer.Logger = logger
@@ -512,14 +514,12 @@ func TestProducer_BuildDBTimeoutIsLoggedAtInfo(t *testing.T) {
 
 			spawnAndWait(t, producer, Job{InvocationID: "inv", LogPath: logs[0]})
 
-			if !tc.want {
-				assert.Empty(t, logger.infos)
-
-				return
+			readSidecar(t, p, "inv")
+			require.Len(t, logger.infos, tc.wantInfos)
+			for _, info := range logger.infos {
+				assert.Contains(t, info, "id=inv: build.db classification timed out")
+				assert.NotContains(t, info, context.DeadlineExceeded.Error())
 			}
-			require.Len(t, logger.infos, 1)
-			assert.Contains(t, logger.infos[0], "id=inv: build.db classification timed out")
-			assert.NotContains(t, logger.infos[0], context.DeadlineExceeded.Error())
 		})
 	}
 }

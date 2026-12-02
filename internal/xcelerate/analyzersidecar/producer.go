@@ -188,10 +188,11 @@ func (p *Producer) run(job Job) {
 
 	for _, w := range warnings {
 		p.debugf("Analyzer sidecar id=%s warning: %s", job.InvocationID, describe(w))
+	}
 
-		if errors.Is(w, context.DeadlineExceeded) && slices.Contains(report.Unjoined, "build.db") {
-			p.infof("Analyzer sidecar id=%s: build.db classification timed out; the report has no execution reasons", job.InvocationID)
-		}
+	timedOut := slices.ContainsFunc(warnings, func(w error) bool { return errors.Is(w, context.DeadlineExceeded) })
+	if timedOut && slices.Contains(report.Unjoined, "build.db") {
+		p.infof("Analyzer sidecar id=%s: build.db classification timed out; the report has no execution reasons", job.InvocationID)
 	}
 
 	if err := p.Writer.Write(ctx, job.InvocationID, report); err != nil {
