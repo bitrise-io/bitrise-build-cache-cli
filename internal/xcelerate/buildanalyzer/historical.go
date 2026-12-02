@@ -2,6 +2,7 @@ package buildanalyzer
 
 import (
 	"context"
+	"fmt"
 	"time"
 )
 
@@ -64,11 +65,9 @@ func PickSnapshotForLog(storeRoot, buildHex string, logFinishedAt time.Time) (Sn
 // Snapshot values with PriorRules populated on the current — the shape
 // Classify expects.
 //
-// Prior path being empty means "no prior snapshot available"; the function
-// returns the current Snapshot with PriorRules left nil so Classify runs the
-// single-snapshot path. If reading prior fails, PriorRules stays nil and the
-// error is returned non-fatally so the caller can log a warning and keep
-// going — same soft-fail philosophy the single-snapshot path already uses.
+// An empty priorPath leaves PriorRules nil, so Classify runs the single-snapshot
+// path. So does a prior that fails to read or is not the state the current build
+// started from; the current Snapshot then comes back with a non-fatal error.
 func ReadSnapshotPair(ctx context.Context, currentPath, priorPath string) (Snapshot, error) {
 	current, err := ReadBuildDB(ctx, currentPath)
 	if err != nil {
@@ -87,7 +86,30 @@ func ReadSnapshotPair(ctx context.Context, currentPath, priorPath string) (Snaps
 		return current, err
 	}
 
+	if !precedes(prior, current) {
+		return current, fmt.Errorf("prior snapshot at iteration %d is not the state build %d started from", prior.Iteration, current.Iteration)
+	}
+
 	current.PriorRules = prior.Rules
 
 	return current, nil
+}
+
+// precedes reports whether no build ran between prior and current: one would leave a rule built in between.
+func precedes(prior, current Snapshot) bool {
+	if current.Iteration == 0 {
+		return true
+	}
+
+	if prior.Iteration >= current.Iteration {
+		return false
+	}
+
+	for _, rule := range current.Rules {
+		if rule.Iteration > prior.Iteration && rule.Iteration < current.Iteration {
+			return false
+		}
+	}
+
+	return true
 }

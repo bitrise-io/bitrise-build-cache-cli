@@ -163,3 +163,46 @@ func TestPickClassifySources_UsesTheLogsOwnBuildDescription(t *testing.T) {
 
 	assert.Equal(t, own, current)
 }
+
+func TestReadSnapshotPair_KeepsPriorOnlyWhenItIsThePreviousBuildsState(t *testing.T) {
+	current := prepareTempDB(t, []insertRow{
+		{keyID: 1, key: "CA", builtAt: 10},
+		{keyID: 2, key: "CB", builtAt: 7},
+		{keyID: 3, key: "CC", builtAt: 3},
+	}, 10)
+
+	tests := []struct {
+		name           string
+		priorIteration int64
+		wantPrior      bool
+	}{
+		{name: "previous build", priorIteration: 9, wantPrior: true},
+		{name: "older than the last rule built in between", priorIteration: 7, wantPrior: true},
+		{name: "a build ran in between", priorIteration: 5},
+		{name: "taken before Clean Build Folder", priorIteration: 50},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			prior := prepareTempDB(t, []insertRow{{keyID: 1, key: "CZ", builtAt: tc.priorIteration}}, tc.priorIteration)
+
+			snap, err := ReadSnapshotPair(t.Context(), current, prior)
+
+			assert.Equal(t, int64(10), snap.Iteration)
+			if !tc.wantPrior {
+				require.Error(t, err)
+				assert.Nil(t, snap.PriorRules)
+
+				report := Report{Tasks: []Task{{Key: "A", ManifestKey: "A", Ran: true}}}
+				require.NoError(t, Classify(t.Context(), &report, snap))
+				assert.Equal(t, ReasonRanThisBuild, report.Tasks[0].ExecutionReason)
+				assert.False(t, report.Tasks[0].SignatureChanged)
+
+				return
+			}
+
+			require.NoError(t, err)
+			assert.Contains(t, snap.PriorRules, "CZ")
+		})
+	}
+}
