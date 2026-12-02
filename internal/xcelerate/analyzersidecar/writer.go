@@ -76,7 +76,8 @@ func (w *Writer) Write(ctx context.Context, invocationID string, rep buildanalyz
 		}
 	}()
 
-	zw := gzip.NewWriter(tmp)
+	// BestSpeed: the write can sit on the proxy's shutdown path; a valid level never errors.
+	zw, _ := gzip.NewWriterLevel(tmp, gzip.BestSpeed)
 	if err := json.NewEncoder(zw).Encode(rep); err != nil {
 		_ = tmp.Close()
 
