@@ -23,7 +23,7 @@ import (
 // attempts — RecordMiss() bumps MissCount only, leaving OpCount at zero. So
 // the denominator is OpCount + MissCount, matching the wrapper's
 // hits / (hits + misses) formula.
-func computeHitRate(bucket Bucket) float32 {
+func computeHitRate(bucket Bucket, logMetrics xcactivitylog.Metrics) float32 {
 	var hr float32
 
 	if bs := bucket.BlobStats; bs != nil {
@@ -37,11 +37,19 @@ func computeHitRate(bucket Bucket) float32 {
 		}
 	}
 
-	if bucket.XCActivityLogPath != "" {
-		if m, err := xcactivitylog.ReadCompilationCacheMetrics(bucket.XCActivityLogPath); err == nil && m.Total > 0 {
-			hr = m.HitRate
-		}
+	if logMetrics.Total > 0 {
+		hr = logMetrics.HitRate
 	}
 
 	return hr
+}
+
+func readBucketLog(bucket Bucket) xcactivitylog.Metrics {
+	if bucket.XCActivityLogPath == "" {
+		return xcactivitylog.Metrics{Outcome: xcactivitylog.OutcomeFileMissing}
+	}
+
+	m, _ := xcactivitylog.ReadCompilationCacheMetrics(bucket.XCActivityLogPath)
+
+	return m
 }

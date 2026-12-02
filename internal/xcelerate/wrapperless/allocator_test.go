@@ -425,6 +425,31 @@ func TestAllocator_QuitCLI_FlushesImmediately(t *testing.T) {
 	assert.NotEmpty(t, buckets[0].InvocationID)
 }
 
+// Cancel comes only from the End's xcactivitylog, never from Quit timing.
+func TestAllocator_StartClosedByCLIQuit_OutcomeUnknownNotCancelled(t *testing.T) {
+	var buckets []Bucket
+	var mu sync.Mutex
+	a, _ := newTestAllocator(t, func(b Bucket) {
+		mu.Lock()
+		buckets = append(buckets, b)
+		mu.Unlock()
+	})
+
+	a.Handle(TimelineEvent{Kind: EventKindStart, Start: Start{
+		At:              time.Unix(1, 0),
+		BuildRequestHex: "aabbccddeeff00112233445566778899",
+		Action:          PrimaryActionBuild,
+	}})
+	a.Handle(TimelineEvent{Kind: EventKindQuit, Quit: Quit{At: time.Unix(2, 0), PID: 42}})
+
+	mu.Lock()
+	defer mu.Unlock()
+	require.Len(t, buckets, 1)
+	assert.Equal(t, BucketReasonCLIImplicit, buckets[0].Reason)
+	assert.False(t, buckets[0].SuccessKnown)
+	assert.False(t, buckets[0].Cancelled)
+}
+
 // TestAllocator_QuitCLI_AfterRealEndSuppressesAuxBucket pins the suppression:
 // a CLI invocation that ran a scheme-matched End + then Quit must not also
 // mint a CLIImplicit aux bucket for the CAS teardown tail that lands on the

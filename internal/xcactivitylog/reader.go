@@ -60,6 +60,8 @@ type Metrics struct {
 	// identifier Xcode prints in the log body. Best-effort; absence does NOT
 	// demote OutcomeOK.
 	BuildDescriptionHash string
+	// Cancel does not need CompilationCacheMetrics: an Unparsed log can still carry it.
+	Cancel CancelState
 }
 
 // ReadCompilationCacheMetrics returns zero numbers + nil err for the
@@ -113,6 +115,13 @@ func readMetrics(path string, logger log.Logger) (Metrics, error) {
 		return Metrics{Outcome: OutcomeEmpty}, nil
 	}
 
+	m := metricsFromBody(body)
+	m.Cancel = readCancelState(body, path)
+
+	return m, nil
+}
+
+func metricsFromBody(body []byte) Metrics {
 	var hash string
 	if m := buildDescriptionHashRegexp.FindSubmatch(body); m != nil {
 		hash = string(m[1])
@@ -127,10 +136,10 @@ func readMetrics(path string, logger log.Logger) (Metrics, error) {
 			rate = float32(h) / float32(tot)
 		}
 
-		return Metrics{HitRate: rate, Hits: h, Total: tot, Outcome: OutcomeOK, BuildDescriptionHash: hash}, nil
+		return Metrics{HitRate: rate, Hits: h, Total: tot, Outcome: OutcomeOK, BuildDescriptionHash: hash}
 	}
 
-	return Metrics{Outcome: OutcomeUnparsed, BuildDescriptionHash: hash}, nil
+	return Metrics{Outcome: OutcomeUnparsed, BuildDescriptionHash: hash}
 }
 
 // ReadHitRateFromManifest resolves the sibling log path from manifestPath +

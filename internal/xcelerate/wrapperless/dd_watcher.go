@@ -606,7 +606,7 @@ func recursivePath(dir string) string {
 }
 
 // isSealedTerminal reports whether the highLevelStatus marks a completed log
-// entry Xcode will not append to again. S=succeeded, W=warning, F=failed, E=error.
+// entry Xcode will not append to again. S=succeeded or stopped, W=warning, F=failed, E=error.
 func isSealedTerminal(status string) bool {
 	return status == "S" || status == "W" || status == "F" || status == "E"
 }

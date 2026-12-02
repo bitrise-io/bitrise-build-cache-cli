@@ -129,8 +129,8 @@ func (e *Emitter) EmitEnriched(bucket Bucket, hitRate float32) {
 
 	e.appendLocalLog(bucket, inv, hitRate)
 
-	e.logDebug("Emitter: enriched PUT id=%s scheme=%s bytes=%d hitRate=%.2f",
-		inv.InvocationID, bucket.Scheme, snapshotBytes(bucket.BlobStats), hitRate)
+	e.logDebug("Emitter: enriched PUT id=%s scheme=%s bytes=%d hitRate=%.2f cancelled=%t",
+		inv.InvocationID, bucket.Scheme, snapshotBytes(bucket.BlobStats), hitRate, bucket.Cancelled)
 }
 
 // Start kicks off the background drain goroutine that replays entries from
@@ -335,7 +335,10 @@ func (e *Emitter) appendLocalLog(bucket Bucket, inv analytics.Invocation, hitRat
 }
 
 func exitCodeFromBucket(bucket Bucket) int {
-	if bucket.SuccessKnown && !bucket.Success {
+	switch {
+	case bucket.Cancelled:
+		return 130
+	case bucket.SuccessKnown && !bucket.Success:
 		return 1
 	}
 
@@ -362,9 +365,13 @@ func (e *Emitter) buildInvocation(bucket Bucket, phase Phase, hitRate float32) a
 
 	if phase == PhaseEnriched {
 		run.HitRate = hitRate
-		run.Success = bucket.Success
+		run.Success = bucket.Success && !bucket.Cancelled
 		run.CacheBlobStats = bucket.BlobStats
-		if !bucket.Success && bucket.SuccessKnown {
+		switch {
+		case bucket.Cancelled:
+			run.Cancelled = true
+			run.Error = errors.New("cancelled by user")
+		case !bucket.Success && bucket.SuccessKnown:
 			run.Error = errors.New("xcode build failed")
 		}
 	}

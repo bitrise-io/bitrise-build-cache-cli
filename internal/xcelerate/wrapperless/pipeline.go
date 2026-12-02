@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/bitrise-io/go-utils/v2/log"
+
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcactivitylog"
 )
 
 type ProxyControl interface {
@@ -268,6 +270,14 @@ func (p *Pipeline) warnf(format string, args ...any) {
 	p.Logger.Warnf(format, args...)
 }
 
+func (p *Pipeline) debugf(format string, args ...any) {
+	if p.Logger == nil {
+		return
+	}
+
+	p.Logger.Debugf(format, args...)
+}
+
 // RegisterPeer feeds a peer PID into the QuitWatcher. Callers (the proxy)
 // invoke this on each TagConn so the pipeline learns whom to watch.
 func (p *Pipeline) RegisterPeer(pid int, ancestry Ancestry, startTimeMS int64) {
@@ -307,7 +317,17 @@ func (p *Pipeline) onBucketOpen(bucket Bucket) {
 }
 
 func (p *Pipeline) onBucketReady(b Bucket) {
-	p.enqueue(putJob{phase: PhaseEnriched, bucket: b, hitRate: computeHitRate(b)})
+	logMetrics := readBucketLog(b)
+	switch {
+	case logMetrics.Cancel == xcactivitylog.CancelCancelled:
+		b.Cancelled = true
+		b.Success = false
+		b.SuccessKnown = true
+	case logMetrics.Cancel == xcactivitylog.CancelUnknown && b.XCActivityLogPath != "":
+		p.debugf("Pipeline: cancel state unknown for %s (outcome=%v), keeping manifest outcome", b.XCActivityLogPath, logMetrics.Outcome)
+	}
+
+	p.enqueue(putJob{phase: PhaseEnriched, bucket: b, hitRate: computeHitRate(b, logMetrics)})
 }
 
 func hostAndSelf() (string, int, int64) {
