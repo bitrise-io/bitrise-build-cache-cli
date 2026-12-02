@@ -46,7 +46,7 @@ func computeHitRate(bucket Bucket, logMetrics xcactivitylog.Metrics) float32 {
 
 func readBucketLog(bucket Bucket) xcactivitylog.Metrics {
 	if bucket.XCActivityLogPath == "" {
-		return xcactivitylog.Metrics{}
+		return xcactivitylog.Metrics{Outcome: xcactivitylog.OutcomeFileMissing}
 	}
 
 	m, _ := xcactivitylog.ReadCompilationCacheMetrics(bucket.XCActivityLogPath)

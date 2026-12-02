@@ -349,7 +349,7 @@ func TestEmitter_EmitEnriched_CancelledMapsToWireAndLocalLog(t *testing.T) {
 
 	b := newBucket()
 	b.Cancelled = true
-	b.Success = false
+	b.Success = true
 	b.SuccessKnown = true
 
 	e.EmitEnriched(b, 0.5)
@@ -360,34 +360,15 @@ func TestEmitter_EmitEnriched_CancelledMapsToWireAndLocalLog(t *testing.T) {
 	assert.True(t, calls[0].Cancelled, "Cancelled must land as true on the wire")
 	assert.Equal(t, "cancelled by user", calls[0].Error)
 
+	body, err := json.Marshal(calls[0])
+	require.NoError(t, err)
+	assert.Contains(t, string(body), `"cancelled":true`)
+
 	recs := appender.snapshot()
 	require.Len(t, recs, 1)
 	assert.Equal(t, 130, recs[0].ExitCode, "Cancelled bucket must render as exit 130 locally")
 }
 
-func TestEmitter_EmitEnriched_CancelledJSONShape(t *testing.T) {
-	putter := &recordingPutter{}
-	e := &wrapperless.Emitter{Client: putter}
-
-	b := newBucket()
-	b.Cancelled = true
-	b.Success = false
-	b.SuccessKnown = true
-
-	e.EmitEnriched(b, 0)
-
-	calls := putter.snapshot()
-	require.Len(t, calls, 1)
-
-	body, err := json.Marshal(calls[0])
-	require.NoError(t, err)
-	assert.Contains(t, string(body), `"cancelled":true`,
-		"cancelled must serialize onto the wire body so BE can opt in")
-}
-
-// TestEmitter_EmitEnriched_NonCancelled_OmitsCancelled pins the `omitempty`
-// pragma on the Invocation.Cancelled JSON tag: a non-cancelled enriched row
-// must NOT ship `cancelled:false` on the wire.
 func TestEmitter_EmitEnriched_NonCancelled_OmitsCancelled(t *testing.T) {
 	putter := &recordingPutter{}
 	e := &wrapperless.Emitter{Client: putter}

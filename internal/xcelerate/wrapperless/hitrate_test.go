@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/blobstats"
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcactivitylog"
 )
 
 // writeXCActivityLog writes a gzipped xcactivitylog carrying a
@@ -123,4 +124,8 @@ func TestComputeHitRate(t *testing.T) {
 			assert.InDelta(t, tc.want, got, 0.001)
 		})
 	}
+}
+
+func TestReadBucketLog_NoPathIsFileMissing(t *testing.T) {
+	assert.Equal(t, xcactivitylog.OutcomeFileMissing, readBucketLog(Bucket{}).Outcome) //nolint:exhaustruct
 }

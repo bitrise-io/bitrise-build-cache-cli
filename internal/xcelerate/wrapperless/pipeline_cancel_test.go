@@ -30,7 +30,7 @@ func (c *capturePutter) PutInvocation(inv analytics.Invocation) error {
 
 func writeRootTailLog(t *testing.T, flags, result string) string {
 	t.Helper()
-	body := `SLF012#31"3 hits / 4 cacheable tasks (75%)-0(0#--` + flags + `---36"` + pipelineLogUUID + result + `-0(0#`
+	body := `SLF013#31"3 hits / 4 cacheable tasks (75%)-0(0#--` + flags + `---36"` + pipelineLogUUID + result + `-0(0#`
 
 	var buf bytes.Buffer
 	gz := gzip.NewWriter(&buf)

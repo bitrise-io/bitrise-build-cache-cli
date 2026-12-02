@@ -310,10 +310,13 @@ func (p *Pipeline) onBucketOpen(bucket Bucket) {
 
 func (p *Pipeline) onBucketReady(b Bucket) {
 	logMetrics := readBucketLog(b)
-	if logMetrics.Cancel == xcactivitylog.CancelCancelled {
+	switch {
+	case logMetrics.Cancel == xcactivitylog.CancelCancelled:
 		b.Cancelled = true
 		b.Success = false
 		b.SuccessKnown = true
+	case logMetrics.Cancel == xcactivitylog.CancelUnknown && b.XCActivityLogPath != "" && p.Logger != nil:
+		p.Logger.Debugf("Pipeline: cancel state unknown for %s (outcome=%d), keeping manifest outcome", b.XCActivityLogPath, logMetrics.Outcome)
 	}
 
 	p.enqueue(putJob{phase: PhaseEnriched, bucket: b, hitRate: computeHitRate(b, logMetrics)})

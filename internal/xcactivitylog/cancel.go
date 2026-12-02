@@ -7,7 +7,7 @@ import (
 	"strings"
 )
 
-// CancelState is the root section's wasCancelled flag; any layout mismatch yields the zero value CancelUnknown.
+// CancelState is the root section's stopped flag; any layout mismatch yields the zero value CancelUnknown.
 type CancelState int
 
 const (
@@ -18,11 +18,11 @@ const (
 
 const cancelWindowBytes = 32
 
-// Root tail: wasCancelled#isQuiet#wasFetchedFromCache#, nil subtitle/location/commandDetailDesc, uniqueIdentifier (== filename stem).
+// Root tail captured on Xcode 27.2: exactly four ints <int>#<stopped>#<int>#<int>#, then ---36"<uniqueIdentifier == filename stem>.
 //
 //nolint:gochecknoglobals // compiled once, read-only
 var (
-	rootFlagsRegexp = regexp.MustCompile(`\D([01])#([01])#([01])#$`)
+	rootFlagsRegexp = regexp.MustCompile(`[^#\d][01]#([01])#[01]#[01]#$`)
 	logStemRegexp   = regexp.MustCompile(`^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$`)
 )
 

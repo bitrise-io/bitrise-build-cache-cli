@@ -115,8 +115,13 @@ func readMetrics(path string, logger log.Logger) (Metrics, error) {
 		return Metrics{Outcome: OutcomeEmpty}, nil
 	}
 
-	cancel := readCancelState(body, path)
+	m := metricsFromBody(body)
+	m.Cancel = readCancelState(body, path)
 
+	return m, nil
+}
+
+func metricsFromBody(body []byte) Metrics {
 	var hash string
 	if m := buildDescriptionHashRegexp.FindSubmatch(body); m != nil {
 		hash = string(m[1])
@@ -131,10 +136,10 @@ func readMetrics(path string, logger log.Logger) (Metrics, error) {
 			rate = float32(h) / float32(tot)
 		}
 
-		return Metrics{HitRate: rate, Hits: h, Total: tot, Outcome: OutcomeOK, BuildDescriptionHash: hash, Cancel: cancel}, nil
+		return Metrics{HitRate: rate, Hits: h, Total: tot, Outcome: OutcomeOK, BuildDescriptionHash: hash}
 	}
 
-	return Metrics{Outcome: OutcomeUnparsed, BuildDescriptionHash: hash, Cancel: cancel}, nil
+	return Metrics{Outcome: OutcomeUnparsed, BuildDescriptionHash: hash}
 }
 
 // ReadHitRateFromManifest resolves the sibling log path from manifestPath +

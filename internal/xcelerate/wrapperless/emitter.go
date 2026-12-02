@@ -365,7 +365,7 @@ func (e *Emitter) buildInvocation(bucket Bucket, phase Phase, hitRate float32) a
 
 	if phase == PhaseEnriched {
 		run.HitRate = hitRate
-		run.Success = bucket.Success
+		run.Success = bucket.Success && !bucket.Cancelled
 		run.CacheBlobStats = bucket.BlobStats
 		switch {
 		case bucket.Cancelled:
