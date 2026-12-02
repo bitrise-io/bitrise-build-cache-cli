@@ -192,9 +192,12 @@ func pickClassifySources(report *Report, livePath string, opts RunOptions, deriv
 		return livePath, ""
 	}
 
-	buildHex, err := resolveBuildHexForLog(derivedData)
-	if err != nil || buildHex == "" {
-		return livePath, ""
+	buildHex := report.Build.BuildDescriptionHash
+	if buildHex == "" {
+		var err error
+		if buildHex, err = resolveBuildHexForLog(derivedData); err != nil || buildHex == "" {
+			return livePath, ""
+		}
 	}
 
 	current, prior, ok := PickSnapshotForLog(opts.SnapshotStoreRoot, buildHex, report.Build.FinishedAt)

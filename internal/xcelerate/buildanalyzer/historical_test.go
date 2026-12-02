@@ -138,3 +138,28 @@ func TestPickClassifySources_NoPostLogSnapshotUsesLiveDB(t *testing.T) {
 	assert.Equal(t, "/dd/build.db", current)
 	assert.Equal(t, older, prior)
 }
+
+// TestPickClassifySources_UsesTheLogsOwnBuildDescription: a newer plan for
+// another configuration must not lend its snapshot history.
+func TestPickClassifySources_UsesTheLogsOwnBuildDescription(t *testing.T) {
+	dd := t.TempDir()
+	for i, hash := range []string{"debughash", "releasehash"} {
+		planDir := filepath.Join(dd, "Build", "Intermediates.noindex", "XCBuildData", hash+".xcbuilddata")
+		require.NoError(t, os.MkdirAll(planDir, 0o755))
+		manifest := filepath.Join(planDir, "manifest.json")
+		require.NoError(t, os.WriteFile(manifest, []byte(`{"commands":{}}`), 0o644))
+		mtime := time.Unix(int64(1000+i), 0)
+		require.NoError(t, os.Chtimes(manifest, mtime, mtime))
+		require.NoError(t, os.Chtimes(planDir, mtime, mtime))
+	}
+
+	storeRoot := t.TempDir()
+	own := filepath.Join(storeRoot, "debughash", "0000000002-600.db")
+	require.NoError(t, os.MkdirAll(filepath.Dir(own), 0o755))
+	require.NoError(t, os.WriteFile(own, []byte("x"), 0o600))
+
+	report := &Report{Build: BuildMeta{FinishedAt: time.Unix(500, 0), BuildDescriptionHash: "debughash"}}
+	current, _ := pickClassifySources(report, "/dd/build.db", RunOptions{SnapshotStoreRoot: storeRoot}, dd)
+
+	assert.Equal(t, own, current)
+}
