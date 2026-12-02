@@ -5,8 +5,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // RunOptions bundles the inputs Run needs to orchestrate the three analyzer
@@ -34,6 +36,8 @@ type RunOptions struct {
 	Partial PartialReason
 	// FallbackPartial applies as Partial when the log names no plan and the newest one stands in.
 	FallbackPartial PartialReason
+	// BuildDBNotAfter, when set, makes a live build.db modified after it count as a later build's.
+	BuildDBNotAfter time.Time
 }
 
 // Run composes ReadReport → JoinManifest (best-effort) → Classify (best-effort)
@@ -82,7 +86,10 @@ func Run(ctx context.Context, logPath string, opts RunOptions) (Report, []error,
 		joinManifest = report.Partial == ""
 	}
 
-	warnings, err := joinBuildData(ctx, &report, derivedData, manifest, joinManifest, opts)
+	buildDBCtx, cancel := buildDBStageContext(ctx)
+	defer cancel()
+
+	warnings, err := joinBuildData(ctx, buildDBCtx, &report, derivedData, manifest, joinManifest, opts)
 
 	return report, warnings, err
 }
@@ -91,11 +98,23 @@ func Run(ctx context.Context, logPath string, opts RunOptions) (Report, []error,
 // taking a stderr writer. Both return nil on happy-path or no-source-available;
 // errors flow back as warnings the caller can log or format.
 
-func joinBuildData(ctx context.Context, report *Report, derivedData, manifest string, joinManifest bool, opts RunOptions) ([]error, error) {
+func joinBuildData(ctx, buildDBCtx context.Context, report *Report, derivedData, manifest string, joinManifest bool, opts RunOptions) ([]error, error) {
 	var warnings []error
 
 	if err := ctx.Err(); err != nil {
 		return warnings, fmt.Errorf("buildanalyzer.Run: %w", err)
+	}
+
+	var (
+		snap     Snapshot
+		haveSnap bool
+	)
+	if report.Partial == "" || opts.ExplicitBuildDB != "" {
+		var warn error
+		if snap, haveSnap, warn = readBuildDBStage(buildDBCtx, report, derivedData, opts); warn != nil {
+			warnings = append(warnings, warn)
+		}
+		joinManifest = joinManifest && (manifest != "" || report.Partial == "")
 	}
 
 	var manifestJoined, buildDBJoined bool
@@ -111,10 +130,11 @@ func joinBuildData(ctx context.Context, report *Report, derivedData, manifest st
 		return warnings, fmt.Errorf("buildanalyzer.Run: %w", err)
 	}
 
-	if report.Partial == "" || opts.ExplicitBuildDB != "" {
-		var warn error
-		if buildDBJoined, warn = classifyStage(ctx, report, derivedData, opts); warn != nil {
-			warnings = append(warnings, warn)
+	if haveSnap {
+		if err := Classify(buildDBCtx, report, snap); err != nil {
+			warnings = append(warnings, err)
+		} else {
+			buildDBJoined = true
 		}
 	}
 
@@ -130,6 +150,16 @@ func joinBuildData(ctx context.Context, report *Report, derivedData, manifest st
 	}
 
 	return warnings, nil
+}
+
+// buildDBStageContext gives build.db two thirds of what is left, so an overrun still leaves time to deliver the rest.
+func buildDBStageContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		return context.WithCancel(ctx)
+	}
+
+	return context.WithDeadline(ctx, time.Now().Add(time.Until(deadline)*2/3))
 }
 
 func joinManifestStage(report *Report, derivedData, explicit string) (bool, error) {
@@ -152,35 +182,39 @@ func joinManifestStage(report *Report, derivedData, explicit string) (bool, erro
 	return true, nil
 }
 
-func classifyStage(ctx context.Context, report *Report, derivedData string, opts RunOptions) (bool, error) {
+// readBuildDBStage reports false when there is nothing to classify against, marking report partial when build.db is a later build's.
+func readBuildDBStage(ctx context.Context, report *Report, derivedData string, opts RunOptions) (Snapshot, bool, error) {
 	livePath, err := resolveBuildDBPath(opts.ExplicitBuildDB, derivedData)
 	if err != nil {
-		return false, err
+		return Snapshot{}, false, err
 	}
 
 	currentPath, priorPath := pickClassifySources(report, livePath, opts, derivedData)
 	if currentPath == "" {
-		return false, nil
+		return Snapshot{}, false, nil
+	}
+
+	if currentPath == livePath && !opts.BuildDBNotAfter.IsZero() {
+		if info, err := os.Stat(livePath); err == nil && info.ModTime().After(opts.BuildDBNotAfter) {
+			report.Partial = cmp.Or(report.Partial, PartialNewerBuildData)
+
+			return Snapshot{}, false, nil
+		}
 	}
 
 	snap, err := ReadSnapshotPair(ctx, currentPath, priorPath)
-	if err != nil {
-		if priorPath != "" && snap.Rules != nil {
-			if cerr := Classify(ctx, report, snap); cerr != nil {
-				return false, cerr
-			}
+	switch {
+	case err == nil:
+		return snap, true, nil
+	case snap.Rules != nil:
+		return snap, true, fmt.Errorf("prior snapshot unusable: %w", err)
+	case errors.Is(err, ErrBuildDBInFlux):
+		report.Partial = cmp.Or(report.Partial, PartialNewerBuildData)
 
-			return true, fmt.Errorf("prior snapshot read failed: %w", err)
-		}
-
-		return false, fmt.Errorf("build.db read failed: %w", err)
+		return Snapshot{}, false, nil
 	}
 
-	if err := Classify(ctx, report, snap); err != nil {
-		return false, err
-	}
-
-	return true, nil
+	return Snapshot{}, false, fmt.Errorf("build.db read failed: %w", err)
 }
 
 // pickClassifySources mirrors cmd/xcode/analyze.go's precedence logic. Explicit

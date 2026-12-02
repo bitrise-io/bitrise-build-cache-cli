@@ -172,6 +172,7 @@ func (p *Producer) run(job Job) {
 		Command:           job.Command,
 		Partial:           target.partial,
 		FallbackPartial:   target.fallbackPartial,
+		BuildDBNotAfter:   target.buildDBNotAfter,
 	})
 	if err != nil {
 		p.debugf("Analyzer sidecar id=%s: analyze failed: %s", job.InvocationID, describe(err))
@@ -202,6 +203,7 @@ type logTarget struct {
 	path            string
 	partial         buildanalyzer.PartialReason
 	fallbackPartial buildanalyzer.PartialReason
+	buildDBNotAfter time.Time
 }
 
 // resolveLog returns the log to analyze, or a skip reason.
@@ -242,7 +244,7 @@ func resolveLog(job Job) (logTarget, string) {
 		return logTarget{}, "newest activity log predates the run"
 	}
 
-	target := logTarget{path: logPath}
+	target := logTarget{path: logPath, buildDBNotAfter: info.ModTime().Add(buildDBSlack)}
 
 	switch {
 	case filepath.Clean(logPath) != filepath.Clean(newest) || newerBuildDB(derivedData, info.ModTime()):

@@ -201,6 +201,8 @@ func TestRun_PlanAndPartialDecideTheJoins(t *testing.T) {
 		noBuildData      bool
 		explicitManifest bool
 		explicitBuildDB  bool
+		buildDBWriting   bool
+		buildDBNotAfter  time.Duration
 		partial          buildanalyzer.PartialReason
 		fallbackPartial  buildanalyzer.PartialReason
 		wantPartial      buildanalyzer.PartialReason
@@ -223,6 +225,10 @@ func TestRun_PlanAndPartialDecideTheJoins(t *testing.T) {
 		{name: "unnamed plan, newer build data", plan: unnamed, partial: newer, wantPartial: newer},
 		{name: "unnamed plan, newer build data and plan", plan: unnamed, partial: newer, fallbackPartial: newer, wantPartial: newer},
 		{name: "unnamed plan, newer plan, explicit build.db", plan: unnamed, fallbackPartial: newer, explicitBuildDB: true, wantPartial: newer, wantClassified: true},
+		{name: "own plan, build.db written past the bound", plan: matched, buildDBNotAfter: -time.Minute, wantPartial: newer, wantJoined: "Own"},
+		{name: "own plan, build.db within the bound", plan: matched, buildDBNotAfter: time.Minute, wantJoined: "Own", wantClassified: true},
+		{name: "own plan, build.db mid-write", plan: matched, buildDBWriting: true, wantPartial: newer, wantJoined: "Own"},
+		{name: "unnamed plan, build.db mid-write", plan: unnamed, buildDBWriting: true, wantPartial: newer},
 		{name: "named plan, DerivedData without XCBuildData", plan: missing, noBuildData: true},
 		{name: "named plan, DerivedData without XCBuildData, explicit build.db", plan: missing, noBuildData: true, explicitBuildDB: true, wantClassified: true},
 		{name: "named plan without DerivedData", plan: missing, noDerivedData: true, explicitBuildDB: true, wantClassified: true},
@@ -250,7 +256,10 @@ func TestRun_PlanAndPartialDecideTheJoins(t *testing.T) {
 					writePlan(t, dd, own, "Own", now.Add(-time.Minute))
 				}
 				writePlan(t, dd, "ffffffffffffffffffffffffffffffff", "Newest", now)
-				writeBuildDB(t, filepath.Join(dd, "Build", "Intermediates.noindex", "XCBuildData"))
+				db := writeBuildDB(t, filepath.Join(dd, "Build", "Intermediates.noindex", "XCBuildData"))
+				if tc.buildDBWriting {
+					require.NoError(t, os.WriteFile(db+"-journal", []byte("x"), 0o644))
+				}
 			}
 
 			opts := buildanalyzer.RunOptions{
@@ -258,6 +267,9 @@ func TestRun_PlanAndPartialDecideTheJoins(t *testing.T) {
 				DisableSnapshot: true,
 				Partial:         tc.partial,
 				FallbackPartial: tc.fallbackPartial,
+			}
+			if tc.buildDBNotAfter != 0 {
+				opts.BuildDBNotAfter = now.Add(tc.buildDBNotAfter)
 			}
 			if tc.noDerivedData {
 				opts.DerivedDataPath = ""

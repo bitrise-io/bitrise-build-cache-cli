@@ -60,16 +60,9 @@ func ResolveSnapshotRoot(override string, envs map[string]string, p paths.Paths)
 // LocateManifest uses). Missing DB returns ("", nil) so the CLI can soft-fail
 // the same way it does on analyze.
 //
-// Copy strategy: `VACUUM INTO` via modernc.org/sqlite. Verified on a real
-// Kickstarter build.db (40 MB) — iteration preserved, rule_results row count
-// matches, snapshot ~8% smaller (37 MB) from the on-disk defrag VACUUM does.
-// Compared to a raw file copy, VACUUM INTO produces a journal-free single file
-// and is atomic from the caller's side — SQLite builds the destination in a
-// temp file and renames.
-//
-// If VACUUM INTO ever fails on a future SQLite+WAL combo the CLI should surface
-// the error rather than silently cut over; a `.backup` fallback is tracked but
-// not implemented — the current signal says we don't need it.
+// Copy strategy: `VACUUM INTO` a temp file, renamed into place only when build.db
+// stayed unchanged throughout (ErrBuildDBInFlux otherwise). Verified on a real
+// Kickstarter build.db (40 MB): iteration and rule_results row count preserved.
 func SnapshotBuildDB(derivedData, storeRoot string) (string, error) {
 	dbPath, err := LocateBuildDB(derivedData)
 	if err != nil {
@@ -89,23 +82,34 @@ func SnapshotBuildDB(derivedData, storeRoot string) (string, error) {
 		return "", fmt.Errorf("no *.xcbuilddata directory under %s", derivedData)
 	}
 
-	iteration, err := readIterationForSnapshot(dbPath)
-	if err != nil {
-		return "", err
-	}
-
 	targetDir := filepath.Join(storeRoot, buildHex)
 	if err := os.MkdirAll(targetDir, 0o755); err != nil {
 		return "", fmt.Errorf("create snapshot dir %s: %w", targetDir, err)
 	}
 
-	now := time.Now().UTC()
-	// Zero-pad iteration so lexicographic sort within a filename prefix stays
-	// monotonic; `snapshotRegex` strips the leading zeros on readback.
-	snapName := fmt.Sprintf("%010d-%d.db", iteration, now.Unix())
-	dst := filepath.Join(targetDir, snapName)
+	var tmp string
+	dst, err := whileUnchanged(dbPath, func() (string, error) {
+		iteration, err := readIterationForSnapshot(dbPath)
+		if err != nil {
+			return "", err
+		}
 
-	if err := vacuumInto(dbPath, dst); err != nil {
+		// Zero-padded; `snapshotRegex` strips the leading zeros on readback.
+		dst := filepath.Join(targetDir, fmt.Sprintf("%010d-%d.db", iteration, time.Now().UTC().Unix()))
+		tmp = dst + ".tmp"
+
+		return dst, vacuumInto(dbPath, tmp)
+	})
+	if err == nil {
+		if err = os.Rename(tmp, dst); err != nil {
+			err = fmt.Errorf("store snapshot %s: %w", dst, err)
+		}
+	}
+	if err != nil {
+		if tmp != "" {
+			_ = os.Remove(tmp)
+		}
+
 		return "", err
 	}
 
@@ -221,8 +225,7 @@ func readIterationForSnapshot(path string) (int64, error) {
 // in practice (storeRoot is under $HOME/.local/state) but it's cheap to be
 // correct.
 func vacuumInto(src, dst string) error {
-	// If a previous attempt left a half-written file behind, SQLite refuses to
-	// overwrite. Remove it first — the pending state is non-recoverable anyway.
+	// VACUUM INTO refuses to overwrite what an interrupted attempt left behind.
 	if err := os.Remove(dst); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("remove stale snapshot %s: %w", dst, err)
 	}

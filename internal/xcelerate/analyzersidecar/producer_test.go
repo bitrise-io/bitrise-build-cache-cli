@@ -144,6 +144,9 @@ func TestProducer_WritesSidecarForNewestLog(t *testing.T) {
 	assert.Equal(t, "MyScheme", calls[0].opts.Scheme)
 	assert.Equal(t, "build [MyScheme]", calls[0].opts.Command)
 	assert.Empty(t, calls[0].opts.Partial)
+	info, err := os.Stat(logs[1])
+	require.NoError(t, err)
+	assert.Equal(t, info.ModTime().Add(buildDBSlack), calls[0].opts.BuildDBNotAfter, "build.db is re-checked against the log at read time")
 
 	rep := readSidecar(t, p, "inv-1")
 	assert.Equal(t, "MyScheme", rep.Build.Scheme)

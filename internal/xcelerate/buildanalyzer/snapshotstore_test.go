@@ -40,6 +40,10 @@ func TestSnapshotBuildDB_RoundTripReadBack(t *testing.T) {
 	assert.True(t, strings.HasPrefix(snapPath, filepath.Join(storeRoot, buildHex)+string(os.PathSeparator)),
 		"snapshot path should sit under <storeRoot>/<buildHex>/: %s", snapPath)
 
+	entries, err := os.ReadDir(filepath.Dir(snapPath))
+	require.NoError(t, err)
+	assert.Len(t, entries, 1, "the temp file is renamed into place")
+
 	snap, err := ReadBuildDB(t.Context(), snapPath)
 	require.NoError(t, err)
 	assert.Equal(t, int64(7), snap.Iteration)
@@ -59,6 +63,21 @@ func TestSnapshotBuildDB_SoftFailOnMissingDB(t *testing.T) {
 	snapPath, err := SnapshotBuildDB(empty, storeRoot)
 	require.NoError(t, err)
 	assert.Empty(t, snapPath)
+}
+
+func TestSnapshotBuildDB_RefusesABuildInProgress(t *testing.T) {
+	derivedData, buildHex := prepareDerivedDataWithSrcDB(t, 7)
+	db, err := LocateBuildDB(derivedData)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(db+"-journal", []byte("x"), 0o600))
+	storeRoot := t.TempDir()
+
+	_, err = SnapshotBuildDB(derivedData, storeRoot)
+
+	require.ErrorIs(t, err, ErrBuildDBInFlux)
+	entries, err := os.ReadDir(filepath.Join(storeRoot, buildHex))
+	require.NoError(t, err)
+	assert.Empty(t, entries)
 }
 
 // TestSnapshotBuildDB_ErrorsOnDBWithoutBuildHex writes a build.db directly

@@ -102,9 +102,16 @@ func LocateBuildDB(derivedData string) (string, error) {
 	return path, nil
 }
 
+// ErrBuildDBInFlux means build.db was mid-write around a read, so the read may be torn or a later build's.
+var ErrBuildDBInFlux = errors.New("build.db is being written")
+
 // ReadBuildDB opens path read-only and returns a Snapshot joining every
 // `rule_results` row to its `key_names.key`. We hold no handles after return.
 func ReadBuildDB(ctx context.Context, path string) (Snapshot, error) {
+	return whileUnchanged(path, func() (Snapshot, error) { return readBuildDB(ctx, path) })
+}
+
+func readBuildDB(ctx context.Context, path string) (Snapshot, error) {
 	db, err := openBuildDB(path)
 	if err != nil {
 		return Snapshot{}, err
@@ -127,9 +134,9 @@ func ReadBuildDB(ctx context.Context, path string) (Snapshot, error) {
 	return Snapshot{Rules: rules, Deps: deps, Iteration: iteration}, nil
 }
 
-// openBuildDB opens path read-only. Xcode 26 writes build.db with a rollback journal, so it is read
-// `immutable`, taking no locks against the build service; a non-empty `-wal` holds commits the main
-// file lacks, so then the WAL read path is used.
+// openBuildDB opens path read-only. Without a non-empty `-wal` it is `immutable`: llbuild holds an
+// EXCLUSIVE lock for a whole build with a 5 s busy timeout, so a locking reader could fail it.
+// whileUnchanged makes up for the missing lock.
 func openBuildDB(path string) (*sql.DB, error) {
 	dsn := "file:" + path + "?mode=ro&immutable=1"
 	if info, err := os.Stat(path + "-wal"); err == nil && info.Size() > 0 {
@@ -142,6 +149,53 @@ func openBuildDB(path string) (*sql.DB, error) {
 	}
 
 	return db, nil
+}
+
+// buildDBState is what a lock-free read is checked against: llbuild keeps a `-journal` for the
+// whole build and changes the main file whenever it writes.
+type buildDBState struct {
+	modTime time.Time
+	size    int64
+	writing bool
+}
+
+func statBuildDB(path string) (buildDBState, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return buildDBState{}, fmt.Errorf("stat %s: %w", path, err)
+	}
+
+	journal, err := os.Stat(path + "-journal")
+
+	return buildDBState{modTime: info.ModTime(), size: info.Size(), writing: err == nil && journal.Size() > 0}, nil
+}
+
+// whileUnchanged runs read and fails with ErrBuildDBInFlux unless path was idle and unchanged throughout.
+func whileUnchanged[T any](path string, read func() (T, error)) (T, error) {
+	var zero T
+
+	before, err := statBuildDB(path)
+	if err != nil {
+		return zero, err
+	}
+
+	if before.writing {
+		return zero, ErrBuildDBInFlux
+	}
+
+	out, readErr := read()
+
+	after, err := statBuildDB(path)
+	switch {
+	case err != nil:
+		return zero, err
+	case after.writing || after.size != before.size || !after.modTime.Equal(before.modTime):
+		return zero, ErrBuildDBInFlux
+	case readErr != nil:
+		return zero, readErr
+	}
+
+	return out, nil
 }
 
 // readIteration returns the current/latest build iteration counter from the

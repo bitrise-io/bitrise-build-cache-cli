@@ -6,9 +6,11 @@ import (
 	"context"
 	"database/sql"
 	"encoding/binary"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -211,4 +213,29 @@ func TestReadBuildDB_ReadsUncheckpointedWAL(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, int64(4), snap.Iteration)
 	assert.Contains(t, snap.Rules, "CB")
+}
+
+func TestReadBuildDB_RefusesABuildInProgress(t *testing.T) {
+	path := prepareTempDB(t, []insertRow{{keyID: 1, key: "CA", builtAt: 1}}, 1)
+	require.NoError(t, os.WriteFile(path+"-journal", []byte("x"), 0o600))
+
+	_, err := ReadBuildDB(t.Context(), path)
+
+	require.ErrorIs(t, err, ErrBuildDBInFlux)
+}
+
+func TestWhileUnchanged_RejectsAWriteDuringTheRead(t *testing.T) {
+	path := prepareTempDB(t, []insertRow{{keyID: 1, key: "CA", builtAt: 1}}, 1)
+
+	for name, readErr := range map[string]error{"read ok": nil, "torn read": assert.AnError} {
+		t.Run(name, func(t *testing.T) {
+			_, err := whileUnchanged(path, func() (int, error) {
+				later := time.Now().Add(time.Hour)
+
+				return 0, errors.Join(readErr, os.Chtimes(path, later, later))
+			})
+
+			require.ErrorIs(t, err, ErrBuildDBInFlux)
+		})
+	}
 }
