@@ -61,7 +61,7 @@ func Activate(
 	activateXcodeParams Params,
 	envs map[string]string,
 ) error {
-	overrideActivateXcodeParamsFromExistingConfig(
+	previous := overrideActivateXcodeParamsFromExistingConfig(
 		logger, osProxy, &activateXcodeParams, decoderFactory, envs)
 
 	// Resolve, not ResolveNoRefresh: a Build Hub runner carries no auth env vars at
@@ -91,6 +91,8 @@ func Activate(
 	if err := config.Save(logger, osProxy, encoderFactory); err != nil {
 		return fmt.Errorf(ErrFmtCreateXcodeConfig, err)
 	}
+
+	stopProxyOnConfigDelta(logger, osProxy, previous, config)
 
 	if runtime.GOOS == "darwin" {
 		// Resolve the CAS plugin path once so the toolchain install and the IDE
@@ -198,43 +200,112 @@ func exportDerivedDataPath(logger log.Logger, config Config, envs map[string]str
 // Private — activation helpers
 // ---------------------------------------------------------------------------
 
+// Test seams: the real StopProxy signals whatever pid the lock file advertises.
+//
+//nolint:gochecknoglobals
+var (
+	proxyRunningFn = func(osProxy utils.OsProxy) bool {
+		_, running := ProxyOwner(osProxy)
+
+		return running
+	}
+	stopProxyFn = StopProxy
+)
+
+// proxyStartupDelta lists the config fields the proxy reads only at startup that differ between the two configs.
+func proxyStartupDelta(previous, next Config) []string {
+	fields := []struct {
+		name    string
+		changed bool
+	}{
+		{"cache-push", previous.PushEnabled != next.PushEnabled},
+		{"wrapperless-pipeline", previous.WrapperlessPipelineEnabled != next.WrapperlessPipelineEnabled},
+		{"cache-endpoint", previous.BuildCacheEndpoint != next.BuildCacheEndpoint},
+		{"remote-cache-compression", previous.RemoteCacheCompression != next.RemoteCacheCompression},
+		{"remote-cache-compression-threshold", previous.RemoteCacheCompressionThreshold != next.RemoteCacheCompressionThreshold},
+		{"debug", previous.DebugLogging != next.DebugLogging},
+		{"proxy-socket-path", previous.ProxySocketPath != next.ProxySocketPath},
+		{"xcode-path", previous.OriginalXcodebuildPath != next.OriginalXcodebuildPath},
+	}
+
+	var changed []string
+	for _, f := range fields {
+		if f.changed {
+			changed = append(changed, f.name)
+		}
+	}
+
+	return changed
+}
+
+// stopProxyOnConfigDelta stops a live proxy running on stale startup config; the next request autostarts a fresh one.
+func stopProxyOnConfigDelta(logger log.Logger, osProxy utils.OsProxy, previous, next Config) {
+	changed := proxyStartupDelta(previous, next)
+	if len(changed) == 0 {
+		return
+	}
+
+	fields := strings.Join(changed, ", ")
+	if !proxyRunningFn(osProxy) {
+		logger.Debugf("xcelerate config changed (%s); no live proxy to stop.", fields)
+
+		return
+	}
+
+	logger.TInfof("xcelerate config changed (%s); stopping the proxy so the next build starts it with the new config.", fields)
+	if err := stopProxyFn(logger, osProxy); err != nil {
+		logger.Warnf("Failed to stop the xcelerate proxy for config reload: %s", err)
+	}
+}
+
+// overrideActivateXcodeParamsFromExistingConfig returns the config as read, or the zero Config when unreadable.
 func overrideActivateXcodeParamsFromExistingConfig(
 	logger log.Logger,
 	osProxy utils.OsProxy,
 	activateXcodeParams *Params,
 	decoderFactory utils.DecoderFactory,
 	envs map[string]string,
-) {
-	if existingConfig, err := ReadConfig(osProxy, decoderFactory, envs); err == nil {
-		if strings.Contains(existingConfig.OriginalXcodebuildPath, PathFor(osProxy, BinDir)) {
-			logger.Warnf("Removing xcelerate wrapper as original xcodebuild path...")
-			existingConfig.OriginalXcodebuildPath = ""
+) Config {
+	existingConfig, err := ReadConfig(osProxy, decoderFactory, envs)
+	if err != nil {
+		logger.Debugf("No readable xcelerate config, comparing against an empty one: %s", err)
+		if isXcelerateInPath(osProxy, envs) {
+			logger.Warnf("It seems that the xcelerate config file is missing, but xcelerate is already in the PATH. \n"+
+				"This will lead to unexpected behavior when determining the xcodebuild path. \n"+
+				"Defaulting to %s...", DefaultXcodePath)
+			activateXcodeParams.XcodePathOverride = DefaultXcodePath
 		}
 
-		activateXcodeParams.XcodePathOverride = cmp.Or(
-			activateXcodeParams.XcodePathOverride,
-			existingConfig.OriginalXcodebuildPath,
-		)
-
-		if strings.Contains(existingConfig.OriginalXcrunPath, PathFor(osProxy, BinDir)) {
-			logger.Warnf("Removing xcelerate wrapper as original xcrun path...")
-			existingConfig.OriginalXcrunPath = ""
-		}
-
-		activateXcodeParams.XcrunPathOverride = cmp.Or(
-			activateXcodeParams.XcrunPathOverride,
-			existingConfig.OriginalXcrunPath,
-		)
-
-		if !activateXcodeParams.WrapperlessPipelineExplicit {
-			activateXcodeParams.WrapperlessPipelineEnabled = existingConfig.WrapperlessPipelineEnabled
-		}
-	} else if isXcelerateInPath(osProxy, envs) {
-		logger.Warnf("It seems that the xcelerate config file is missing, but xcelerate is already in the PATH. \n" +
-			"This will lead to unexpected behavior when determining the xcodebuild path. \n" +
-			"Defaulting to /usr/bin/xcodebuild...")
-		activateXcodeParams.XcodePathOverride = "/usr/bin/xcodebuild"
+		return Config{}
 	}
+
+	previous := existingConfig
+
+	if strings.Contains(existingConfig.OriginalXcodebuildPath, PathFor(osProxy, BinDir)) {
+		logger.Warnf("Removing xcelerate wrapper as original xcodebuild path...")
+		existingConfig.OriginalXcodebuildPath = ""
+	}
+
+	activateXcodeParams.XcodePathOverride = cmp.Or(
+		activateXcodeParams.XcodePathOverride,
+		existingConfig.OriginalXcodebuildPath,
+	)
+
+	if strings.Contains(existingConfig.OriginalXcrunPath, PathFor(osProxy, BinDir)) {
+		logger.Warnf("Removing xcelerate wrapper as original xcrun path...")
+		existingConfig.OriginalXcrunPath = ""
+	}
+
+	activateXcodeParams.XcrunPathOverride = cmp.Or(
+		activateXcodeParams.XcrunPathOverride,
+		existingConfig.OriginalXcrunPath,
+	)
+
+	if !activateXcodeParams.WrapperlessPipelineExplicit {
+		activateXcodeParams.WrapperlessPipelineEnabled = existingConfig.WrapperlessPipelineEnabled
+	}
+
+	return previous
 }
 
 func isXcelerateInPath(osProxy utils.OsProxy, envs map[string]string) bool {
