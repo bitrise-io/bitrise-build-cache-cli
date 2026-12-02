@@ -102,7 +102,12 @@ func TestUnregisterOnSignal_UnregistersAndReraises(t *testing.T) {
 
 func TestUnregisterOnSignal_LeavesIgnoredSignalsIgnored(t *testing.T) {
 	signal.Ignore(syscall.SIGHUP)
-	t.Cleanup(func() { signal.Reset(syscall.SIGHUP) })
+	t.Cleanup(func() {
+		// Reset keeps the ignored bit; only Notify clears it.
+		restore := make(chan os.Signal, 1)
+		signal.Notify(restore, syscall.SIGHUP)
+		signal.Stop(restore)
+	})
 
 	unregistered := make(chan struct{})
 	stop := unregisterOnSignal(func() { close(unregistered) })

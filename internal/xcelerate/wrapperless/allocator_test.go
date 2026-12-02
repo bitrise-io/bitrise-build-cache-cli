@@ -769,6 +769,36 @@ func TestAllocator_FlushClosesOnlyTheParentsBucketAndPreemptsIDETimer(t *testing
 	assert.Nil(t, a.ideTimer, "the pending IDE-quit flush is superseded")
 }
 
+func TestAllocator_FlushAfterSchemeEndLeavesParentedSpecToIDETimer(t *testing.T) {
+	var buckets []Bucket
+	a, blobs := newTestAllocator(t, func(b Bucket) { buckets = append(buckets, b) })
+	a.IDEBackgroundTO = time.Hour
+	t.Cleanup(a.cancelIDETimer)
+	a.Init()
+
+	a.Handle(TimelineEvent{Kind: EventKindStart, Start: Start{At: time.Unix(1, 0), BuildRequestHex: "aaaa", Action: PrimaryActionBuild}})
+	a.Handle(TimelineEvent{Kind: EventKindEnd, End: End{At: time.Unix(2, 0), Scheme: "Earlier", Action: PrimaryActionBuild, UniqueIdentifier: "aaaa", Success: true}})
+	a.Handle(TimelineEvent{Kind: EventKindPeer, Peer: Peer{ParentInvocationID: "rn-parent"}})
+	blobs.set(3)
+	quit := Quit{At: time.Unix(3, 0), PID: 7, AncestryIDE: true}
+	a.Handle(TimelineEvent{Kind: EventKindQuit, Quit: quit})
+
+	a.Handle(TimelineEvent{Kind: EventKindFlush, Flush: Flush{ParentInvocationID: "rn-parent"}})
+
+	require.Len(t, buckets, 1, "the flush closes nothing after a scheme End")
+	a.ideTimerMu.Lock()
+	timerPending := a.ideTimer != nil
+	a.ideTimerMu.Unlock()
+	require.True(t, timerPending, "the IDE-quit flush stays pending")
+
+	a.flushIDEBackground(quit)
+
+	require.Len(t, buckets, 2)
+	assert.Equal(t, "rn-parent", buckets[1].ParentInvocationID)
+	assert.Equal(t, BucketReasonIDEBackground, buckets[1].Reason)
+	assert.Equal(t, int64(3), buckets[1].BlobStats.Download.OpCount)
+}
+
 func TestAllocator_FlushAfterCloseIntakeReturnsFalse(t *testing.T) {
 	a, _ := newTestAllocator(t, func(Bucket) {})
 	a.CloseIntake()

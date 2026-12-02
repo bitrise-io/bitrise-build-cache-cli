@@ -120,9 +120,14 @@ func flushParent(ctx context.Context, logger log.Logger, client FlushSessionClie
 	callCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	if _, err := client.FlushSession(callCtx, &session.FlushSessionRequest{ParentInvocationId: parentInvocationID}); err != nil {
+	resp, err := client.FlushSession(callCtx, &session.FlushSessionRequest{ParentInvocationId: parentInvocationID})
+	if err != nil {
 		logger.Debugf("Wrapperless flush for %s failed: %s", parentInvocationID, err)
+
+		return
 	}
+
+	logger.Debugf("Wrapperless flush for %s done, pipeline active: %t", parentInvocationID, resp.GetWrapperlessPipelineActive())
 }
 
 func dialProxy(socketPath string) (*grpc.ClientConn, func(), error) {

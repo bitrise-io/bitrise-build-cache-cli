@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/blobstats"
 	configcommon "github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/config/common"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/analytics"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/buildidentity"
@@ -280,7 +281,13 @@ func TestPipeline_RelationCarriesPerBuildParent(t *testing.T) {
 	}, parentByChild, "each relation carries its own build's parent; a parentless build sends none")
 }
 
-func startParentPipeline(t *testing.T, putter wrapperless.InvocationPutter) (*wrapperless.Pipeline, *wrapperless.Allocator, *ChildStatsWriterMock) {
+type busyBlobs struct{}
+
+func (busyBlobs) TakeSnapshot() *blobstats.Snapshot {
+	return &blobstats.Snapshot{Download: blobstats.DirectionSnapshot{OpCount: 1}} //nolint:exhaustruct
+}
+
+func startParentPipeline(t *testing.T, putter wrapperless.InvocationPutter, blobs wrapperless.BlobStatsSource) (*wrapperless.Pipeline, *wrapperless.Allocator, *ChildStatsWriterMock) {
 	t.Helper()
 
 	alloc := wrapperless.NewAllocator("h", 42, 1_000)
@@ -288,6 +295,7 @@ func startParentPipeline(t *testing.T, putter wrapperless.InvocationPutter) (*wr
 	p := &wrapperless.Pipeline{
 		HomeDir:   t.TempDir(),
 		Allocator: alloc,
+		BlobStats: blobs,
 		Proxy:     &fakeProxy{},
 		Emitter: &wrapperless.Emitter{
 			Client:        putter,
@@ -309,7 +317,7 @@ const parentBuildHex = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 
 func TestPipeline_ChildStatsWrittenAtBucketReadyBeforePUT(t *testing.T) {
 	putter := &blockingPutter{block: make(chan struct{})}
-	p, alloc, stats := startParentPipeline(t, putter)
+	p, alloc, stats := startParentPipeline(t, putter, nil)
 	t.Cleanup(func() {
 		close(putter.block)
 		p.Close()
@@ -330,7 +338,7 @@ func TestPipeline_ChildStatsWrittenAtBucketReadyBeforePUT(t *testing.T) {
 }
 
 func TestPipeline_FlushParentWritesChildStatsBeforeReturning(t *testing.T) {
-	p, alloc, stats := startParentPipeline(t, &recordingPutter{})
+	p, alloc, stats := startParentPipeline(t, &recordingPutter{}, nil)
 	t.Cleanup(p.Close)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -351,7 +359,7 @@ func TestPipeline_FlushParentWritesChildStatsBeforeReturning(t *testing.T) {
 }
 
 func TestPipeline_FlushParentAfterEndAddsNoSecondEntry(t *testing.T) {
-	p, alloc, stats := startParentPipeline(t, &recordingPutter{})
+	p, alloc, stats := startParentPipeline(t, &recordingPutter{}, busyBlobs{})
 	t.Cleanup(p.Close)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -360,6 +368,7 @@ func TestPipeline_FlushParentAfterEndAddsNoSecondEntry(t *testing.T) {
 	alloc.PushStart(wrapperless.Start{At: time.Unix(1, 0), BuildRequestHex: parentBuildHex, Action: wrapperless.PrimaryActionBuild})
 	p.RegisterPeer(os.Getpid(), wrapperless.AncestryCLI, 1, "rn-parent")
 	alloc.PushEnd(wrapperless.End{At: time.Unix(2, 0), Scheme: "App", Action: wrapperless.PrimaryActionBuild, UniqueIdentifier: parentBuildHex, Success: true})
+	p.RegisterPeer(os.Getpid(), wrapperless.AncestryCLI, 1, "rn-parent")
 
 	require.True(t, p.FlushParent(ctx, "rn-parent"))
 

@@ -316,7 +316,6 @@ func (p *Pipeline) onBucketOpen(bucket Bucket) {
 	p.enqueue(putJob{phase: PhaseSlim, bucket: slim})
 }
 
-// FlushParent returns once the parent's open bucket, if any, is closed and its child stats written.
 func (p *Pipeline) FlushParent(ctx context.Context, parentInvocationID string) bool {
 	if p.Allocator == nil {
 		return false

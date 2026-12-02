@@ -377,7 +377,7 @@ func (p *Proxy) FlushCurrentSession(ctx context.Context) {
 
 // emitCurrentSessionLocked snapshots + emits under the caller-held sessionMutex.
 func (p *Proxy) emitCurrentSessionLocked(ctx context.Context) {
-	if p.emitter == nil || p.currentSession == nil {
+	if p.currentSession == nil {
 		return
 	}
 
@@ -386,11 +386,12 @@ func (p *Proxy) emitCurrentSessionLocked(ctx context.Context) {
 		p.inactivityTimer = nil
 	}
 
-	meta := *p.currentSession
-	meta.EndTime = p.lastActivity
-	stats := p.sessionState.getStats().toPublic()
-
-	p.emitter.EmitSlim(ctx, meta, stats)
+	// Cleared even without an emitter: wrapperSessionActive must not outlive the wrapper's session.
+	if p.emitter != nil {
+		meta := *p.currentSession
+		meta.EndTime = p.lastActivity
+		p.emitter.EmitSlim(ctx, meta, p.sessionState.getStats().toPublic())
+	}
 
 	p.currentSession = nil
 }

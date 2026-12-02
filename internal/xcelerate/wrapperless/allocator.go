@@ -174,7 +174,8 @@ func (a *Allocator) onPeer(p Peer) {
 	}
 }
 
-// A bucket of another parent, or none, is left for its own End / Quit.
+// A bucket of another parent, or none, is left for its own End / Quit. A spec after a
+// scheme End is left too: the CLI closure would drop it and cancel the IDE timer that emits it.
 func (a *Allocator) onFlush(f Flush) {
 	if f.done != nil {
 		defer close(f.done)
@@ -183,7 +184,8 @@ func (a *Allocator) onFlush(f Flush) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
-	if f.ParentInvocationID == "" || a.open == nil || a.open.ParentInvocationID != f.ParentInvocationID {
+	if f.ParentInvocationID == "" || a.open == nil || a.open.ParentInvocationID != f.ParentInvocationID ||
+		(a.schemeEmittedSinceStart && isSpec(a.open)) {
 		return
 	}
 
