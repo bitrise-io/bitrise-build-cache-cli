@@ -61,6 +61,8 @@ func Activate(
 	activateXcodeParams Params,
 	envs map[string]string,
 ) error {
+	previous := readPreviousConfig(osProxy, decoderFactory, envs)
+
 	overrideActivateXcodeParamsFromExistingConfig(
 		logger, osProxy, &activateXcodeParams, decoderFactory, envs)
 
@@ -91,6 +93,8 @@ func Activate(
 	if err := config.Save(logger, osProxy, encoderFactory); err != nil {
 		return fmt.Errorf(ErrFmtCreateXcodeConfig, err)
 	}
+
+	restartProxyOnConfigDelta(logger, osProxy, previous, config)
 
 	if runtime.GOOS == "darwin" {
 		// Resolve the CAS plugin path once so the toolchain install and the IDE
@@ -197,6 +201,69 @@ func exportDerivedDataPath(logger log.Logger, config Config, envs map[string]str
 // ---------------------------------------------------------------------------
 // Private — activation helpers
 // ---------------------------------------------------------------------------
+
+// Test seams: the real ones read the proxy lock file and signal its pid.
+//
+//nolint:gochecknoglobals
+var (
+	proxyRunningFn = func(osProxy utils.OsProxy) bool {
+		_, running := ProxyOwner(osProxy)
+
+		return running
+	}
+	stopProxyFn = StopProxy
+)
+
+func readPreviousConfig(osProxy utils.OsProxy, decoderFactory utils.DecoderFactory, envs map[string]string) *Config {
+	cfg, err := ReadConfig(osProxy, decoderFactory, envs)
+	if err != nil {
+		return nil
+	}
+
+	return &cfg
+}
+
+// proxyStartupDelta lists the config fields the proxy reads only at startup that differ between the two configs.
+func proxyStartupDelta(previous, next Config) []string {
+	fields := []struct {
+		name    string
+		changed bool
+	}{
+		{"cache-push", previous.PushEnabled != next.PushEnabled},
+		{"wrapperless-pipeline", previous.WrapperlessPipelineEnabled != next.WrapperlessPipelineEnabled},
+		{"cache-endpoint", previous.BuildCacheEndpoint != next.BuildCacheEndpoint},
+		{"remote-cache-compression", previous.RemoteCacheCompression != next.RemoteCacheCompression},
+		{"remote-cache-compression-threshold", previous.RemoteCacheCompressionThreshold != next.RemoteCacheCompressionThreshold},
+		{"debug", previous.DebugLogging != next.DebugLogging},
+		{"proxy-socket-path", previous.ProxySocketPath != next.ProxySocketPath},
+	}
+
+	var changed []string
+	for _, f := range fields {
+		if f.changed {
+			changed = append(changed, f.name)
+		}
+	}
+
+	return changed
+}
+
+// restartProxyOnConfigDelta stops a live proxy running on stale startup config; the next request autostarts a fresh one.
+func restartProxyOnConfigDelta(logger log.Logger, osProxy utils.OsProxy, previous *Config, next Config) {
+	if previous == nil {
+		return
+	}
+
+	changed := proxyStartupDelta(*previous, next)
+	if len(changed) == 0 || !proxyRunningFn(osProxy) {
+		return
+	}
+
+	logger.TInfof("xcelerate config delta on %s; restarting the proxy.", strings.Join(changed, ", "))
+	if err := stopProxyFn(logger, osProxy); err != nil {
+		logger.Warnf("Failed to stop the xcelerate proxy for config reload: %s", err)
+	}
+}
 
 func overrideActivateXcodeParamsFromExistingConfig(
 	logger log.Logger,
