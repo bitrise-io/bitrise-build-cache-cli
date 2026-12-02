@@ -769,7 +769,35 @@ func TestAllocator_FlushClosesOnlyTheParentsBucketAndPreemptsIDETimer(t *testing
 	assert.Nil(t, a.ideTimer, "the pending IDE-quit flush is superseded")
 }
 
-func TestAllocator_FlushAfterSchemeEndDetachesSpecAndLeavesItToIDETimer(t *testing.T) {
+func TestAllocator_FlushAfterAnotherBuildsEndEmitsWholeBuildWithParent(t *testing.T) {
+	for _, endParent := range []string{"", "other-parent"} {
+		t.Run("end parent "+endParent, func(t *testing.T) {
+			var buckets []Bucket
+			a, blobs := newTestAllocator(t, func(b Bucket) { buckets = append(buckets, b) })
+			a.IDEBackgroundTO = time.Hour
+			a.Init()
+
+			a.Handle(TimelineEvent{Kind: EventKindStart, Start: Start{At: time.Unix(1, 0), BuildRequestHex: "aaaa", Action: PrimaryActionBuild}})
+			a.Handle(TimelineEvent{Kind: EventKindPeer, Peer: Peer{ParentInvocationID: endParent}})
+			a.Handle(TimelineEvent{Kind: EventKindEnd, End: End{At: time.Unix(2, 0), Scheme: "Earlier", Action: PrimaryActionBuild, UniqueIdentifier: "aaaa", Success: true}})
+			a.Handle(TimelineEvent{Kind: EventKindPeer, Peer: Peer{ParentInvocationID: "rn-parent"}})
+			blobs.set(3)
+			a.Handle(TimelineEvent{Kind: EventKindQuit, Quit: Quit{At: time.Unix(3, 0), PID: 7, AncestryIDE: true}})
+
+			a.Handle(TimelineEvent{Kind: EventKindFlush, Flush: Flush{ParentInvocationID: "rn-parent"}})
+
+			require.Len(t, buckets, 2)
+			assert.Equal(t, "rn-parent", buckets[1].ParentInvocationID)
+			assert.Equal(t, BucketReasonCLIImplicit, buckets[1].Reason)
+			assert.Equal(t, int64(3), buckets[1].BlobStats.Download.OpCount)
+			a.ideTimerMu.Lock()
+			defer a.ideTimerMu.Unlock()
+			assert.Nil(t, a.ideTimer, "the pending IDE-quit flush is superseded")
+		})
+	}
+}
+
+func TestAllocator_FlushOfOwnPostEndTailDetachesItAndLeavesItToIDETimer(t *testing.T) {
 	var buckets []Bucket
 	a, blobs := newTestAllocator(t, func(b Bucket) { buckets = append(buckets, b) })
 	a.IDEBackgroundTO = time.Hour
@@ -777,7 +805,8 @@ func TestAllocator_FlushAfterSchemeEndDetachesSpecAndLeavesItToIDETimer(t *testi
 	a.Init()
 
 	a.Handle(TimelineEvent{Kind: EventKindStart, Start: Start{At: time.Unix(1, 0), BuildRequestHex: "aaaa", Action: PrimaryActionBuild}})
-	a.Handle(TimelineEvent{Kind: EventKindEnd, End: End{At: time.Unix(2, 0), Scheme: "Earlier", Action: PrimaryActionBuild, UniqueIdentifier: "aaaa", Success: true}})
+	a.Handle(TimelineEvent{Kind: EventKindPeer, Peer: Peer{ParentInvocationID: "rn-parent"}})
+	a.Handle(TimelineEvent{Kind: EventKindEnd, End: End{At: time.Unix(2, 0), Scheme: "RN", Action: PrimaryActionBuild, UniqueIdentifier: "aaaa", Success: true}})
 	a.Handle(TimelineEvent{Kind: EventKindPeer, Peer: Peer{ParentInvocationID: "rn-parent"}})
 	blobs.set(3)
 	quit := Quit{At: time.Unix(3, 0), PID: 7, AncestryIDE: true}
@@ -785,7 +814,7 @@ func TestAllocator_FlushAfterSchemeEndDetachesSpecAndLeavesItToIDETimer(t *testi
 
 	a.Handle(TimelineEvent{Kind: EventKindFlush, Flush: Flush{ParentInvocationID: "rn-parent"}})
 
-	require.Len(t, buckets, 1, "the flush closes nothing after a scheme End")
+	require.Len(t, buckets, 1, "the flush closes nothing after the parent's own End")
 	a.ideTimerMu.Lock()
 	timerPending := a.ideTimer != nil
 	a.ideTimerMu.Unlock()
@@ -805,6 +834,7 @@ func TestAllocator_FlushedParentDoesNotLeakIntoNextWarmBuild(t *testing.T) {
 	a.Init()
 
 	a.Handle(TimelineEvent{Kind: EventKindStart, Start: Start{At: time.Unix(1, 0), BuildRequestHex: "aaaa", Action: PrimaryActionBuild}})
+	a.Handle(TimelineEvent{Kind: EventKindPeer, Peer: Peer{ParentInvocationID: "rn-parent"}})
 	a.Handle(TimelineEvent{Kind: EventKindEnd, End: End{At: time.Unix(2, 0), Scheme: "RN", Action: PrimaryActionBuild, UniqueIdentifier: "aaaa", Success: true}})
 	a.Handle(TimelineEvent{Kind: EventKindPeer, Peer: Peer{ParentInvocationID: "rn-parent"}})
 	a.Handle(TimelineEvent{Kind: EventKindFlush, Flush: Flush{ParentInvocationID: "rn-parent"}})
@@ -823,6 +853,7 @@ func TestAllocator_FlushOfAnotherParentKeepsSpecParent(t *testing.T) {
 	a.Init()
 
 	a.Handle(TimelineEvent{Kind: EventKindStart, Start: Start{At: time.Unix(1, 0), BuildRequestHex: "aaaa", Action: PrimaryActionBuild}})
+	a.Handle(TimelineEvent{Kind: EventKindPeer, Peer: Peer{ParentInvocationID: "parent-Q"}})
 	a.Handle(TimelineEvent{Kind: EventKindEnd, End: End{At: time.Unix(2, 0), Scheme: "RN", Action: PrimaryActionBuild, UniqueIdentifier: "aaaa", Success: true}})
 	a.Handle(TimelineEvent{Kind: EventKindPeer, Peer: Peer{ParentInvocationID: "parent-P"}})
 	a.Handle(TimelineEvent{Kind: EventKindFlush, Flush: Flush{ParentInvocationID: "parent-Q"}})

@@ -72,6 +72,8 @@ type Allocator struct {
 	// that quit without ever sealing a manifest — if a real End already
 	// emitted this cycle, the fallback is CAS tail noise, not a build.
 	schemeEmittedSinceStart bool
+	// Parent carried by the bucket that set schemeEmittedSinceStart.
+	lastEndParent string
 }
 
 func NewAllocator(hostname string, proxyPID int, proxyStartMS int64) *Allocator {
@@ -96,7 +98,7 @@ func (a *Allocator) PushPeer(p Peer) {
 	a.push(TimelineEvent{Kind: EventKindPeer, Peer: p})
 }
 
-// Flush closes the parent's open bucket after already-queued events and returns once OnReady ran.
+// Flush closes the parent's open bucket (or detaches the parent from its post-End tail) after already-queued events.
 func (a *Allocator) Flush(ctx context.Context, parentInvocationID string) bool {
 	done := make(chan struct{})
 	ev := TimelineEvent{Kind: EventKindFlush, Flush: Flush{ParentInvocationID: parentInvocationID, done: done}}
@@ -185,11 +187,12 @@ func (a *Allocator) onFlush(f Flush) {
 	switch {
 	case f.ParentInvocationID == "" || a.open == nil || a.open.ParentInvocationID != f.ParentInvocationID:
 		return
-	case a.schemeEmittedSinceStart && isSpec(a.open):
-		// Closing would drop the spec and cancel its IDE timer; detaching keeps a later unrelated build from inheriting the parent.
+	case a.schemeEmittedSinceStart && isSpec(a.open) && a.lastEndParent == f.ParentInvocationID:
+		// The parent's own post-End tail: detaching keeps a later unrelated build from inheriting the parent.
 		a.open.ParentInvocationID = ""
 	default:
-		a.closeAsCLILocked(Quit{At: a.now()}) //nolint:exhaustruct
+		a.cancelIDETimer()
+		a.emitOpenAsCLILocked(Quit{At: a.now()}) //nolint:exhaustruct
 	}
 }
 
@@ -313,6 +316,7 @@ func (a *Allocator) onStart(s Start) {
 	fresh := a.newBucket(s.At, s)
 	a.open = fresh
 	a.schemeEmittedSinceStart = false
+	a.lastEndParent = ""
 
 	a.infof("Allocator: bucket opened id=%s action=%s", fresh.InvocationID, fresh.Action)
 
@@ -362,9 +366,7 @@ func (a *Allocator) onEnd(e End) {
 	a.infof("Allocator: bucket closed id=%s bytes=%d", bucket.InvocationID, snapshotBytes(bucket.BlobStats))
 
 	a.emit(bucket)
-	if bucket.Scheme != "" {
-		a.schemeEmittedSinceStart = true
-	}
+	a.markSchemeEmitted(bucket)
 	a.openSpec(a.now())
 }
 
@@ -402,9 +404,7 @@ func (a *Allocator) promoteSpecToEnd(e End) {
 	a.infof("Allocator: spec-promote End id=%s scheme=%s bytes=%d", bucket.InvocationID, bucket.Scheme, snapshotBytes(bucket.BlobStats))
 
 	a.emit(bucket)
-	if bucket.Scheme != "" {
-		a.schemeEmittedSinceStart = true
-	}
+	a.markSchemeEmitted(bucket)
 }
 
 // mintEndOnlyBucket is the sole-End authoritative path: when Xcode reuses an
@@ -456,9 +456,7 @@ func (a *Allocator) mintEndOnlyBucket(e End) {
 	}
 
 	a.emit(bucket)
-	if bucket.Scheme != "" {
-		a.schemeEmittedSinceStart = true
-	}
+	a.markSchemeEmitted(bucket)
 }
 
 func (a *Allocator) onQuit(q Quit) {
@@ -547,10 +545,6 @@ func (a *Allocator) flushCLI(q Quit) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
-	a.closeAsCLILocked(q)
-}
-
-func (a *Allocator) closeAsCLILocked(q Quit) {
 	a.cancelIDETimer()
 
 	if a.schemeEmittedSinceStart {
@@ -561,6 +555,10 @@ func (a *Allocator) closeAsCLILocked(q Quit) {
 		return
 	}
 
+	a.emitOpenAsCLILocked(q)
+}
+
+func (a *Allocator) emitOpenAsCLILocked(q Quit) {
 	if a.open != nil {
 		bucket := a.open
 		a.open = nil
@@ -584,6 +582,15 @@ func (a *Allocator) closeAsCLILocked(q Quit) {
 	}
 
 	a.openSpec(a.now())
+}
+
+func (a *Allocator) markSchemeEmitted(b *Bucket) {
+	if b.Scheme == "" {
+		return
+	}
+
+	a.schemeEmittedSinceStart = true
+	a.lastEndParent = b.ParentInvocationID
 }
 
 // newBucket mints the InvocationID + metadata for a Start. ProxyPID /

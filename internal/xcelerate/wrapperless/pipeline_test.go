@@ -287,26 +287,28 @@ func (busyBlobs) TakeSnapshot() *blobstats.Snapshot {
 	return &blobstats.Snapshot{Download: blobstats.DirectionSnapshot{OpCount: 1}} //nolint:exhaustruct
 }
 
-func startParentPipeline(t *testing.T, putter wrapperless.InvocationPutter, blobs wrapperless.BlobStatsSource) (*wrapperless.Pipeline, *wrapperless.Allocator, *ChildStatsWriterMock) {
+func startParentPipeline(t *testing.T, putter wrapperless.InvocationPutter, blobs wrapperless.BlobStatsSource) (*wrapperless.Pipeline, *wrapperless.Allocator, *ChildStatsWriterMock, *InvocationRelationPutterMock) {
 	t.Helper()
 
 	alloc := wrapperless.NewAllocator("h", 42, 1_000)
 	stats := &ChildStatsWriterMock{}
+	relations := &InvocationRelationPutterMock{}
 	p := &wrapperless.Pipeline{
 		HomeDir:   t.TempDir(),
 		Allocator: alloc,
 		BlobStats: blobs,
 		Proxy:     &fakeProxy{},
 		Emitter: &wrapperless.Emitter{
-			Client:        putter,
-			ChildStats:    stats,
+			Client:         putter,
+			RelationClient: relations,
+			ChildStats:     stats,
 			Metadata:      configcommon.CacheConfigMetadata{BenchmarkPhase: "warmup"},
 			DrainInterval: time.Hour,
 		},
 	}
 	require.NoError(t, p.Start(context.Background()))
 
-	return p, alloc, stats
+	return p, alloc, stats, relations
 }
 
 func bucketIDForHex(hex string) string {
@@ -317,7 +319,7 @@ const parentBuildHex = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 
 func TestPipeline_ChildStatsWrittenAtBucketReadyBeforePUT(t *testing.T) {
 	putter := &blockingPutter{block: make(chan struct{})}
-	p, alloc, stats := startParentPipeline(t, putter, nil)
+	p, alloc, stats, _ := startParentPipeline(t, putter, nil)
 	t.Cleanup(func() {
 		close(putter.block)
 		p.Close()
@@ -338,7 +340,7 @@ func TestPipeline_ChildStatsWrittenAtBucketReadyBeforePUT(t *testing.T) {
 }
 
 func TestPipeline_FlushParentWritesChildStatsBeforeReturning(t *testing.T) {
-	p, alloc, stats := startParentPipeline(t, &recordingPutter{}, nil)
+	p, alloc, stats, _ := startParentPipeline(t, &recordingPutter{}, nil)
 	t.Cleanup(p.Close)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -359,7 +361,7 @@ func TestPipeline_FlushParentWritesChildStatsBeforeReturning(t *testing.T) {
 }
 
 func TestPipeline_FlushParentAfterEndAddsNoSecondEntry(t *testing.T) {
-	p, alloc, stats := startParentPipeline(t, &recordingPutter{}, busyBlobs{})
+	p, alloc, stats, _ := startParentPipeline(t, &recordingPutter{}, busyBlobs{})
 	t.Cleanup(p.Close)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -381,4 +383,37 @@ func TestPipeline_FlushParentAfterEndAddsNoSecondEntry(t *testing.T) {
 	require.True(t, p.FlushParent(ctx, "barrier"))
 
 	assert.Len(t, stats.WriteChildStatsCalls(), 1, "a later parentless warm build inherits nothing from the flushed parent")
+}
+
+func TestPipeline_FlushParentEmitsStartlessBuildAfterAnotherParentsEnd(t *testing.T) {
+	p, alloc, stats, relations := startParentPipeline(t, &recordingPutter{}, busyBlobs{})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	alloc.PushStart(wrapperless.Start{At: time.Unix(1, 0), BuildRequestHex: parentBuildHex, Action: wrapperless.PrimaryActionBuild})
+	p.RegisterPeer(os.Getpid(), wrapperless.AncestryCLI, 1, "other-parent")
+	alloc.PushEnd(wrapperless.End{At: time.Unix(2, 0), Scheme: "Other", Action: wrapperless.PrimaryActionBuild, UniqueIdentifier: parentBuildHex, Success: true})
+	p.RegisterPeer(os.Getpid(), wrapperless.AncestryCLI, 1, "rn-parent")
+
+	require.True(t, p.FlushParent(ctx, "rn-parent"))
+
+	var rnChild string
+	for _, c := range stats.WriteChildStatsCalls() {
+		if c.Stats.ParentInvocationID == "rn-parent" {
+			require.Empty(t, rnChild, "exactly one child-stats entry for the flushed parent")
+			rnChild = c.Stats.ChildInvocationID
+		}
+	}
+	require.NotEmpty(t, rnChild)
+
+	p.Close()
+
+	var rnRelations []string
+	for _, c := range relations.PutInvocationRelationCalls() {
+		if c.Rel.ParentInvocationID == "rn-parent" {
+			rnRelations = append(rnRelations, c.Rel.ChildInvocationID)
+		}
+	}
+	assert.Equal(t, []string{rnChild}, rnRelations)
 }
