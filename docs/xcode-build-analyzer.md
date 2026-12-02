@@ -398,13 +398,29 @@ of executed tasks, already better than `xcodebuild -verbose` greps).
   - `task.go` — the joined `Report` struct + `Task` + `Dependency`.
 - `cmd/xcode/analyze.go` — cobra subcommand `bitrise-build-cache
   xcode analyze <DerivedDataPath|xcresult>`. Auto-picks the matching
-  snapshot under `DefaultSnapshotRoot()` when `--derived-data` is set;
+  snapshot under `ResolveSnapshotRoot()` when `--derived-data` is set;
   `--snapshot-root` / `--no-snapshot` override the flow (B.2).
 - `cmd/xcode/snapshot_builddb.go` — B.1 snapshot subcommand.
 - `docs/xcode-build-analyzer.md` — this file.
 
-Pure post-mortem. No overlap with the live CAS/proxy path; the
-analyzer is an off-line consumer of artifacts the OS already wrote.
+## Runtime integration
+
+The analyzer only reads what Xcode already wrote, but it runs after every
+invocation. `internal/xcelerate/analyzersidecar.Producer` runs it off the
+build's path and writes the `Report` to
+`<InvocationsDir>/analyzer-sidecars/<UTC day>/<InvocationID>.analyzer.json`,
+dated when written; `invocations.Sweep` ages those day dirs out on their own.
+Three hosts spawn it, each after the invocation PUT:
+
+- the xcodebuild wrapper, on the `-derivedDataPath` it gave xcodebuild
+  (skipped when Xcode picked its own); exit waits up to 30 s;
+- the enricher, for IDE builds, on the manifest's own log;
+- the wrapperless emitter, on the End event's log.
+
+In the proxy at most two analyses run at once, and shutdown waits up to
+3 s from the signal for them. Classification reads the live `build.db`
+unless a snapshot taken after the log exists; the newest earlier snapshot
+is the prior.
 
 ## Tradeoffs considered
 
@@ -444,8 +460,8 @@ by Xcode's build UUID + DerivedData path.
 
 - `internal/xcactivitylog/reader.go` — existing SLF entry point; the
   analyzer extends it.
-- `internal/xcelerate/wrapperless/` — the CAS stats pipeline the
-  analyzer is explicitly NOT touching.
+- `internal/xcelerate/wrapperless/` — the CAS stats pipeline; its
+  emitter is one of the sidecar hosts.
 - [XCLogParser](https://github.com/MobileNativeFoundation/XCLogParser) —
   reference SLF parser (Swift) used to cross-check our reader.
 - [swift-build / llbuild manifest](https://github.com/swiftlang/swift-build)
