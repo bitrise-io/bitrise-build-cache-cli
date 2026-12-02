@@ -4,7 +4,6 @@ package analyzersidecar_test
 
 import (
 	"context"
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -24,7 +23,7 @@ func fixedClock(at time.Time) func() time.Time {
 	return func() time.Time { return at }
 }
 
-func TestWriter_Write_RoundTripThroughJSON(t *testing.T) {
+func TestWriter_Write_RoundTripThroughGzippedJSON(t *testing.T) {
 	home := t.TempDir()
 	p := paths.FromHome(home)
 	at := time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC)
@@ -38,12 +37,8 @@ func TestWriter_Write_RoundTripThroughJSON(t *testing.T) {
 
 	require.NoError(t, w.Write(context.Background(), "inv-1", rep))
 
-	final := p.AnalyzerSidecarFile("2026-11-25", "inv-1")
-	body, err := os.ReadFile(final) //nolint:gosec // test file
-	require.NoError(t, err)
-
-	var got buildanalyzer.Report
-	require.NoError(t, json.Unmarshal(body, &got))
+	body, got := analyzersidecar.DecodeSidecar(t, p.AnalyzerSidecarFile("2026-11-25", "inv-1"))
+	assert.NotContains(t, string(body), "\n ", "compact, not indented")
 	assert.Equal(t, "Build Foo", got.Build.Title)
 	require.Len(t, got.Tasks, 1)
 	assert.Equal(t, "Ld /Foo", got.Tasks[0].Key)
@@ -140,12 +135,7 @@ func TestWriter_Write_OverwritesExisting(t *testing.T) {
 	require.NoError(t, w.Write(context.Background(), "inv-twice", buildanalyzer.Report{Build: buildanalyzer.BuildMeta{Title: "first"}}))
 	require.NoError(t, w.Write(context.Background(), "inv-twice", buildanalyzer.Report{Build: buildanalyzer.BuildMeta{Title: "second"}}))
 
-	final := p.AnalyzerSidecarFile("2026-11-25", "inv-twice")
-	body, err := os.ReadFile(final) //nolint:gosec // test file
-	require.NoError(t, err)
-
-	var got buildanalyzer.Report
-	require.NoError(t, json.Unmarshal(body, &got))
+	_, got := analyzersidecar.DecodeSidecar(t, p.AnalyzerSidecarFile("2026-11-25", "inv-twice"))
 	assert.Equal(t, "second", got.Build.Title)
 }
 

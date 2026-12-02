@@ -4,7 +4,6 @@ package analyzersidecar
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -122,11 +121,7 @@ func spawnAndWait(t *testing.T, p *Producer, job Job) {
 func readSidecar(t *testing.T, p paths.Paths, invocationID string) buildanalyzer.Report {
 	t.Helper()
 
-	body, err := os.ReadFile(p.AnalyzerSidecarFile(testDay, invocationID)) //nolint:gosec // test file
-	require.NoError(t, err)
-
-	var rep buildanalyzer.Report
-	require.NoError(t, json.Unmarshal(body, &rep))
+	_, rep := DecodeSidecar(t, p.AnalyzerSidecarFile(testDay, invocationID))
 
 	return rep
 }
@@ -231,11 +226,7 @@ func TestProducer_PartialSidecarKeepsOnlyItsOwnPlan(t *testing.T) {
 
 			spawnAndWait(t, producer, Job{InvocationID: "inv", LogPath: logs[0]})
 
-			body, err := os.ReadFile(p.AnalyzerSidecarFile(testDay, "inv")) //nolint:gosec // test file
-			require.NoError(t, err)
-
-			var rep buildanalyzer.Report
-			require.NoError(t, json.Unmarshal(body, &rep))
+			body, rep := DecodeSidecar(t, p.AnalyzerSidecarFile(testDay, "inv"))
 			require.NotEmpty(t, rep.Tasks, "the log's tasks are kept either way")
 			assert.Equal(t, tc.wantPartial, rep.Partial)
 			assert.Equal(t, tc.ownPlan, len(rep.Dependencies) > 0, "only the log's own plan is joined")

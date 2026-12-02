@@ -108,13 +108,13 @@ const (
 	// invocationsSubdir holds the per-day NDJSON invocation log files.
 	invocationsSubdir = "invocations"
 
-	// analyzerSidecarSubdir holds the per-day dir of analyzer-report JSON
-	// sidecars co-located with the daily NDJSON under InvocationsDir.
+	// analyzerSidecarSubdir holds the per-day dir of gzipped analyzer-report
+	// JSON sidecars co-located with the daily NDJSON under InvocationsDir.
 	analyzerSidecarSubdir = "analyzer-sidecars"
 
 	// analyzerSidecarExt is the filename extension of a single per-invocation
 	// analyzer sidecar file.
-	analyzerSidecarExt = ".analyzer.json"
+	analyzerSidecarExt = ".analyzer.json.gz"
 
 	pendingInvocationsFilename = "pending-invocations.ndjson"
 
@@ -257,8 +257,8 @@ func (p Paths) AnalyzerSidecarsDir() string {
 	return filepath.Join(p.InvocationsDir(), analyzerSidecarSubdir)
 }
 
-// AnalyzerSidecarDir returns the per-day directory holding analyzer-report
-// JSON sidecars under InvocationsDir.
+// AnalyzerSidecarDir returns the per-day directory holding gzipped
+// analyzer-report JSON sidecars under InvocationsDir.
 func (p Paths) AnalyzerSidecarDir(day string) string {
 	return filepath.Join(p.AnalyzerSidecarsDir(), day)
 }

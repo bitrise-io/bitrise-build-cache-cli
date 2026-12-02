@@ -372,3 +372,24 @@ func TestCanonicalRecord_byteEqualToCheckedInFixture(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, string(fixture), string(encoded), "canonical-record.ndjson must round-trip through the Go writer byte-identically")
 }
+
+func TestSweep_agesSidecarsOutAfterTwoDaysButKeepsTheLedger(t *testing.T) {
+	p := paths.FromHome(t.TempDir())
+	require.NoError(t, os.MkdirAll(p.InvocationsDir(), 0o755))
+
+	ledger := p.InvocationsFile("2026-06-22")
+	require.NoError(t, os.WriteFile(ledger, []byte(`{"invocation_id":"old"}`+"\n"), 0o644))
+	for _, day := range []string{"2026-06-22", "2026-06-23"} {
+		sidecar := p.AnalyzerSidecarFile(day, "inv")
+		require.NoError(t, os.MkdirAll(filepath.Dir(sidecar), 0o755))
+		require.NoError(t, os.WriteFile(sidecar, []byte("{}"), 0o644))
+	}
+
+	removed, err := Sweep(p, defaultRetention, time.Date(2026, 6, 25, 12, 0, 0, 0, time.UTC))
+
+	require.NoError(t, err)
+	assert.Zero(t, removed)
+	assert.FileExists(t, ledger)
+	assert.NoDirExists(t, p.AnalyzerSidecarDir("2026-06-22"), "every sidecar in it is over 48h old")
+	assert.FileExists(t, p.AnalyzerSidecarFile("2026-06-23", "inv"), "its last hour is under 48h old")
+}

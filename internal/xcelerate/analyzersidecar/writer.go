@@ -1,10 +1,11 @@
 // Package analyzersidecar persists a buildanalyzer.Report as a per-invocation
-// JSON file co-located with the daily ndjson under InvocationsDir. The writer
+// gzipped JSON file co-located with the daily ndjson under InvocationsDir. The writer
 // is strictly auxiliary: it never writes into the ndjson itself, so the local
 // invocation log's byte-level cross-writer parity contract stays intact.
 package analyzersidecar
 
 import (
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -22,7 +23,7 @@ const (
 	tmpPrefix = ".tmp-"
 )
 
-// Writer serializes an analyzer Report under `<InvocationsDir>/analyzer-sidecars/<day>/<InvocationID>.analyzer.json`.
+// Writer serializes an analyzer Report as compact gzipped JSON under `<InvocationsDir>/analyzer-sidecars/<day>/<InvocationID>.analyzer.json.gz`.
 // Day is derived from Clock() in UTC to match the ndjson day convention.
 type Writer struct {
 	Paths  paths.Paths
@@ -75,13 +76,17 @@ func (w *Writer) Write(ctx context.Context, invocationID string, rep buildanalyz
 		}
 	}()
 
-	enc := json.NewEncoder(tmp)
-	enc.SetIndent("", "  ")
-
-	if err := enc.Encode(rep); err != nil {
+	zw := gzip.NewWriter(tmp)
+	if err := json.NewEncoder(zw).Encode(rep); err != nil {
 		_ = tmp.Close()
 
 		return fmt.Errorf("analyzer sidecar: encode: %w", err)
+	}
+
+	if err := zw.Close(); err != nil {
+		_ = tmp.Close()
+
+		return fmt.Errorf("analyzer sidecar: compress: %w", err)
 	}
 
 	if err := tmp.Close(); err != nil {

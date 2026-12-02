@@ -47,6 +47,8 @@ func (r Record) IsLocal() bool { return r.CIProvider == "" }
 const (
 	dayLayout        = "2006-01-02"
 	defaultRetention = 30 * 24 * time.Hour
+	// sidecarRetention is short: sidecars are debug artifacts, one per build.
+	sidecarRetention = 48 * time.Hour
 	sweepInterval    = 24 * time.Hour
 	sweepMarkerName  = ".last-sweep"
 )
@@ -192,7 +194,7 @@ func Sweep(p paths.Paths, retention time.Duration, now time.Time) (int, error) {
 		}
 	}
 
-	return removed, sweepAnalyzerSidecars(p, cutoff)
+	return removed, sweepAnalyzerSidecars(p, now.Add(-min(retention, sidecarRetention)).Truncate(24*time.Hour))
 }
 
 // sweepAnalyzerSidecars drops sidecar day dirs on their own: a sidecar is dated

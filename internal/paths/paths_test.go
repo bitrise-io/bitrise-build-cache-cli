@@ -74,7 +74,7 @@ func TestPaths_analyzerSidecar(t *testing.T) {
 		"/h/.local/state/bitrise-build-cache/invocations/analyzer-sidecars/2026-11-25",
 		p.AnalyzerSidecarDir("2026-11-25"))
 	assert.Equal(t,
-		"/h/.local/state/bitrise-build-cache/invocations/analyzer-sidecars/2026-11-25/cafe-1234.analyzer.json",
+		"/h/.local/state/bitrise-build-cache/invocations/analyzer-sidecars/2026-11-25/cafe-1234.analyzer.json.gz",
 		p.AnalyzerSidecarFile("2026-11-25", "cafe-1234"))
 }
 

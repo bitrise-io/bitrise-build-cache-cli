@@ -408,8 +408,9 @@ of executed tasks, already better than `xcodebuild -verbose` greps).
 The analyzer only reads what Xcode already wrote, but it runs after every
 invocation. `internal/xcelerate/analyzersidecar.Producer` runs it off the
 build's path and writes the `Report` to
-`<InvocationsDir>/analyzer-sidecars/<UTC day>/<InvocationID>.analyzer.json`,
-dated when written; `invocations.Sweep` ages those day dirs out on their own.
+`<InvocationsDir>/analyzer-sidecars/<UTC day>/<InvocationID>.analyzer.json.gz`
+(compact, gzipped JSON), dated when written; `invocations.Sweep` ages those
+day dirs out after 48 h, independently of the 30-day ledger.
 Three hosts spawn it, each after the invocation PUT:
 
 - the xcodebuild wrapper, on the `-derivedDataPath` it gave xcodebuild
