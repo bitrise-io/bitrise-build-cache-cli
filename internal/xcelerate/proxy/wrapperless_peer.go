@@ -7,7 +7,6 @@ import (
 )
 
 // WrapperlessPipeline is the proxy's view of the opt-in single-ID pipeline.
-// Full lifecycle lives in cmd/xcode where the pipeline is constructed.
 type WrapperlessPipeline interface {
 	RegisterPeer(pid int, ancestry wrapperless.Ancestry, startTimeMS int64, parentInvocationID string)
 	FlushParent(ctx context.Context, parentInvocationID string) bool
@@ -44,8 +43,7 @@ func classifyAncestryKind(entries []AncestryEntry) (wrapperless.Ancestry, int, i
 }
 
 // registerWrapperlessPeer feeds the peer's anchorable ancestor and parent
-// invocation into the pipeline. No-op when the pipeline is not wired or the
-// ancestry has no anchorable kind.
+// invocation into the pipeline.
 func (h *sidecarStatsHandler) registerWrapperlessPeer(entries []AncestryEntry) {
 	if h.wrapperlessPipeline == nil || len(entries) == 0 {
 		return
