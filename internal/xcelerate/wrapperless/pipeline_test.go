@@ -21,7 +21,7 @@ import (
 )
 
 type fakeProxy struct {
-	mu sync.Mutex
+	mu  sync.Mutex
 	ids []string
 }
 
@@ -302,8 +302,8 @@ func startParentPipeline(t *testing.T, putter wrapperless.InvocationPutter, blob
 			Client:         putter,
 			RelationClient: relations,
 			ChildStats:     stats,
-			Metadata:      configcommon.CacheConfigMetadata{BenchmarkPhase: "warmup"},
-			DrainInterval: time.Hour,
+			Metadata:       configcommon.CacheConfigMetadata{BenchmarkPhase: "warmup"},
+			DrainInterval:  time.Hour,
 		},
 	}
 	require.NoError(t, p.Start(context.Background()))

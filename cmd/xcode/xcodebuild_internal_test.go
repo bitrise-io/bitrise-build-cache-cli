@@ -17,8 +17,8 @@ import (
 	"google.golang.org/protobuf/types/known/emptypb"
 
 	cmdcommon "github.com/bitrise-io/bitrise-build-cache-cli/v3/cmd/common"
-	authpkg "github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/auth"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/analytics/multiplatform"
+	authpkg "github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/auth"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/config/common"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/config/xcelerate"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/invocations"
@@ -667,7 +667,6 @@ func Test_XcodebuildRunner_Run_UserResultBundlePath_LeftUntouched(t *testing.T) 
 	_, statErr := os.Stat(marker)
 	assert.NoError(t, statErr, "wrapper must not touch the user-supplied bundle")
 }
-
 
 func Test_XcodebuildRunner_refreshCredential(t *testing.T) {
 	stale := authpkg.Credential{Token: "stale", WorkspaceID: "ws"}

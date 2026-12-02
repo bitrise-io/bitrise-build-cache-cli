@@ -76,8 +76,8 @@ func newBucket() wrapperless.Bucket {
 func TestEmitter_SlimThenEnrichedSameID(t *testing.T) {
 	putter := &recordingPutter{}
 	e := &wrapperless.Emitter{
-		Client:          putter,
-			}
+		Client: putter,
+	}
 
 	b := newBucket()
 	e.EmitSlim(b)
@@ -198,10 +198,10 @@ func TestEmitter_DrainAgesOutStaleEntries(t *testing.T) {
 
 	// Seed the file directly with a stale persistedAt timestamp.
 	stale := struct {
-		Phase       wrapperless.Phase   `json:"phase"`
-		Bucket      wrapperless.Bucket  `json:"bucket"`
-		HitRate     float32             `json:"hitRate"`
-		PersistedAt time.Time           `json:"persistedAt"`
+		Phase       wrapperless.Phase  `json:"phase"`
+		Bucket      wrapperless.Bucket `json:"bucket"`
+		HitRate     float32            `json:"hitRate"`
+		PersistedAt time.Time          `json:"persistedAt"`
 	}{
 		Phase:       wrapperless.PhaseEnriched,
 		Bucket:      newBucket(),

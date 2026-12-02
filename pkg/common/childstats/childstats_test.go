@@ -452,13 +452,13 @@ func TestParentIndex_Lookup(t *testing.T) {
 		start  int64
 		wantID string
 	}{
-		"live record":              {42, 2000, "live"},
-		"stale record of the pid":  {42, 1000, "stale"},
+		"live record":               {42, 2000, "live"},
+		"stale record of the pid":   {42, 1000, "stale"},
 		"reused pid, unknown start": {42, 1500, ""},
-		"dot-prefixed dir":         {43, 3000, ""},
-		"file at the root":         {44, 4000, ""},
-		"no start time":            {42, 0, ""},
-		"no pid":                   {0, 2000, ""},
+		"dot-prefixed dir":          {43, 3000, ""},
+		"file at the root":          {44, 4000, ""},
+		"no start time":             {42, 0, ""},
+		"no pid":                    {0, 2000, ""},
 	}
 
 	index := NewParentIndex()
