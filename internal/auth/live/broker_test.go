@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bitrise-io/go-utils/v2/log"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -126,8 +127,7 @@ func TestResolve_StoredCredentialBeatsBrokering(t *testing.T) {
 	assert.Equal(t, 1, calls)
 }
 
-// A login must not have a brokered token pinned over it for the processes that
-// never see the VM env.
+// A login must not have a brokered token pinned over it.
 func TestResolvePinned_StoredCredentialPinsNoBrokeredToken(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	calls := 0
@@ -165,6 +165,7 @@ func TestResolve_BrokerFailureFallsThrough(t *testing.T) {
 	r.AnalyticsBlock = func() (auth.Credential, auth.Origin, bool) { return auth.Credential{}, auth.Origin{}, false }
 	_, _, err = r.Resolve(context.Background(), brokerEnvs())
 	require.ErrorIs(t, err, auth.ErrTokenNotProvided)
+	assert.ErrorContains(t, err, "instance-manager unavailable")
 }
 
 // ResolveNoRefresh is documented as making no network call, and `status` and the
@@ -247,4 +248,86 @@ func TestBrokeringEnv(t *testing.T) {
 	untouched := &fakeStore{backend: auth.BackendKeychain}
 	assert.Empty(t, (&Resolver{Backends: []store.Store{untouched}}).BrokeringEnv(map[string]string{}))
 	assert.Zero(t, untouched.loadHits, "without a VM token the stores must not be read")
+}
+
+func expiredLogin(expiry time.Time) *fakeStore {
+	return &fakeStore{
+		backend: auth.BackendKeychain,
+		present: true,
+		ts:      auth.TokenSet{AuthToken: "stored-pat", WorkspaceID: "stored-org", RefreshToken: "rt", PATExpiry: expiry},
+	}
+}
+
+func failingRefresh(context.Context, auth.TokenSet, store.Store) (auth.TokenSet, error) {
+	return auth.TokenSet{}, errors.New("refresh token rejected")
+}
+
+// A login past its expiry that cannot be renewed is dead, so it must not keep a working
+// VM token from being used.
+func TestResolve_ExpiredLoginThatCannotRefreshYieldsToTheVMToken(t *testing.T) {
+	warned.Delete(expiredLoginWarning)
+	logger := &recordingLogger{Logger: log.NewLogger()}
+	calls := 0
+	r := &Resolver{
+		Logger:   logger,
+		Broker:   brokerReturning(t, "brokered-org", &calls),
+		Backends: []store.Store{expiredLogin(time.Now().Add(-time.Hour))},
+		Refresh:  failingRefresh,
+	}
+
+	for range 2 {
+		cred, origin, err := r.Resolve(context.Background(), rdeEnvs())
+
+		require.NoError(t, err)
+		assert.Equal(t, "brokered-org", cred.WorkspaceID)
+		assert.Equal(t, auth.ProvenanceBrokered, origin.Provenance)
+	}
+	assert.Equal(t, 2, calls)
+	require.Len(t, logger.warnings, 1, "warned once per process")
+	assert.Contains(t, logger.warnings[0], "expired")
+}
+
+// A refresh fails for transient reasons too, and an unexpired stored token still works.
+func TestResolve_UnexpiredLoginSurvivesAFailedRefresh(t *testing.T) {
+	calls := 0
+	r := &Resolver{
+		Broker:   brokerReturning(t, "brokered-org", &calls),
+		Backends: []store.Store{expiredLogin(time.Now().Add(time.Hour))},
+		Refresh:  failingRefresh,
+	}
+
+	cred, origin, err := r.Resolve(context.Background(), rdeEnvs())
+
+	require.NoError(t, err)
+	assert.Equal(t, "stored-pat", cred.Token)
+	assert.Equal(t, auth.BackendKeychain, origin.Backend)
+	assert.Zero(t, calls)
+}
+
+func TestResolve_ExpiredLoginIsServedWhereNoVMTokenCanReplaceIt(t *testing.T) {
+	failingBroker := func(context.Context, map[string]string) (auth.Credential, error) {
+		return auth.Credential{}, errors.New("instance-manager unavailable")
+	}
+	for name, tc := range map[string]struct {
+		envs   map[string]string
+		broker func(context.Context, map[string]string) (auth.Credential, error)
+		onFail OnRefreshFailure
+	}{
+		"no VM pair":      {map[string]string{}, brokerReturning(t, "brokered-org", nil), ServeStale},
+		"failing broker":  {rdeEnvs(), failingBroker, ServeStale},
+		"FailFast caller": {rdeEnvs(), brokerReturning(t, "brokered-org", nil), FailFast},
+	} {
+		r := &Resolver{
+			Broker:           tc.broker,
+			Backends:         []store.Store{expiredLogin(time.Now().Add(-time.Hour))},
+			Refresh:          failingRefresh,
+			OnRefreshFailure: tc.onFail,
+		}
+
+		cred, origin, err := r.Resolve(context.Background(), tc.envs)
+
+		assert.Equal(t, tc.onFail == FailFast, err != nil, name)
+		assert.Equal(t, "stored-pat", cred.Token, name)
+		assert.Equal(t, auth.BackendKeychain, origin.Backend, name)
+	}
 }

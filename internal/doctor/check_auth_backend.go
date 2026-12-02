@@ -30,6 +30,10 @@ func (d *Doctor) authBackendCheck() Check {
 	return Check{
 		Name: "auth-backend",
 		Diagnose: func(ctx context.Context) Result {
+			if d.resolver().BrokeringEnv(d.Envs) != "" {
+				return Result{State: StateOK, Detail: "skipped (builds exchange the VM token, which this check does not do)"}
+			}
+
 			cfg, origin, err := d.resolver().ResolveNoRefresh(d.Envs)
 			srcLabel := origin.ShortLabel()
 			if errors.Is(err, auth.ErrTokenNonPrintable) {

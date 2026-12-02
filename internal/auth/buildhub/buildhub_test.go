@@ -401,3 +401,21 @@ func TestToken_BackoffStillServesAnUnexpiredToken(t *testing.T) {
 	}
 	assert.Equal(t, int32(2), atomic.LoadInt32(&calls), "the second early refresh is backed off")
 }
+
+// A redirect would carry the VM token to wherever the response points.
+func TestToken_DoesNotFollowRedirects(t *testing.T) {
+	var followed int32
+	target := brokerServer(t, time.Now().Add(time.Hour), &followed)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, target.URL, http.StatusTemporaryRedirect)
+	}))
+	t.Cleanup(srv.Close)
+
+	c, ok := FromEnv(map[string]string{auth.EnvBuildHubVMToken: "vm-token", auth.EnvBuildHubVMTokenURL: srv.URL})
+	require.True(t, ok)
+
+	_, _, err := c.Token(context.Background())
+
+	require.ErrorContains(t, err, "status 307")
+	assert.Zero(t, atomic.LoadInt32(&followed))
+}

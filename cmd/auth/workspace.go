@@ -19,6 +19,14 @@ import (
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/utils"
 )
 
+var errVMTokenOnly = errors.New("this machine authenticates with a VM token, which carries its own workspace — " +
+	"run `bitrise-build-cache auth login` to list or select workspaces")
+
+// onVMTokenOnly reports a machine whose only credential is a VM token still to be exchanged.
+func onVMTokenOnly(envs map[string]string) bool {
+	return live.Default(nil).BrokeringEnv(envs) != ""
+}
+
 type workspaceOutput struct {
 	WorkspaceID string `json:"workspace_id"`
 	Source      string `json:"source"`
@@ -76,6 +84,9 @@ func printWorkspace(cmd *cobra.Command, envs map[string]string, jsonOut bool) er
 	cred, origin, err := live.Default(nil).ResolveNoRefresh(envs)
 	// Not-selected-yet is what this command exists to report, not a failure.
 	if err != nil && !errors.Is(err, authpkg.ErrWorkspaceNotSelected) {
+		if authpkg.IsNotConfigured(err) && onVMTokenOnly(envs) {
+			err = errVMTokenOnly
+		}
 		_, _ = fmt.Fprintln(cmd.ErrOrStderr(), err.Error())
 
 		return err //nolint:wrapcheck // already user-facing
@@ -102,7 +113,11 @@ func printWorkspace(cmd *cobra.Command, envs map[string]string, jsonOut bool) er
 func listWorkspaces(cmd *cobra.Command, envs map[string]string, jsonOut bool) error {
 	ctx := cmd.Context()
 
-	cred, _, err := live.Default(nil).ResolveTokenOnly(ctx, envs)
+	cred, origin, err := live.Default(nil).ResolveTokenOnly(ctx, envs)
+	// A brokered Build Cache token is not an API token.
+	if origin.Provenance == authpkg.ProvenanceBrokered || (authpkg.IsNotConfigured(err) && onVMTokenOnly(envs)) {
+		err = errVMTokenOnly
+	}
 	if err != nil {
 		_, _ = fmt.Fprintln(cmd.ErrOrStderr(), err.Error())
 
@@ -159,8 +174,8 @@ func setWorkspace(ctx context.Context, logger log.Logger, envs map[string]string
 // listing needs the network, and an offline machine must still be able to pin a
 // workspace the user knows is right.
 func warnUnknownWorkspace(ctx context.Context, logger log.Logger, envs map[string]string, slug string) {
-	cred, _, err := live.Default(nil).ResolveTokenOnly(ctx, envs)
-	if err != nil {
+	cred, origin, err := live.Default(nil).ResolveTokenOnly(ctx, envs)
+	if err != nil || origin.Provenance == authpkg.ProvenanceBrokered {
 		return
 	}
 

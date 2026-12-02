@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/auth"
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/auth/buildhub"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/auth/store"
 )
 
@@ -19,13 +20,18 @@ func (r *Resolver) ResolvePinned(ctx context.Context, envs map[string]string, is
 
 	// A JWT or an OIDC-exchanged token is short-lived, so it goes only to the authConfig
 	// block the analytics readers expect: the credentials block would serve it, expired,
-	// to a later job. A brokered token is pinned off CI too, since GUI-started processes
-	// never see the VM env; the block outlives it, so the read-back skips it once expired.
-	if origin.Backend == auth.BackendJWT || origin.Provenance == auth.ProvenanceOIDC {
+	// to a later job. A brokered token is pinned off CI too, for the readers that never
+	// broker; the block outlives it, so the read-back skips it once expired.
+	if origin.ShortLived() {
 		if legacyErr := writeAnalyticsCredential(cred, origin); legacyErr != nil {
 			r.debugf("could not mirror the credential to the analytics config: %s", legacyErr)
 		}
 
+		return cred, origin, nil
+	}
+
+	// In a store the legacy block's token would outrank the VM token it only stood in for.
+	if origin.Provenance == auth.ProvenanceStatic && buildhub.TokenEnv(envs) != "" {
 		return cred, origin, nil
 	}
 

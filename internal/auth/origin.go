@@ -53,6 +53,12 @@ func (o Origin) StoreManaged() bool {
 	return o.Backend == BackendKeychain || o.Backend == BackendFile
 }
 
+// ShortLived reports a credential that expires on its own and has nothing to renew
+// it with, so it must never be written to a credential store.
+func (o Origin) ShortLived() bool {
+	return o.Backend == BackendJWT || o.Provenance == ProvenanceOIDC
+}
+
 func (o Origin) Resolved() bool {
 	return o.Backend != BackendNone
 }

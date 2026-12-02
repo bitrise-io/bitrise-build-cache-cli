@@ -15,6 +15,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	keyring "github.com/zalando/go-keyring"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
@@ -22,7 +23,9 @@ import (
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/auth/keychain"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/auth/store"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/build_cache/kv"
+	multiplatformconfig "github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/config/multiplatform"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/toolconfig"
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/utils"
 )
 
 // ──────────────────────────── fakes ────────────────────────────
@@ -999,7 +1002,71 @@ func TestAuthCheck_OIDCMisconfiguredBesideAVMTokenWarns(t *testing.T) {
 
 	assert.Equal(t, StateWarn, res.State)
 	assert.Contains(t, res.Detail, "id-token: write")
-	assert.Contains(t, res.Detail, authpkg.EnvVMToken)
+	assert.Contains(t, res.Detail, "builds exchange the VM token ("+authpkg.EnvVMToken+") instead")
+}
+
+func vmTokenEnvs() map[string]string {
+	return map[string]string{
+		authpkg.EnvVMToken:    "vm-token",
+		authpkg.EnvVMTokenURL: "https://instance-manager.services.bitrise.io/vm/tokens",
+	}
+}
+
+// Builds exchange the VM token ahead of a PAT left only in the authConfig block.
+func TestAuthCheck_VMTokenBeatsABlockOnlyPAT(t *testing.T) {
+	keyring.MockInit()
+	t.Setenv("HOME", t.TempDir())
+	require.NoError(t, multiplatformconfig.Update(
+		utils.DefaultOsProxy{}, utils.DefaultEncoderFactory{}, utils.DefaultDecoderFactory{},
+		func(cfg *multiplatformconfig.Config) {
+			cfg.AuthConfig = multiplatformconfig.NewAnalyticsAuthConfig(
+				authpkg.Credential{Token: "block-pat", WorkspaceID: "block-ws"},
+				authpkg.Origin{Backend: authpkg.BackendFile, Provenance: authpkg.ProvenanceStatic},
+			)
+		},
+	))
+	r := newMinimalDoctor(t)
+	r.AuthBackends = nil
+
+	res := r.authCheck().Diagnose(context.Background())
+	require.Equal(t, StateOK, res.State)
+	require.Contains(t, res.Detail, "block-ws", "without a VM token the block's PAT is the credential")
+
+	r.Envs = vmTokenEnvs()
+	res = r.authCheck().Diagnose(context.Background())
+
+	assert.Equal(t, StateOK, res.State)
+	assert.Contains(t, res.Detail, "VM token (brokered)")
+	assert.NotContains(t, res.Detail, "block-ws")
+}
+
+// A login with no workspace is skipped by builds, which exchange the VM token instead.
+func TestAuthCheck_VMTokenBeatsAWorkspacelessLogin(t *testing.T) {
+	r := newMinimalDoctor(t)
+	r.AuthBackends = []store.Store{fakeAuthStore{creds: authpkg.TokenSet{AuthToken: "pat", RefreshToken: "refresh"}}}
+	r.Envs = vmTokenEnvs()
+
+	res := r.authCheck().Diagnose(context.Background())
+
+	assert.Equal(t, StateOK, res.State)
+	assert.Contains(t, res.Detail, "VM token (brokered)")
+}
+
+// The probe never brokers, so it has no credential a build would send.
+func TestAuthBackendCheck_skippedWhenBuildsExchangeTheVMToken(t *testing.T) {
+	r := newMinimalDoctor(t)
+	r.AuthBackends = []store.Store{fakeAuthStore{err: keychain.ErrNotFound}}
+	r.Envs = vmTokenEnvs()
+	r.BackendProbe = func(context.Context, authpkg.Credential, map[string]string) (time.Duration, error) {
+		t.Fatal("the probe must not run")
+
+		return 0, nil
+	}
+
+	res := r.authBackendCheck().Diagnose(context.Background())
+
+	assert.Equal(t, StateOK, res.State)
+	assert.Contains(t, res.Detail, "builds exchange the VM token")
 }
 
 // A stored login wins over the VM token, so it is what the check names.

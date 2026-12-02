@@ -5,6 +5,7 @@ package live
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"sync"
 	"time"
@@ -90,12 +91,33 @@ func (r *Resolver) resolveAndRefresh(ctx context.Context, envs map[string]string
 		if r.OnRefreshFailure == FailFast {
 			return cred, origin, refreshErr
 		}
+		if brokered, brokeredOrigin, ok := r.brokerOverExpired(ctx, envs, cred); ok {
+			return brokered, brokeredOrigin, nil
+		}
 		r.debugf("serving the stored credential, refresh failed: %s", refreshErr)
 
 		return cred, origin, nil
 	}
 
 	return ts.Credential(), ts.Origin(origin.Backend), nil
+}
+
+const expiredLoginWarning = "the stored login has expired and could not be refreshed — using the VM token instead; run 'auth login' to sign in again"
+
+// brokerOverExpired gives the VM token a turn when the stored login is past its expiry
+// and could not be renewed: that credential is dead, not merely stale.
+func (r *Resolver) brokerOverExpired(ctx context.Context, envs map[string]string, stored auth.Credential) (auth.Credential, auth.Origin, bool) {
+	if !stored.Expired() || hasAuthEnvVars(envs) || buildhub.TokenEnv(envs) == "" {
+		return auth.Credential{}, auth.Origin{}, false
+	}
+
+	cred, origin, err := r.brokerStep(ctx)(envs)
+	if err != nil || cred.Token == "" {
+		return auth.Credential{}, auth.Origin{}, false
+	}
+	r.warnOnce(expiredLoginWarning)
+
+	return cred, origin, true
 }
 
 // ResolveNoRefresh is Resolve without the network or any write. `status` documents
@@ -192,12 +214,15 @@ func (r *Resolver) resolveWith(
 
 	// After the stores: the VM token is a convenience the machine offers regardless,
 	// so a login or `auth set` token on it is the user's choice and wins.
+	var brokerErr error
 	if broker != nil {
-		if cred, origin, err := broker(envs); err == nil && cred.Token != "" {
+		cred, origin, err := broker(envs)
+		if err == nil && cred.Token != "" {
 			r.warnFellBack(exchangeErr)
 
 			return cred, origin, nil, nil
 		}
+		brokerErr = err
 	}
 
 	if cred, origin, ok := r.analyticsFile(); ok {
@@ -221,6 +246,9 @@ func (r *Resolver) resolveWith(
 
 	// Nothing stored: report the env vars as missing, which is the actionable error.
 	cred, origin, err := fromEnv(envs)
+	if err != nil && brokerErr != nil {
+		err = fmt.Errorf("%w (the VM token exchange failed: %w)", err, brokerErr)
+	}
 
 	return cred, origin, nil, err
 }
@@ -244,7 +272,7 @@ func (r *Resolver) oidcStep(ctx context.Context) exchangeStep {
 }
 
 // brokerStep logs a failure at debug level only: a VM token nobody asked for is no
-// reason to replace the usual error.
+// reason to warn while another credential resolves.
 func (r *Resolver) brokerStep(ctx context.Context) exchangeStep {
 	return func(envs map[string]string) (auth.Credential, auth.Origin, error) {
 		cred, err := r.brokerCredential(ctx, envs)
@@ -315,7 +343,7 @@ func (r *Resolver) brokerCredential(ctx context.Context, envs map[string]string)
 	return auth.Credential{Token: token, WorkspaceID: workspaceID, Expiry: expiresAt}, nil
 }
 
-// BrokeringEnv names the VM token env var Resolve would exchange, or "": only when
+// BrokeringEnv names where the VM token Resolve would exchange comes from, or "": only when
 // no env credential, no runnable OIDC exchange and no stored credential precedes it.
 // Offline callers use it to name the credential builds will send, which
 // ResolveNoRefresh never brokers.
@@ -392,10 +420,13 @@ func (r *Resolver) analyticsFile() (auth.Credential, auth.Origin, bool) {
 	if !ok {
 		return cred, origin, false
 	}
-	if exp, hasExp := auth.JWTExpiry(cred.Token); hasExp && !time.Now().Before(exp) {
-		r.debugf("ignoring the expired token in the analytics config")
+	if exp, hasExp := auth.JWTExpiry(cred.Token); hasExp {
+		if !time.Now().Before(exp) {
+			r.debugf("ignoring the expired token in the analytics config")
 
-		return auth.Credential{}, auth.Origin{}, false
+			return auth.Credential{}, auth.Origin{}, false
+		}
+		cred.Expiry = exp
 	}
 
 	return cred, origin, true
@@ -445,11 +476,17 @@ var warned sync.Map //nolint:gochecknoglobals
 // warnFellBack reports a failed OIDC exchange that another credential stood in for.
 // Unlike a failed VM token exchange it isn't debug-level: the user asked for OIDC.
 func (r *Resolver) warnFellBack(exchangeErr error) {
-	if exchangeErr == nil || r.Logger == nil {
+	if exchangeErr != nil {
+		r.warnOnce(exchangeErr.Error() + " — using another credential instead")
+	}
+}
+
+func (r *Resolver) warnOnce(msg string) {
+	if r.Logger == nil {
 		return
 	}
-	if _, seen := warned.LoadOrStore(exchangeErr.Error(), struct{}{}); !seen {
-		r.Logger.Warnf("%s — using another credential instead", exchangeErr)
+	if _, seen := warned.LoadOrStore(msg, struct{}{}); !seen {
+		r.Logger.Warnf("%s", msg)
 	}
 }
 

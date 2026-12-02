@@ -16,9 +16,11 @@ func (d *Doctor) authCheck() Check {
 			// Read-only: report the credential that is on the machine, not the one a
 			// refresh would produce.
 			cred, origin, err := d.storedFirstResolver().ResolveNoRefresh(d.Envs)
+			// Non-empty means builds exchange the VM token, whatever resolved offline.
+			brokering := d.resolver().BrokeringEnv(d.Envs)
 			// A workspace-less login is still unusable auth, so it fails the check —
 			// but the fix is picking one, not signing in again.
-			if errors.Is(err, auth.ErrWorkspaceNotSelected) {
+			if errors.Is(err, auth.ErrWorkspaceNotSelected) && brokering == "" {
 				return Result{
 					State:   StateError,
 					Detail:  "signed in, but no workspace is selected",
@@ -27,11 +29,6 @@ func (d *Doctor) authCheck() Check {
 				}
 			}
 			resolved := err == nil && origin.Resolved()
-			// Only when nothing was found: a broken stored token must still surface.
-			var brokering string
-			if errors.Is(err, auth.ErrTokenNotProvided) || errors.Is(err, auth.ErrWorkspaceIDNotProvided) {
-				brokering = d.resolver().BrokeringEnv(d.Envs)
-			}
 			if res, ok := oidcResult(d.Envs, resolved, brokering); ok {
 				return res
 			}
@@ -71,7 +68,7 @@ func oidcResult(envs map[string]string, resolved bool, brokering string) (Result
 
 	switch {
 	case misconfigured != nil && brokering != "":
-		return Result{State: StateWarn, Detail: misconfigured.Error() + "; builds exchange " + brokering + " instead"}, true
+		return Result{State: StateWarn, Detail: misconfigured.Error() + "; builds exchange the VM token (" + brokering + ") instead"}, true
 	case misconfigured != nil && resolved:
 		return Result{State: StateWarn, Detail: misconfigured.Error()}, true
 	case misconfigured != nil:

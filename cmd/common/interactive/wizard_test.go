@@ -3,13 +3,18 @@
 package interactive
 
 import (
+	"context"
+	"maps"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/cmd/common"
 	authpkg "github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/auth"
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/auth/live"
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/auth/store"
 )
 
 func TestActivateCmd_HasInteractiveFlag(t *testing.T) {
@@ -76,4 +81,69 @@ func TestDebugFlag_ORsGlobal_ActivateInteractive(t *testing.T) {
 	params.DebugLogging = common.DebugEnabled(params.DebugLogging)
 
 	assert.True(t, params.DebugLogging, "global -d must OR into interactive params.DebugLogging")
+}
+
+type memStore struct{ ts authpkg.TokenSet }
+
+func (s *memStore) Load() (authpkg.TokenSet, error) { return s.ts, nil }
+func (s *memStore) Save(c authpkg.TokenSet) error   { s.ts = c; return nil }
+func (s *memStore) Backend() authpkg.Backend        { return authpkg.BackendKeychain }
+func (s *memStore) Clear() error                    { return nil }
+
+func TestExportWizardCredential(t *testing.T) {
+	for name, tc := range map[string]struct {
+		origin   authpkg.Origin
+		exported bool
+	}{
+		"manual prompt":  {authpkg.Origin{}, true},
+		"stored login":   {authpkg.Origin{Backend: authpkg.BackendKeychain, Provenance: authpkg.ProvenanceOAuthLogin}, true},
+		"env token":      {authpkg.Origin{Backend: authpkg.BackendEnv, Provenance: authpkg.ProvenanceInjected}, true},
+		"brokered token": {authpkg.Origin{Backend: authpkg.BackendJWT, Provenance: authpkg.ProvenanceBrokered}, false},
+		"CI JWT":         {authpkg.Origin{Backend: authpkg.BackendJWT, Provenance: authpkg.ProvenanceInjected}, false},
+		"OIDC token":     {authpkg.Origin{Backend: authpkg.BackendEnv, Provenance: authpkg.ProvenanceOIDC}, false},
+	} {
+		envs := map[string]string{}
+		exportWizardCredential(envs, tc.origin, "ws", "tok")
+
+		if tc.exported {
+			assert.Equal(t, map[string]string{authpkg.EnvWorkspaceID: "ws", authpkg.EnvAuthToken: "tok"}, envs, name)
+		} else {
+			assert.Empty(t, envs, name)
+		}
+	}
+}
+
+// As an env token the brokered JWT would be pinned into the store, where it outranks
+// the VM token and is served long after it expired.
+func TestExportWizardCredential_BrokeredTokenNeverReachesTheStore(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	vmEnvs := map[string]string{
+		authpkg.EnvVMToken:    "vm-token",
+		authpkg.EnvVMTokenURL: "https://instance-manager.services.bitrise.io/vm/tokens",
+	}
+	target := &memStore{}
+	brokered := 0
+	resolver := &live.Resolver{
+		Backends: []store.Store{target},
+		Broker: func(context.Context, map[string]string) (authpkg.Credential, error) {
+			brokered++
+
+			return authpkg.Credential{Token: "brokered-jwt", WorkspaceID: "brokered-ws", Expiry: time.Now().Add(time.Hour)}, nil
+		},
+	}
+
+	cred, origin, err := resolver.Resolve(t.Context(), vmEnvs)
+	require.NoError(t, err)
+	require.Equal(t, authpkg.ProvenanceBrokered, origin.Provenance)
+
+	activationEnvs := maps.Clone(vmEnvs)
+	exportWizardCredential(activationEnvs, origin, cred.WorkspaceID, cred.Token)
+	_, _, err = resolver.ResolvePinned(t.Context(), activationEnvs, false)
+	require.NoError(t, err)
+	assert.Empty(t, target.ts.AuthToken, "the brokered token must not be stored")
+
+	_, origin, err = resolver.Resolve(t.Context(), vmEnvs)
+	require.NoError(t, err)
+	assert.Equal(t, authpkg.ProvenanceBrokered, origin.Provenance)
+	assert.Equal(t, 3, brokered)
 }

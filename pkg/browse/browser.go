@@ -60,6 +60,10 @@ func (b *Browser) Open(ctx context.Context, p Params) (Result, error) {
 	}
 
 	if workspaceID == "" {
+		if live.Default(nil).BrokeringEnv(p.Envs) != "" {
+			return Result{}, fmt.Errorf("%w (the VM token on this machine carries its workspace only once exchanged)", ErrWorkspaceNotConfigured)
+		}
+
 		return Result{}, ErrWorkspaceNotConfigured
 	}
 

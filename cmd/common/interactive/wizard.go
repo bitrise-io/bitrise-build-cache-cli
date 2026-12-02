@@ -143,8 +143,7 @@ func (*huhWizard) Run(ctx context.Context) error {
 		StoredUsername: storedUsername,
 	})
 
-	envs[authpkg.EnvWorkspaceID] = workspaceID
-	envs[authpkg.EnvAuthToken] = authToken
+	exportWizardCredential(envs, origin, workspaceID, authToken)
 
 	if err := runSelectedTools(ctx, logger, selectedTools, envs, pushEnabled, compressXcode); err != nil {
 		return err
@@ -153,6 +152,17 @@ func (*huhWizard) Run(ctx context.Context) error {
 	warnRestartStale(ctx, logger, selectedTools)
 
 	return nil
+}
+
+// exportWizardCredential hands the form's credential to the activations. A short-lived one
+// is left for them to resolve again: as an env token they would pin it into the store.
+func exportWizardCredential(envs map[string]string, origin authpkg.Origin, workspaceID, authToken string) {
+	if origin.ShortLived() {
+		return
+	}
+
+	envs[authpkg.EnvWorkspaceID] = workspaceID
+	envs[authpkg.EnvAuthToken] = authToken
 }
 
 // wizardCredentials are the credential values the form ended up with.

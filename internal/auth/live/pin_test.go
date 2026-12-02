@@ -3,6 +3,7 @@
 package live
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -141,8 +142,7 @@ func TestResolvePinned_HealthyKeychainLeavesTheFileUntouched(t *testing.T) {
 	assert.Equal(t, fileLogin, onDisk, "the file store must be byte-for-byte untouched")
 }
 
-// Processes started outside a login shell (Xcode.app, the ccache helper) never see the
-// VM env, so the brokered token is pinned off CI as well.
+// The block's offline readers never broker, so the brokered token is pinned off CI as well.
 func TestResolvePinned_MirrorsABrokeredTokenOnAndOffCI(t *testing.T) {
 	for _, isCI := range []bool{true, false} {
 		t.Setenv("HOME", t.TempDir())
@@ -193,6 +193,38 @@ func TestResolveNoRefresh_SkipsAnExpiredAnalyticsJWT(t *testing.T) {
 			}
 			require.NoError(t, err)
 			assert.Equal(t, tc.token, cred.Token)
+			exp, _ := auth.JWTExpiry(tc.token)
+			assert.True(t, exp.Equal(cred.Expiry), "the exp claim is the credential's expiry")
 		})
+	}
+}
+
+// A failed exchange falls through to a PAT left in the authConfig block; in a store it
+// would outrank the VM token for good.
+func TestResolvePinned_BlockPATIsNotPromotedBesideAVMToken(t *testing.T) {
+	for name, tc := range map[string]struct {
+		envs     map[string]string
+		promoted bool
+	}{
+		"VM pair":    {rdeEnvs(), false},
+		"no VM pair": {map[string]string{}, true},
+	} {
+		target := &fakeStore{backend: auth.BackendFile}
+		r := &Resolver{
+			Backends: []store.Store{target},
+			Broker: func(context.Context, map[string]string) (auth.Credential, error) {
+				return auth.Credential{}, errors.New("instance-manager unavailable")
+			},
+			AnalyticsBlock: func() (auth.Credential, auth.Origin, bool) {
+				return auth.Credential{Token: "block-pat", WorkspaceID: "block-ws"},
+					auth.Origin{Backend: auth.BackendFile, Provenance: auth.ProvenanceStatic}, true
+			},
+		}
+
+		cred, _, err := r.ResolvePinned(t.Context(), tc.envs, false)
+
+		require.NoError(t, err, name)
+		assert.Equal(t, "block-pat", cred.Token, name)
+		assert.Equal(t, tc.promoted, target.saved != nil, name)
 	}
 }

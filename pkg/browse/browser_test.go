@@ -11,7 +11,9 @@ import (
 	"github.com/bitrise-io/go-utils/v2/log"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	keyring "github.com/zalando/go-keyring"
 
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/auth"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/browse"
 )
 
@@ -164,4 +166,22 @@ func TestBrowse_openerGenericError_emitsCouldNotAutoLaunchWarn(t *testing.T) {
 	// Generic-error message should include the underlying error text so
 	// post-mortem isn't blind.
 	assert.Contains(t, buf.String(), "simulated exec failure")
+}
+
+func TestBrowse_missingWorkspaceOnAVMTokenOnlyMachineSaysSo(t *testing.T) {
+	keyring.MockInit()
+	t.Setenv("HOME", t.TempDir())
+	b := &Browser{
+		Logger:            newLogger(),
+		Opener:            &stubOpener{},
+		WorkspaceFromAuth: func(map[string]string) (string, error) { return "", nil },
+	}
+
+	_, err := b.Open(context.Background(), Params{Envs: map[string]string{
+		auth.EnvVMToken:    "vm-token",
+		auth.EnvVMTokenURL: "https://instance-manager.services.bitrise.io/vm/tokens",
+	}})
+
+	require.ErrorIs(t, err, ErrWorkspaceNotConfigured)
+	assert.ErrorContains(t, err, "VM token")
 }

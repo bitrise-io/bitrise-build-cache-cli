@@ -5,7 +5,9 @@ package buildhub
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -34,6 +36,9 @@ func TestFromEnv_VMEnvFile(t *testing.T) {
 		{"other lines are skipped", ptr("# comment\n\nOTHER=1\n " + auth.EnvVMToken + " = file \r\n" + auth.EnvVMTokenURL + "=" + rdeURL), nil, fileEnv, "file", rdeURL},
 		{"token alone", ptr(auth.EnvVMToken + "=file\n"), nil, "", "", ""},
 		{"file token with env URL", ptr(auth.EnvVMToken + "=file\n"), map[string]string{auth.EnvVMTokenURL: rdeURL}, "", "", ""},
+		{"env token with file URL", ptr(auth.EnvVMTokenURL + "=" + rdeURL + "\n"), map[string]string{auth.EnvVMToken: "env"}, "", "", ""},
+		{"half-set Build Hub env pair", &filePair, map[string]string{auth.EnvBuildHubVMToken: "env"}, fileEnv, "file", rdeURL},
+		{"over the size cap", ptr(filePair + "#" + strings.Repeat("x", vmEnvFileMaxSize)), nil, "", "", ""},
 		{"untrusted URL", ptr(auth.EnvVMToken + "=file\n" + auth.EnvVMTokenURL + "=https://example.com/vm/tokens\n"), nil, "", "", ""},
 		{"shell syntax is not parsed", ptr("export " + auth.EnvVMToken + "='file'\nexport " + auth.EnvVMTokenURL + "='" + rdeURL + "'\n"), nil, "", "", ""},
 	} {
@@ -56,9 +61,45 @@ func TestFromEnv_VMEnvFile(t *testing.T) {
 	}
 }
 
+func writeVMEnvFile(t *testing.T, home, token string) {
+	t.Helper()
+	content := auth.EnvVMToken + "=" + token + "\n" + auth.EnvVMTokenURL + "=" + rdeURL + "\n"
+	require.NoError(t, os.WriteFile(filepath.Join(home, vmEnvFileName), []byte(content), 0o600))
+}
+
 func TestFromEnv_VMEnvFileNeedsAHome(t *testing.T) {
+	t.Chdir(t.TempDir())
+	writeVMEnvFile(t, ".", "file")
+
 	_, ok := FromEnv(map[string]string{})
 	assert.False(t, ok)
+}
+
+// A long-lived process must not be stuck with what its first read saw.
+func TestFromEnv_VMEnvFileIsReReadWhenItChanges(t *testing.T) {
+	home := t.TempDir()
+	envs := map[string]string{"HOME": home}
+
+	_, ok := FromEnv(envs)
+	require.False(t, ok)
+
+	writeVMEnvFile(t, home, "first")
+	c, ok := FromEnv(envs)
+	require.True(t, ok, "a file that appears after the first read is picked up")
+	assert.Equal(t, "first", c.vmToken)
+
+	writeVMEnvFile(t, home, "second-boot")
+	c, ok = FromEnv(envs)
+	require.True(t, ok)
+	assert.Equal(t, "second-boot", c.vmToken)
+
+	// Same size, so only the mtime tells the rewrite apart.
+	writeVMEnvFile(t, home, "third--boot")
+	later := time.Now().Add(time.Minute)
+	require.NoError(t, os.Chtimes(filepath.Join(home, vmEnvFileName), later, later))
+	c, ok = FromEnv(envs)
+	require.True(t, ok)
+	assert.Equal(t, "third--boot", c.vmToken)
 }
 
 func ptr(s string) *string { return &s }

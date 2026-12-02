@@ -304,7 +304,7 @@ var authStatusCmd = &cobra.Command{
 	Use:   "status",
 	Short: "Show Bitrise Build Cache credentials discovered across all known sources",
 	Long: fmt.Sprintf("Shows credentials found in the OS keychain, the multiplatform analytics config on disk, "+
-		"and the %s / %s / %s env vars. Use this to audit where your credentials live and to migrate them to the OS keychain.",
+		"and the %s / %s / %s env vars, and names the VM token builds will exchange where the machine offers one and nothing precedes it. Use this to audit where your credentials live and to migrate them to the OS keychain.",
 		authpkg.EnvAuthToken, authpkg.EnvWorkspaceID, authpkg.EnvJWT),
 	SilenceUsage: true,
 	RunE: func(_ *cobra.Command, _ []string) error {
@@ -541,7 +541,7 @@ func probeMultiplatform() credAudit {
 	audit := credAudit{state: sourcePopulated, workspaceID: cfg.AuthConfig.WorkspaceID, authToken: cfg.AuthConfig.AuthToken}
 	if cfg.AuthConfig.IsJWT || cfg.AuthConfig.Provenance != "" {
 		audit.shortLived = true
-		audit.note = "short-lived token pinned for the analytics readers; renewed automatically, nothing to migrate"
+		audit.note = "short-lived token pinned for the analytics readers; expires on its own, nothing to migrate"
 	}
 
 	return audit
@@ -680,7 +680,7 @@ func clearTargets(logger log.Logger, targets []store.Store) error {
 var authTokenCmd = &cobra.Command{
 	Use:           "token",
 	Short:         "Resolve and print the Bitrise Build Cache auth token to stdout",
-	Long:          "Resolves the auth token via the same precedence chain as the rest of the CLI (env vars → OS keychain → multiplatform analytics config) and prints it to stdout. Intended for build-time consumers (Gradle init script, future Bazel workspace_status_command) that need the resolved token without baking it into a config file. On failure exits non-zero with a short one-line message on stderr (no cobra Error: prefix) — callers framing the wrapper script own the wording.",
+	Long:          "Resolves the auth token via the same precedence chain as the rest of the CLI (env vars → OS keychain or config file → a VM token the machine offers, exchanged for a short-lived token → multiplatform analytics config) and prints it to stdout. Intended for build-time consumers (Gradle init script, future Bazel workspace_status_command) that need the resolved token without baking it into a config file. On failure exits non-zero with a short one-line message on stderr (no cobra Error: prefix) — callers framing the wrapper script own the wording.",
 	SilenceUsage:  true,
 	SilenceErrors: true,
 	RunE: func(cmd *cobra.Command, _ []string) error {

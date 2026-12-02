@@ -28,13 +28,15 @@ const tokenType = "VM_TOKEN_TYPE_BUILD_CACHE" //nolint:gosec // enum name, not a
 // never starts with one that expires underneath it.
 const refreshSkew = 5 * time.Minute
 
-// requestTimeout bounds the exchange. This sits in front of every resolve on a
-// VM that offers a token, so a hanging instance-manager must not hang the build.
+// requestTimeout bounds the exchange, so a hanging instance-manager cannot hang a
+// build that has no other credential.
 const requestTimeout = 10 * time.Second
 
 // failureBackoff stops a down instance-manager from costing every per-RPC resolve
-// another requestTimeout before it falls through to the stores.
+// another requestTimeout before it falls through.
 const failureBackoff = 30 * time.Second
+
+const maxResponseSize = 1 << 20
 
 var errEmptyToken = errors.New("instance-manager returned an empty token")
 
@@ -69,7 +71,7 @@ func FromEnv(envs map[string]string) (*Client, bool) {
 	return &Client{
 		tokenURL:    p.tokenURL,
 		vmToken:     p.vmToken,
-		httpClient:  &http.Client{Timeout: requestTimeout},
+		httpClient:  newHTTPClient(),
 		now:         time.Now,
 		refreshSlot: make(chan struct{}, 1),
 		mu:          sync.RWMutex{},
@@ -78,6 +80,17 @@ func FromEnv(envs map[string]string) (*Client, bool) {
 		lastErr:     nil,
 		lastErrAt:   time.Time{},
 	}, true
+}
+
+// newHTTPClient never follows a redirect: it would carry the VM token to wherever the
+// response points.
+func newHTTPClient() *http.Client {
+	return &http.Client{
+		Timeout: requestTimeout,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
 }
 
 // TokenEnv names the env var, or the file, holding the VM token FromEnv would exchange, or "".
@@ -233,7 +246,7 @@ func (c *Client) exchange(ctx context.Context) (string, time.Time, error) {
 		AccessToken string `json:"accessToken"`
 		ExpiresAt   string `json:"expiresAt"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, maxResponseSize)).Decode(&result); err != nil {
 		return "", time.Time{}, fmt.Errorf("decode brokered token: %w", err)
 	}
 	if result.AccessToken == "" {
