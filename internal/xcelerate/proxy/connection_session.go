@@ -325,9 +325,8 @@ type sidecarStatsHandler struct {
 	// Injectable for the same reason as derivedDataPathFromEntries.
 	parentInvocationIDFromEntries func(entries []AncestryEntry) string
 
-	// wrapperSessionActive returns true when p.currentSession != nil at
-	// TagConn time; derivation skips in that case because the wrapper already
-	// owns the InvocationID.
+	// wrapperSessionActive returns true while the SetSession caller is alive;
+	// derivation skips then because the wrapper already owns the InvocationID.
 	wrapperSessionActive func() bool
 
 	// buildRequestResolver returns the newest build-request hash scoped to a

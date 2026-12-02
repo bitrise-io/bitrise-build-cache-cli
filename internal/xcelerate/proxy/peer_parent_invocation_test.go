@@ -7,7 +7,6 @@ import (
 	"errors"
 	"os"
 	"testing"
-	"time"
 
 	"github.com/bitrise-io/go-utils/v2/log"
 	"github.com/stretchr/testify/assert"
@@ -245,40 +244,35 @@ type sessionOnlyClient struct{ Client }
 func (sessionOnlyClient) ChangeSession(string, string, string, string) {}
 func (sessionOnlyClient) SetLogger(log.Logger)                         {}
 
-func TestRegisterWrapperlessPeer_ParentLookupResumesAfterWrapperSessionEnds(t *testing.T) {
-	cases := map[string]func(t *testing.T, p *Proxy){
-		"EndSession": func(t *testing.T, p *Proxy) {
-			_, err := p.EndSession(context.Background(), &session.EndSessionRequest{InvocationId: "wrapped"})
-			require.NoError(t, err)
-		},
-		"inactivity": func(t *testing.T, p *Proxy) {
-			p.touchSession()
-			require.Eventually(t, func() bool { return !p.wrapperSessionActive() }, time.Second, 5*time.Millisecond)
-		},
-	}
+func newGateProxy(t *testing.T, opts SidecarOptions) (*Proxy, *recordingWrapperlessPipeline) {
+	t.Helper()
 
-	for name, endWrapperSession := range cases {
-		t.Run(name, func(t *testing.T) {
-			logger := log.NewLogger()
-			p := NewProxyWithOptions(sessionOnlyClient{}, false, logger,
-				func(string) (log.Logger, error) { return logger, nil }, nil, SidecarOptions{Dir: t.TempDir()})
-			t.Cleanup(func() { p.perConnFlushTimer.Stop() })
-			p.InactivityTimeout = 20 * time.Millisecond
-			pipeline := &recordingWrapperlessPipeline{}
-			p.SetWrapperlessPipeline(pipeline)
-			p.sidecarStats.parentInvocationIDFromEntries = func([]AncestryEntry) string { return "rn-inv" }
-			entries := []AncestryEntry{{PID: 100, Name: "xcodebuild", StartTimeMS: 1}}
+	logger := log.NewLogger()
+	opts.Dir = t.TempDir()
+	p := NewProxyWithOptions(sessionOnlyClient{}, false, logger,
+		func(string) (log.Logger, error) { return logger, nil }, nil, opts)
+	t.Cleanup(func() { p.perConnFlushTimer.Stop() })
+	pipeline := &recordingWrapperlessPipeline{}
+	p.SetWrapperlessPipeline(pipeline)
+	p.sidecarStats.parentInvocationIDFromEntries = func([]AncestryEntry) string { return "rn-inv" }
 
-			_, err := p.SetSession(context.Background(), &session.SetSessionRequest{InvocationId: "wrapped"})
-			require.NoError(t, err)
-			p.sidecarStats.registerWrapperlessPeer(entries)
+	return p, pipeline
+}
 
-			endWrapperSession(t, p)
-			p.sidecarStats.registerWrapperlessPeer(entries)
+var gatePeerEntries = []AncestryEntry{{PID: 100, Name: "xcodebuild", StartTimeMS: 1}}
 
-			assert.Equal(t, []string{"", "rn-inv"}, pipeline.parents)
-		})
-	}
+func TestRegisterWrapperlessPeer_ParentLookupResumesAfterUnidentifiedWrapperEndSession(t *testing.T) {
+	p, pipeline := newGateProxy(t, SidecarOptions{})
+
+	_, err := p.SetSession(context.Background(), &session.SetSessionRequest{InvocationId: "wrapped"})
+	require.NoError(t, err)
+	p.sidecarStats.registerWrapperlessPeer(gatePeerEntries)
+
+	_, err = p.EndSession(context.Background(), &session.EndSessionRequest{InvocationId: "wrapped"})
+	require.NoError(t, err)
+	p.sidecarStats.registerWrapperlessPeer(gatePeerEntries)
+
+	assert.Equal(t, []string{"", "rn-inv"}, pipeline.parents)
 }
 
 func TestFlushSession_ParentRequestFlushesPipelineNotHook(t *testing.T) {

@@ -64,6 +64,9 @@ type Proxy struct {
 	currentSession *SessionMeta
 	grpcServer     *grpc.Server
 
+	wrapperOwner       atomic.Pointer[wrapperOwner]
+	processStartTimeMS func(pid int) (int64, error)
+
 	// currentBucketID, when non-empty, preempts the per-conn derivedInvocationID
 	// on every unary RPC so wrapperless-pipeline Starts can reseat live
 	// connections to a fresh BE row without mutating per-conn state.
@@ -139,12 +142,13 @@ func NewProxyWithOptions(
 ) *Proxy {
 	//nolint:exhaustruct
 	proxy := &Proxy{
-		kvClient:      kvClient,
-		pushEnabled:   pushEnabled,
-		sessionState:  newSessionState(),
-		logger:        logger,
-		loggerFactory: loggerFactory,
-		emitter:       emitter,
+		kvClient:           kvClient,
+		pushEnabled:        pushEnabled,
+		sessionState:       newSessionState(),
+		logger:             logger,
+		loggerFactory:      loggerFactory,
+		emitter:            emitter,
+		processStartTimeMS: buildidentity.ProcessStartTimeMS,
 		skipGetCapabilitiesCall: []grpc.ServiceDesc{
 			session.Session_ServiceDesc, // skip GetCapabilities call for session service methods
 		},
@@ -289,6 +293,10 @@ func (p *Proxy) CurrentBucketID() string {
 // wrapperSessionActive reports whether the SetSession path currently owns the
 // InvocationID. Trampoline/wrapperless derivation defers to the wrapper when true.
 func (p *Proxy) wrapperSessionActive() bool {
+	if owner := p.wrapperOwner.Load(); owner != nil {
+		return owner.alive(p.processStartTimeMS)
+	}
+
 	p.sessionMutex.Lock()
 	defer p.sessionMutex.Unlock()
 
@@ -386,14 +394,13 @@ func (p *Proxy) emitCurrentSessionLocked(ctx context.Context) {
 		p.inactivityTimer = nil
 	}
 
-	// Cleared even without an emitter: wrapperSessionActive must not outlive the wrapper's session.
 	if p.emitter != nil {
 		meta := *p.currentSession
 		meta.EndTime = p.lastActivity
 		p.emitter.EmitSlim(ctx, meta, p.sessionState.getStats().toPublic())
 	}
 
-	p.currentSession = nil
+	p.currentSession = nil // even without an emitter: the gate's fallback reads it
 }
 
 func (p *Proxy) inactivityDuration() time.Duration {
@@ -463,6 +470,10 @@ func (p *Proxy) EndSession(ctx context.Context, req *session.EndSessionRequest) 
 	p.sessionMutex.Lock()
 	defer p.sessionMutex.Unlock()
 
+	if owner := p.wrapperOwner.Load(); owner != nil && owner.invocationID == req.GetInvocationId() {
+		p.wrapperOwner.Store(nil)
+	}
+
 	if p.currentSession == nil {
 		p.logger.TDebugf("EndSession no-op for %s: no active session", req.GetInvocationId())
 
@@ -485,10 +496,13 @@ func (p *Proxy) EndSession(ctx context.Context, req *session.EndSessionRequest) 
 }
 
 func (p *Proxy) SetSession(ctx context.Context, request *session.SetSessionRequest) (*emptypb.Empty, error) {
+	owner := p.sessionCaller(ctx, request.GetInvocationId())
+
 	p.sessionMutex.Lock()
 	defer p.sessionMutex.Unlock()
 
 	p.emitCurrentSessionLocked(ctx)
+	p.wrapperOwner.Store(owner)
 
 	p.capabilitiesCalled = false
 
