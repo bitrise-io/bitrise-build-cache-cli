@@ -117,6 +117,11 @@ func TestReadCompilationCacheMetrics_Cancel(t *testing.T) {
 			want: xcactivitylog.CancelUnknown,
 		},
 		{
+			name: "multi-digit first int",
+			body: cliCancelLog("10#1#0#0#", cancelLogUUID, `13"Build stopped`),
+			want: xcactivitylog.CancelUnknown,
+		},
+		{
 			name: "non-nil subtitle",
 			body: cliCancelLog(`1#1#0#0#3"sub`, cancelLogUUID, `13"Build stopped`),
 			want: xcactivitylog.CancelUnknown,

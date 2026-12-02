@@ -270,6 +270,14 @@ func (p *Pipeline) warnf(format string, args ...any) {
 	p.Logger.Warnf(format, args...)
 }
 
+func (p *Pipeline) debugf(format string, args ...any) {
+	if p.Logger == nil {
+		return
+	}
+
+	p.Logger.Debugf(format, args...)
+}
+
 // RegisterPeer feeds a peer PID into the QuitWatcher. Callers (the proxy)
 // invoke this on each TagConn so the pipeline learns whom to watch.
 func (p *Pipeline) RegisterPeer(pid int, ancestry Ancestry, startTimeMS int64) {
@@ -315,8 +323,8 @@ func (p *Pipeline) onBucketReady(b Bucket) {
 		b.Cancelled = true
 		b.Success = false
 		b.SuccessKnown = true
-	case logMetrics.Cancel == xcactivitylog.CancelUnknown && b.XCActivityLogPath != "" && p.Logger != nil:
-		p.Logger.Debugf("Pipeline: cancel state unknown for %s (outcome=%d), keeping manifest outcome", b.XCActivityLogPath, logMetrics.Outcome)
+	case logMetrics.Cancel == xcactivitylog.CancelUnknown && b.XCActivityLogPath != "":
+		p.debugf("Pipeline: cancel state unknown for %s (outcome=%v), keeping manifest outcome", b.XCActivityLogPath, logMetrics.Outcome)
 	}
 
 	p.enqueue(putJob{phase: PhaseEnriched, bucket: b, hitRate: computeHitRate(b, logMetrics)})

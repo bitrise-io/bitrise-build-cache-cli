@@ -60,7 +60,7 @@ type Metrics struct {
 	// identifier Xcode prints in the log body. Best-effort; absence does NOT
 	// demote OutcomeOK.
 	BuildDescriptionHash string
-	// Cancel is independent of Outcome: a log without CompilationCacheMetrics can still carry it.
+	// Cancel does not need CompilationCacheMetrics: an Unparsed log can still carry it.
 	Cancel CancelState
 }
 

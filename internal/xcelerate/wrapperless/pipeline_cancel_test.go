@@ -5,6 +5,7 @@ package wrapperless
 import (
 	"bytes"
 	"compress/gzip"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -105,4 +106,28 @@ func TestPipeline_OnBucketReady_CancelFromXCActivityLog(t *testing.T) {
 			assert.InDelta(t, tc.wantHitRate, inv.HitRate, 0.001)
 		})
 	}
+}
+
+func TestPipeline_OnBucketReady_CancelNormalisesPersistedBucket(t *testing.T) {
+	pending := filepath.Join(t.TempDir(), "pending-enriched.ndjson")
+	p := &Pipeline{ //nolint:exhaustruct
+		Emitter:  &Emitter{PendingEnrichedPath: pending}, //nolint:exhaustruct
+		putQueue: make(chan putJob),
+	}
+
+	p.onBucketReady(Bucket{ //nolint:exhaustruct
+		InvocationID:      "inv-1",
+		Success:           true,
+		Reason:            BucketReasonEndMatched,
+		XCActivityLogPath: writeRootTailLog(t, "1#1#0#0#", `13"Build stopped`),
+	})
+
+	raw, err := os.ReadFile(pending)
+	require.NoError(t, err)
+
+	var payload Payload
+	require.NoError(t, json.Unmarshal(bytes.TrimSpace(raw), &payload))
+	assert.True(t, payload.Bucket.Cancelled)
+	assert.False(t, payload.Bucket.Success)
+	assert.True(t, payload.Bucket.SuccessKnown)
 }
