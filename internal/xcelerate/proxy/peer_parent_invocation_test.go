@@ -5,15 +5,12 @@ package proxy
 import (
 	"context"
 	"errors"
-	"os"
 	"testing"
 
 	"github.com/bitrise-io/go-utils/v2/log"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/invocationparent"
-	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/buildidentity"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/wrapperless"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/proto/llvm/session"
 )
@@ -168,20 +165,6 @@ func TestPeerParentInvocationID_Registered(t *testing.T) {
 			assert.Equal(t, tc.want, got)
 		})
 	}
-}
-
-func TestPeerParentInvocationID_RealRegistry(t *testing.T) {
-	registry := invocationparent.New(t.TempDir())
-	release, err := registry.Register("rn-inv")
-	require.NoError(t, err)
-	t.Cleanup(release)
-
-	self := buildidentity.WalkAncestryForPID(os.Getpid())
-	require.NotEmpty(t, self)
-	entries := append([]AncestryEntry{{PID: 100, Name: "xcodebuild", StartTimeMS: 10}}, self...)
-	hidden := func(context.Context, int) ([]string, error) { return nil, nil }
-
-	assert.Equal(t, "rn-inv", peerParentInvocationIDCtx(context.Background(), entries, registry.Lookup, hidden))
 }
 
 func TestInstallSidecar_WiresInvocationParents(t *testing.T) {

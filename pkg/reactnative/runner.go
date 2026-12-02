@@ -17,8 +17,6 @@ import (
 	rnconfig "github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/config/reactnative"
 	doctorpkg "github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/doctor"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/exec"
-	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/invocationparent"
-	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/paths"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/utils"
 )
 
@@ -86,9 +84,8 @@ type Runner struct {
 	doctor buildHealthReporter
 	// resolver answers the readiness gate. Injected so tests do not consult the
 	// machine's real keychain.
-	resolver *live.Resolver
-	// parents is nil when the registry dir cannot be resolved.
-	parents parentRegistrar
+	resolver     *live.Resolver
+	recordParent func(invocationID string) error
 }
 
 // NewRunner creates a Runner with production pre-run and post-run hooks.
@@ -131,10 +128,7 @@ func NewRunner(params RunnerParams) *Runner {
 		postRun:        newPostRunDeps(logger, resolver),
 		socket:         socket,
 		resolver:       resolver,
-	}
-
-	if p, err := paths.Default(); err == nil {
-		r.parents = invocationparent.New(p.InvocationParentsDir())
+		recordParent:   recordAsParent,
 	}
 
 	if !params.SkipDoctor && utils.AllEnvs()[doctorpkg.EnvSkipDoctor] == "" {
@@ -206,8 +200,14 @@ func (r *Runner) Run(ctx context.Context, args []string, wrapperInvocationID str
 	}
 	r.maybeInjectEASWorkingDir(envMap, name, cmdArgs)
 
+	if r.recordParent != nil {
+		if err := r.recordParent(wrapperInvocationID); err != nil {
+			r.logger.Debugf("Parent invocation record skipped: %v", err)
+		}
+	}
+
 	start := time.Now()
-	exitCode, execErr := r.execAsParent(wrapperInvocationID, mapToEnviron(envMap), name, cmdArgs)
+	exitCode, execErr := r.execFn(mapToEnviron(envMap), name, cmdArgs...)
 	duration := time.Since(start)
 
 	var outcome buildOutcome

@@ -7,24 +7,16 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
-	"os/signal"
-	"path/filepath"
-	"strconv"
-	"syscall"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/paths"
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/buildidentity"
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/pkg/common/childstats"
 )
 
-func parentRecordPath(home string) string {
-	return filepath.Join(paths.FromHome(home).InvocationParentsDir(), strconv.Itoa(os.Getpid())+".json")
-}
-
-func TestRunner_RegistersAsParentWhileTheCommandRuns(t *testing.T) {
+func TestRunner_RecordsItselfAsParentBeforeTheCommandRuns(t *testing.T) {
 	cases := map[string]struct {
 		exitCode int
 		err      error
@@ -36,14 +28,18 @@ func TestRunner_RegistersAsParentWhileTheCommandRuns(t *testing.T) {
 
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			home := activateRNHome(t)
-			record := parentRecordPath(home)
+			activateRNHome(t)
 
-			var seen map[string]any
+			self := buildidentity.WalkAncestryForPID(os.Getpid())
+			require.NotEmpty(t, self)
+
+			var seen childstats.ParentRecord
+			var resolved string
 			r := newTestRunner(RunnerParams{ExecFn: func([]string, string, ...string) (int, error) {
-				data, err := os.ReadFile(record)
+				data, err := os.ReadFile(childstats.ParentPath("rn-inv"))
 				require.NoError(t, err)
 				require.NoError(t, json.Unmarshal(data, &seen))
+				resolved, _ = childstats.NewParentIndex().Lookup(self[0].PID, self[0].StartTimeMS)
 
 				return tc.exitCode, tc.err
 			}})
@@ -52,72 +48,21 @@ func TestRunner_RegistersAsParentWhileTheCommandRuns(t *testing.T) {
 
 			assert.Equal(t, tc.exitCode, exitCode)
 			assert.Equal(t, tc.err, err)
-			assert.Equal(t, "rn-inv", seen["invocationId"])
-			assert.InDelta(t, os.Getpid(), seen["pid"], 0)
-			assert.NoFileExists(t, record)
+			assert.Equal(t, childstats.ParentRecord{PID: self[0].PID, StartTimeMS: self[0].StartTimeMS}, seen)
+			assert.Equal(t, "rn-inv", resolved, "the proxy's ancestry walk resolves the record")
 		})
 	}
 }
 
-func TestRunner_NotActivatedDoesNotRegister(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
+func TestRunner_NotActivatedRecordsNoParent(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
 
 	r := newTestRunner(RunnerParams{ExecFn: func([]string, string, ...string) (int, error) {
-		assert.NoFileExists(t, parentRecordPath(home))
-
 		return 0, nil
 	}})
 
 	_, err := r.Run(context.Background(), []string{"yarn", "ios"}, "rn-inv", []string{})
 
 	require.NoError(t, err)
-}
-
-func TestUnregisterOnSignal_UnregistersAndReraises(t *testing.T) {
-	caught := make(chan os.Signal, 2)
-	signal.Notify(caught, syscall.SIGHUP)
-	t.Cleanup(func() { signal.Stop(caught) })
-
-	unregistered := make(chan struct{})
-	stop := unregisterOnSignal(func() { close(unregistered) })
-	t.Cleanup(stop)
-
-	require.NoError(t, syscall.Kill(os.Getpid(), syscall.SIGHUP))
-
-	select {
-	case <-unregistered:
-	case <-time.After(5 * time.Second):
-		t.Fatal("signal did not unregister")
-	}
-
-	for range 2 {
-		select {
-		case <-caught:
-		case <-time.After(5 * time.Second):
-			t.Fatal("signal was not re-raised")
-		}
-	}
-}
-
-func TestUnregisterOnSignal_LeavesIgnoredSignalsIgnored(t *testing.T) {
-	signal.Ignore(syscall.SIGHUP)
-	t.Cleanup(func() {
-		// Reset keeps the ignored bit; only Notify clears it.
-		restore := make(chan os.Signal, 1)
-		signal.Notify(restore, syscall.SIGHUP)
-		signal.Stop(restore)
-	})
-
-	unregistered := make(chan struct{})
-	stop := unregisterOnSignal(func() { close(unregistered) })
-	t.Cleanup(stop)
-
-	require.NoError(t, syscall.Kill(os.Getpid(), syscall.SIGHUP))
-
-	select {
-	case <-unregistered:
-		t.Fatal("an ignored signal unregistered the parent")
-	case <-time.After(200 * time.Millisecond):
-	}
+	assert.NoDirExists(t, childstats.LedgerDir("rn-inv"))
 }

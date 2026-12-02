@@ -107,9 +107,6 @@ const (
 
 	pendingInvocationsFilename = "pending-invocations.ndjson"
 
-	// invocationParentsSubdir holds one file per live wrapper process mapping it to the invocation ID it hands its child.
-	invocationParentsSubdir = "invocation-parents"
-
 	enrichmentHealthFilename = "health.json"
 
 	authRefreshLockFilename = "auth-refresh.lock"
@@ -242,10 +239,6 @@ func (p Paths) InvocationsDir() string {
 
 func (p Paths) InvocationsFile(day string) string {
 	return filepath.Join(p.InvocationsDir(), day+".ndjson")
-}
-
-func (p Paths) InvocationParentsDir() string {
-	return filepath.Join(p.StateDir(), invocationParentsSubdir)
 }
 
 func (p Paths) PendingInvocationsFile() string {
