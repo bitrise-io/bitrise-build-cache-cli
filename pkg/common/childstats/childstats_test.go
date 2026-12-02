@@ -81,6 +81,35 @@ func TestWriter_Write_NoOpWhenIDsMissing(t *testing.T) {
 	assert.True(t, os.IsNotExist(err))
 }
 
+func TestWriter_RequireLedgerDir(t *testing.T) {
+	entry := Entry{ChildInvocationID: "child", ParentInvocationID: "parent", BuildTool: "xcode", Hits: 1, Total: 1}
+
+	t.Run("missing dir is skipped, not created", func(t *testing.T) {
+		setHome(t)
+
+		require.NoError(t, (&Writer{RequireLedgerDir: true}).Write(entry))
+
+		assert.NoDirExists(t, LedgerDir("parent"))
+	})
+
+	t.Run("existing dir is written", func(t *testing.T) {
+		setHome(t)
+		require.NoError(t, WriteParent("parent", ParentRecord{PID: 42, StartTimeMS: 1700}))
+
+		require.NoError(t, (&Writer{RequireLedgerDir: true}).Write(entry))
+
+		assert.FileExists(t, LedgerPath("parent", "child"))
+	})
+
+	t.Run("default writer still creates the dir", func(t *testing.T) {
+		setHome(t)
+
+		require.NoError(t, NewWriter().Write(entry))
+
+		assert.FileExists(t, LedgerPath("parent", "child"))
+	})
+}
+
 func TestAggregator_Compute_MissingDirReturnsEmpty(t *testing.T) {
 	setHome(t)
 

@@ -360,6 +360,7 @@ func Test_newWrapperlessEmitter_wiresParentReporting(t *testing.T) {
 
 func Test_childStatsLedger_writesParentLedgerEntry(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
+	require.NoError(t, childstats.WriteParent("parent", childstats.ParentRecord{PID: 1, StartTimeMS: 1}))
 
 	require.NoError(t, childStatsLedger{}.WriteChildStats(wrapperless.ChildStats{
 		ParentInvocationID: "parent",
@@ -382,6 +383,18 @@ func Test_childStatsLedger_writesParentLedgerEntry(t *testing.T) {
 	require.NoError(t, json.Unmarshal(body, &entry))
 	assert.Equal(t, "warmup", entry.BenchmarkPhase)
 	assert.True(t, entry.Failed)
+}
+
+func Test_childStatsLedger_skipsCleanedLedger(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+
+	require.NoError(t, childStatsLedger{}.WriteChildStats(wrapperless.ChildStats{
+		ParentInvocationID: "parent",
+		ChildInvocationID:  "child",
+		HitStats:           wrapperless.HitStats{Rate: 1, Hits: 1, Total: 1},
+	}))
+
+	assert.NoDirExists(t, childstats.LedgerDir("parent"))
 }
 
 func Test_resolveInactivityTimeout(t *testing.T) {

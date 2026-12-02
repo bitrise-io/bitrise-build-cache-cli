@@ -9,7 +9,9 @@
 //
 // The .childstats.json suffix leaves the per-parent directory free for
 // other per-invocation files without path collisions, e.g. parent.json,
-// which the wrapper writes before its child starts (see ParentIndex).
+// which the wrapper writes before its child starts (see ParentIndex). A
+// late writer (Writer.RequireLedgerDir) never creates the directory: its
+// absence means the parent already aggregated and cleaned up.
 package childstats
 
 import (
@@ -17,6 +19,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -191,7 +194,10 @@ func scanParents(root string) map[ParentRecord]string {
 }
 
 // Writer persists ledger entries.
-type Writer struct{}
+type Writer struct {
+	// RequireLedgerDir skips the write instead of creating a missing ledger dir.
+	RequireLedgerDir bool
+}
 
 // NewWriter returns a Writer.
 func NewWriter() *Writer {
@@ -215,8 +221,10 @@ func (w *Writer) Write(entry Entry) error {
 	}
 
 	dir := LedgerDir(entry.ParentInvocationID)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return fmt.Errorf("create ledger dir: %w", err)
+	if !w.RequireLedgerDir {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return fmt.Errorf("create ledger dir: %w", err)
+		}
 	}
 
 	data, err := json.Marshal(entry)
@@ -224,7 +232,12 @@ func (w *Writer) Write(entry Entry) error {
 		return fmt.Errorf("marshal entry: %w", err)
 	}
 
-	return writeAtomic(dir, entry.ChildInvocationID+EntryFileSuffix, data)
+	err = writeAtomic(dir, entry.ChildInvocationID+EntryFileSuffix, data)
+	if w.RequireLedgerDir && errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+
+	return err
 }
 
 func writeAtomic(dir, name string, data []byte) error {

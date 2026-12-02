@@ -677,7 +677,7 @@ type childStatsLedger struct{}
 
 func (childStatsLedger) WriteChildStats(s wrapperless.ChildStats) error {
 	//nolint:wrapcheck // emitter logs it with parent/child context
-	return childstats.NewWriter().Write(childstats.Entry{
+	return (&childstats.Writer{RequireLedgerDir: true}).Write(childstats.Entry{
 		ChildInvocationID:  s.ChildInvocationID,
 		ParentInvocationID: s.ParentInvocationID,
 		BuildTool:          "xcode",
