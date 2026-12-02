@@ -1059,7 +1059,9 @@ func TestAuthBackendCheck_probesWithTheExchangedVMToken(t *testing.T) {
 	r.AuthBackends = []store.Store{fakeAuthStore{err: keychain.ErrNotFound}}
 	r.Envs = vmTokenEnvs()
 	var exchanged time.Time
-	r.AuthBroker = func(context.Context, map[string]string) (authpkg.Credential, error) {
+	var exchangeHasDeadline bool
+	r.AuthBroker = func(ctx context.Context, _ map[string]string) (authpkg.Credential, error) {
+		_, exchangeHasDeadline = ctx.Deadline()
 		time.Sleep(time.Millisecond)
 		exchanged = time.Now()
 
@@ -1079,6 +1081,7 @@ func TestAuthBackendCheck_probesWithTheExchangedVMToken(t *testing.T) {
 	assert.Equal(t, StateOK, res.State)
 	assert.Equal(t, "brokered-jwt", probed.Token)
 	assert.False(t, probeDeadline.Before(exchanged.Add(backendProbeTimeout)), "the exchange must not spend the probe's budget")
+	assert.False(t, exchangeHasDeadline, "the exchange runs on the client's own timeout")
 	assert.Contains(t, res.Detail, "workspace=brokered-ws")
 	assert.NotContains(t, res.Detail, "brokered-jwt")
 }
