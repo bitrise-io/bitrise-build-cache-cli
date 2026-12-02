@@ -424,8 +424,9 @@ unless a snapshot taken after the log exists; the newest earlier snapshot
 is the prior only if no build ran in between. `build.db` is read without
 locks, since llbuild holds an exclusive lock for a whole build; a read that
 overlaps a write is dropped and the report marked `newer-build-data`.
-Reading and classifying `build.db` gets two thirds of the run's budget; past
-it the report is written unclassified and an Info line says so.
+Reading and classifying `build.db` gets two thirds of what is left of the
+run's budget; past it the report is written unclassified and an Info line
+says so.
 
 ## Tradeoffs considered
 

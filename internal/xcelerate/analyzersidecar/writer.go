@@ -23,7 +23,7 @@ const (
 	tmpPrefix = ".tmp-"
 )
 
-// Writer serializes an analyzer Report as compact gzipped JSON under `<InvocationsDir>/analyzer-sidecars/<day>/<InvocationID>.analyzer.json.gz`.
+// Writer serializes an analyzer Report as compact gzipped JSON at Paths.AnalyzerSidecarFile.
 // Day is derived from Clock() in UTC to match the ndjson day convention.
 type Writer struct {
 	Paths  paths.Paths
