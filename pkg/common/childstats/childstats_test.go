@@ -396,13 +396,13 @@ func TestAggregator_Compute_BaselineWithNoActivityIsExcluded(t *testing.T) {
 	assert.InDelta(t, 0.6, summary.MeanHitRate, 1e-6)
 }
 
-func writeRawParent(t *testing.T, root, dirName string, rec ParentRecord) {
+func writeRawParent(t *testing.T, dirName string, rec ParentRecord) {
 	t.Helper()
-	dir := filepath.Join(root, dirName)
-	require.NoError(t, os.MkdirAll(dir, 0o755))
+	path := ParentPath(dirName)
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
 	data, err := json.Marshal(rec)
 	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(filepath.Join(dir, ParentFileName), data, 0o644))
+	require.NoError(t, os.WriteFile(path, data, 0o644))
 }
 
 func TestWriteParent_WritesSnakeCaseRecord(t *testing.T) {
@@ -441,11 +441,11 @@ func TestParentIndex_Lookup(t *testing.T) {
 	setHome(t)
 	root := ledgerRoot()
 
-	writeRawParent(t, root, "stale", ParentRecord{PID: 42, StartTimeMS: 1000})
-	writeRawParent(t, root, "live", ParentRecord{PID: 42, StartTimeMS: 2000})
-	writeRawParent(t, root, ".hidden", ParentRecord{PID: 43, StartTimeMS: 3000})
+	writeRawParent(t, "stale", ParentRecord{PID: 42, StartTimeMS: 1000})
+	writeRawParent(t, "live", ParentRecord{PID: 42, StartTimeMS: 2000})
+	writeRawParent(t, ".hidden", ParentRecord{PID: 43, StartTimeMS: 3000})
 	require.NoError(t, NewWriter().Write(Entry{ChildInvocationID: "child", ParentInvocationID: "no-record"}))
-	require.NoError(t, os.WriteFile(filepath.Join(root, ParentFileName), []byte(`{"pid":44,"start_time_ms":4000}`), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "parent.json"), []byte(`{"pid":44,"start_time_ms":4000}`), 0o644))
 
 	cases := map[string]struct {
 		pid    int
