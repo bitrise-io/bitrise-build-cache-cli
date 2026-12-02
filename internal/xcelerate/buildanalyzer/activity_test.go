@@ -694,6 +694,25 @@ func TestJoinManifest_AttachesSwiftSubEventsToParentDriver(t *testing.T) {
 	}
 }
 
+func TestJoinManifest_AttachesSwiftSubEventsToTheirArchsDriver(t *testing.T) {
+	report := buildanalyzer.Report{
+		Tasks: []buildanalyzer.Task{
+			{Key: `SwiftCompile normal arm64 /tmp/App.swift (in target 'App' from project 'App')`, Ran: true},
+			{Key: `SwiftCompile normal x86_64 /tmp/App.swift (in target 'App' from project 'App')`, Ran: true},
+		},
+	}
+	manifest := buildanalyzer.Manifest{Commands: map[string]buildanalyzer.ManifestCommand{}}
+	for _, arch := range []string{"arm64", "x86_64"} {
+		desc := "SwiftDriver Compilation App normal " + arch + " com.apple.xcode.tools.swift.compiler"
+		manifest.Commands["P0:target-App:Release:"+desc] = buildanalyzer.ManifestCommand{Tool: "swift-driver-compilation", Description: desc}
+	}
+
+	buildanalyzer.JoinManifest(&report, manifest)
+
+	assert.Contains(t, report.Tasks[0].ManifestKey, "normal arm64")
+	assert.Contains(t, report.Tasks[1].ManifestKey, "normal x86_64")
+}
+
 func TestJoinManifest_PopulatesArgs(t *testing.T) {
 	report := buildanalyzer.Report{
 		Tasks: []buildanalyzer.Task{{

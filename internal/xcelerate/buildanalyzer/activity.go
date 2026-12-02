@@ -131,12 +131,15 @@ func JoinManifest(report *Report, manifest Manifest) {
 			cmd:         cmd,
 		}
 		if cmd.Signature != "" {
-			bySignature[cmd.Signature] = entry
+			putFirst(bySignature, cmd.Signature, entry)
 		}
-		byDescription[normalizeMatchKey(cmd.Description)] = entry
+		putFirst(byDescription, normalizeMatchKey(cmd.Description), entry)
 
 		if target := extractSwiftDriverCompilationTarget(cmd.Description); target != "" {
-			swiftDriverCompilations[target] = entry
+			putFirst(swiftDriverCompilations, target, entry)
+			if variantArch := swiftVariantArch(strings.TrimPrefix(cmd.Description, "SwiftDriver Compilation "+target)); variantArch != "" {
+				putFirst(swiftDriverCompilations, target+" "+variantArch, entry)
+			}
 		}
 	}
 
@@ -214,12 +217,35 @@ func matchCommand(taskKey string, bySignature, byDescription, swiftDrivers map[s
 	}
 
 	if target := extractSwiftSubEventTarget(taskKey); target != "" {
+		_, rest, _ := strings.Cut(taskKey, " ")
+		if entry, found := swiftDrivers[target+" "+swiftVariantArch(rest)]; found {
+			return entry, true
+		}
 		if entry, found := swiftDrivers[target]; found {
 			return entry, true
 		}
 	}
 
 	return commandEntry{}, false
+}
+
+// putFirst keeps the lowest manifest key per index key, so a collision resolves the same way every run.
+func putFirst(index map[string]commandEntry, key string, entry commandEntry) {
+	if prev, ok := index[key]; ok && prev.manifestKey < entry.manifestKey {
+		return
+	}
+
+	index[key] = entry
+}
+
+// swiftVariantArch returns the leading `<variant> <arch>` pair, as in `normal arm64 …`.
+func swiftVariantArch(s string) string {
+	fields := strings.Fields(s)
+	if len(fields) < 2 {
+		return ""
+	}
+
+	return fields[0] + " " + fields[1]
 }
 
 // commandEntry mirrors JoinManifest's inner type; exported at package scope
