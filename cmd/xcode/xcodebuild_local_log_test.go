@@ -156,7 +156,7 @@ func TestXcodebuildRunner_spawnAnalyzerSidecar_spawnsJobOnce(t *testing.T) {
 	assert.Equal(t, analyzerTestStart, job.NotBefore, "a log older than the run is a previous build's")
 	assert.Equal(t, "MyScheme", job.Scheme, "scheme must mirror XcodeArgs.Scheme()")
 	assert.Equal(t, "build [MyScheme]", job.Command, "command must mirror inv.Command (XcodeArgs.ShortCommand())")
-	assert.False(t, job.WALGrace)
+	assert.False(t, job.BuildDBGrace)
 	assert.Equal(t, analyzerSidecarWaitCap, job.Timeout, "the run must not outlive the wait")
 }
 

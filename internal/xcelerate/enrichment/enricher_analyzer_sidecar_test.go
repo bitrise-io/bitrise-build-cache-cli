@@ -89,7 +89,7 @@ func TestEnricher_ProcessGroup_SpawnsAnalyzerSidecarJobOnce(t *testing.T) {
 	assert.Equal(t, "MyScheme", job.Scheme, "scheme must mirror group.SchemeName()")
 	assert.Equal(t, "build [MyScheme]", job.Command, "command must mirror group.Command()")
 	assert.Empty(t, job.DerivedData, "derived data is climbed from the log path")
-	assert.True(t, job.WALGrace)
+	assert.True(t, job.BuildDBGrace)
 }
 
 func TestEnricher_ProcessGroup_SkipsSidecarWithoutManifestPath(t *testing.T) {

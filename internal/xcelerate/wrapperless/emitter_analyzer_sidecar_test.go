@@ -60,7 +60,7 @@ func TestEmitter_EmitEnriched_SpawnsAnalyzerSidecarJobOnce(t *testing.T) {
 	assert.Equal(t, "/DD/Logs/Build/UUID.xcactivitylog", job.LogPath)
 	assert.Equal(t, "Seek", job.Scheme, "scheme must mirror bucket.Scheme")
 	assert.Equal(t, "build [Seek]", job.Command, "command must be the inv.Command computed by shortCommand(bucket)")
-	assert.True(t, job.WALGrace)
+	assert.True(t, job.BuildDBGrace)
 }
 
 func TestEmitter_EmitEnriched_SkipsSidecarWhenLogPathEmpty(t *testing.T) {

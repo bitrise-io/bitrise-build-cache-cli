@@ -278,7 +278,7 @@ func (e *Enricher) spawnAnalyzerSidecar(invocationID, logPath, scheme, command s
 		LogPath:      logPath,
 		Scheme:       scheme,
 		Command:      command,
-		WALGrace:     true,
+		BuildDBGrace: true,
 	})
 }
 

@@ -16,9 +16,9 @@ import (
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/buildanalyzer"
 )
 
-// walGraceDelay gives the build service a moment to finish writing build.db
+// buildDBGraceDelay gives the build service a moment to finish writing build.db
 // after Xcode seals the manifest.
-const walGraceDelay = 250 * time.Millisecond
+const buildDBGraceDelay = 250 * time.Millisecond
 
 const defaultRunTimeout = 60 * time.Second
 
@@ -38,8 +38,8 @@ type Job struct {
 	NotBefore time.Time
 	Scheme    string
 	Command   string
-	// WALGrace delays the run by walGraceDelay.
-	WALGrace bool
+	// BuildDBGrace delays the run by buildDBGraceDelay.
+	BuildDBGrace bool
 	// Timeout bounds the run and the write; zero means 60 s.
 	Timeout time.Duration
 }
@@ -132,8 +132,8 @@ func (p *Producer) run(job Job) {
 		}
 	}()
 
-	if job.WALGrace {
-		time.Sleep(walGraceDelay)
+	if job.BuildDBGrace {
+		time.Sleep(buildDBGraceDelay)
 	}
 
 	timeout := job.Timeout

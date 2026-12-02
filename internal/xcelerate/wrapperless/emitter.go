@@ -373,7 +373,7 @@ func (e *Emitter) spawnAnalyzerSidecar(bucket Bucket, invocationID, command stri
 		LogPath:      bucket.XCActivityLogPath,
 		Scheme:       bucket.Scheme,
 		Command:      command,
-		WALGrace:     true,
+		BuildDBGrace: true,
 	})
 }
 

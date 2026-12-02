@@ -406,14 +406,14 @@ func TestProducer_WaitCoversEveryInFlightJob(t *testing.T) {
 	assert.True(t, producer.Wait(context.Background()))
 }
 
-func TestProducer_WaitCoversJobInWALGrace(t *testing.T) {
+func TestProducer_WaitCoversJobInBuildDBGrace(t *testing.T) {
 	run := &fakeRun{}
 	producer, _ := newTestProducer(t, run.run)
 	logs := writeLogs(t, t.TempDir(), "only.xcactivitylog")
 
-	producer.Spawn(Job{InvocationID: "inv-grace", LogPath: logs[0], WALGrace: true})
+	producer.Spawn(Job{InvocationID: "inv-grace", LogPath: logs[0], BuildDBGrace: true})
 
-	ctx, cancel := context.WithTimeout(context.Background(), walGraceDelay/10)
+	ctx, cancel := context.WithTimeout(context.Background(), buildDBGraceDelay/10)
 	defer cancel()
 	assert.False(t, producer.Wait(ctx), "a job sleeping out its grace is still in flight")
 
