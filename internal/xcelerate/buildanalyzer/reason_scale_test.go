@@ -92,3 +92,30 @@ func BenchmarkClassify_CleanBuild(b *testing.B) {
 		})
 	}
 }
+
+// stopAfter ends after n Err polls.
+type stopAfter struct {
+	context.Context //nolint:containedctx // test double
+
+	n int
+}
+
+func (c *stopAfter) Err() error {
+	c.n--
+	if c.n < 0 {
+		return context.DeadlineExceeded
+	}
+
+	return nil
+}
+
+func TestClassify_StoppedMidwayLeavesReportUntouched(t *testing.T) {
+	report, snap := layeredBuild(3, 10, 2, 1)
+
+	err := Classify(&stopAfter{Context: t.Context(), n: 20}, &report, snap)
+
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	for _, task := range report.Tasks {
+		assert.Empty(t, task.ExecutionReason, task.Key)
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -77,20 +78,21 @@ const (
 // activity-log Ran as the Ran/Skipped tiebreaker so warm-build output stays
 // usable; the cold bucket still trips cleanly on missing rows.
 //
-// A ctx error leaves report partly classified.
+// A ctx error leaves report untouched.
 func Classify(ctx context.Context, report *Report, snap Snapshot) error {
 	if report == nil {
 		return nil
 	}
 
 	upstream := newUpstreamIndex(snap)
+	tasks := slices.Clone(report.Tasks)
 
-	for i := range report.Tasks {
+	for i := range tasks {
 		if err := ctx.Err(); err != nil {
 			return fmt.Errorf("classify: %w", err)
 		}
 
-		task := &report.Tasks[i]
+		task := &tasks[i]
 
 		rule, matchedKey, found := lookupRule(snap.Rules, task)
 		if !found {
@@ -113,6 +115,7 @@ func Classify(ctx context.Context, report *Report, snap Snapshot) error {
 		applyHistoricalDiff(task, rule, matchedKey, snap)
 	}
 
+	report.Tasks = tasks
 	collectFileChanges(report, snap)
 	report.RootCauseKeys = collectRootCauseKeys(report.Tasks)
 
