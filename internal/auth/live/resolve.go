@@ -341,7 +341,7 @@ func (r *Resolver) brokerCredential(ctx context.Context, envs map[string]string)
 	return auth.Credential{Token: token, WorkspaceID: workspaceID, Expiry: expiresAt}, nil
 }
 
-var errNothingBrokered = errors.New("the VM token exchange returned no token")
+var errNothingBrokered = errors.New("no VM token was exchanged")
 
 // Brokered performs the VM token exchange alone, for a caller reporting on the exchange
 // itself rather than on what Resolve falls through to when it fails.

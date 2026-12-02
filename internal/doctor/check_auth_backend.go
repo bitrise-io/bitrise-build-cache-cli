@@ -85,10 +85,7 @@ func (d *Doctor) probeCredential(ctx context.Context) (auth.Credential, auth.Ori
 		return resolver.ResolveNoRefresh(d.Envs) //nolint:wrapcheck // sentinel; the check errors.Is on it
 	}
 
-	exchangeCtx, cancel := context.WithTimeout(ctx, backendProbeTimeout)
-	defer cancel()
-
-	cred, origin, err := resolver.Brokered(exchangeCtx, d.Envs)
+	cred, origin, err := resolver.Brokered(ctx, d.Envs)
 	if err != nil {
 		return cred, origin, fmt.Errorf("%w: %w", errVMTokenExchange, err)
 	}
