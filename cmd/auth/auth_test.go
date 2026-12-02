@@ -64,6 +64,8 @@ func TestAuthTokenCmd_stderrIsBoundedOnError(t *testing.T) {
 	root.SetArgs([]string{"auth", "token"})
 	cmd.SetContext(t.Context())
 
+	keyring.MockInit()
+	t.Setenv("HOME", t.TempDir())
 	t.Setenv("BITRISE_BUILD_CACHE_AUTH_TOKEN", "")
 	t.Setenv("BITRISE_BUILD_CACHE_WORKSPACE_ID", "")
 	t.Setenv("BITRISEIO_BITRISE_SERVICES_ACCESS_TOKEN", "")
