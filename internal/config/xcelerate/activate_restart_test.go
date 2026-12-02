@@ -5,7 +5,6 @@ package xcelerate
 import (
 	"bytes"
 	"errors"
-	"os"
 	"testing"
 
 	"github.com/bitrise-io/go-utils/v2/log"
@@ -38,6 +37,7 @@ func TestRestartProxyOnConfigDelta(t *testing.T) {
 		RemoteCacheCompression:          true,
 		RemoteCacheCompressionThreshold: 1024,
 		ProxySocketPath:                 "/tmp/a.sock",
+		OriginalXcodebuildPath:          "/usr/bin/xcodebuild",
 	}
 	with := func(mutate func(*Config)) Config {
 		c := base
@@ -48,22 +48,22 @@ func TestRestartProxyOnConfigDelta(t *testing.T) {
 
 	tests := []struct {
 		name      string
-		previous  *Config
+		previous  Config
 		next      Config
 		running   bool
 		wantStops int
 	}{
-		{"push flip stops live proxy", &base, with(func(c *Config) { c.PushEnabled = false }), true, 1},
-		{"wrapperless flip stops live proxy", &base, with(func(c *Config) { c.WrapperlessPipelineEnabled = true }), true, 1},
-		{"endpoint change stops live proxy", &base, with(func(c *Config) { c.BuildCacheEndpoint = "grpcs://b" }), true, 1},
-		{"compression change stops live proxy", &base, with(func(c *Config) { c.RemoteCacheCompression = false }), true, 1},
-		{"compression threshold change stops live proxy", &base, with(func(c *Config) { c.RemoteCacheCompressionThreshold = 2048 }), true, 1},
-		{"debug flip stops live proxy", &base, with(func(c *Config) { c.DebugLogging = true }), true, 1},
-		{"socket path change stops live proxy", &base, with(func(c *Config) { c.ProxySocketPath = "/tmp/b.sock" }), true, 1},
-		{"non-startup field change is ignored", &base, with(func(c *Config) { c.XcodebuildTimestamps = true }), true, 0},
-		{"no delta leaves proxy alone", &base, base, true, 0},
-		{"delta without a live proxy is a no-op", &base, with(func(c *Config) { c.PushEnabled = false }), false, 0},
-		{"first activation never stops", nil, with(func(c *Config) { c.PushEnabled = false }), true, 0},
+		{"push flip stops live proxy", base, with(func(c *Config) { c.PushEnabled = false }), true, 1},
+		{"wrapperless flip stops live proxy", base, with(func(c *Config) { c.WrapperlessPipelineEnabled = true }), true, 1},
+		{"endpoint change stops live proxy", base, with(func(c *Config) { c.BuildCacheEndpoint = "grpcs://b" }), true, 1},
+		{"compression change stops live proxy", base, with(func(c *Config) { c.RemoteCacheCompression = false }), true, 1},
+		{"compression threshold change stops live proxy", base, with(func(c *Config) { c.RemoteCacheCompressionThreshold = 2048 }), true, 1},
+		{"debug flip stops live proxy", base, with(func(c *Config) { c.DebugLogging = true }), true, 1},
+		{"socket path change stops live proxy", base, with(func(c *Config) { c.ProxySocketPath = "/tmp/b.sock" }), true, 1},
+		{"xcode path change stops live proxy", base, with(func(c *Config) { c.OriginalXcodebuildPath = "/Applications/Xcode-27.app/Contents/Developer/usr/bin/xcodebuild" }), true, 1},
+		{"non-startup field change is ignored", base, with(func(c *Config) { c.XcodebuildTimestamps = true }), true, 0},
+		{"no delta leaves proxy alone", base, base, true, 0},
+		{"delta without a live proxy is a no-op", Config{}, base, false, 0},
 	}
 
 	for _, tt := range tests {
@@ -81,23 +81,9 @@ func TestRestartProxyOnConfigDelta_StopFailureOnlyWarns(t *testing.T) {
 	stopCalls := fakeProxyRestartSeams(t, true, errors.New("no usable pid"))
 
 	var out bytes.Buffer
-	previous := Config{PushEnabled: true}
-
-	assert.NotPanics(t, func() {
-		restartProxyOnConfigDelta(log.NewLogger(log.WithOutput(&out)), &utilsMocks.OsProxyMock{}, &previous, Config{PushEnabled: false})
-	})
+	restartProxyOnConfigDelta(log.NewLogger(log.WithOutput(&out)), &utilsMocks.OsProxyMock{}, Config{PushEnabled: true}, Config{PushEnabled: false})
 
 	assert.Equal(t, 1, *stopCalls)
-	assert.Contains(t, out.String(), "xcelerate config delta on cache-push; restarting the proxy.")
+	assert.Contains(t, out.String(), "xcelerate config changed (cache-push); stopping the proxy so the next build starts it with the new config.")
 	assert.Contains(t, out.String(), "Failed to stop the xcelerate proxy for config reload: no usable pid")
-}
-
-func TestReadPreviousConfig_NilOnFirstActivation(t *testing.T) {
-	home := t.TempDir()
-	osProxy := &utilsMocks.OsProxyMock{
-		UserHomeDirFunc: func() (string, error) { return home, nil },
-		OpenFileFunc:    os.OpenFile,
-	}
-
-	assert.Nil(t, readPreviousConfig(osProxy, utils.DefaultDecoderFactory{}, map[string]string{}))
 }

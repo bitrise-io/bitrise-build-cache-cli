@@ -61,9 +61,7 @@ func Activate(
 	activateXcodeParams Params,
 	envs map[string]string,
 ) error {
-	previous := readPreviousConfig(osProxy, decoderFactory, envs)
-
-	overrideActivateXcodeParamsFromExistingConfig(
+	previous := overrideActivateXcodeParamsFromExistingConfig(
 		logger, osProxy, &activateXcodeParams, decoderFactory, envs)
 
 	// Resolve, not ResolveNoRefresh: a Build Hub runner carries no auth env vars at
@@ -202,7 +200,7 @@ func exportDerivedDataPath(logger log.Logger, config Config, envs map[string]str
 // Private — activation helpers
 // ---------------------------------------------------------------------------
 
-// Test seams: the real ones read the proxy lock file and signal its pid.
+// Test seams: the real StopProxy signals whatever pid the lock file advertises.
 //
 //nolint:gochecknoglobals
 var (
@@ -213,15 +211,6 @@ var (
 	}
 	stopProxyFn = StopProxy
 )
-
-func readPreviousConfig(osProxy utils.OsProxy, decoderFactory utils.DecoderFactory, envs map[string]string) *Config {
-	cfg, err := ReadConfig(osProxy, decoderFactory, envs)
-	if err != nil {
-		return nil
-	}
-
-	return &cfg
-}
 
 // proxyStartupDelta lists the config fields the proxy reads only at startup that differ between the two configs.
 func proxyStartupDelta(previous, next Config) []string {
@@ -236,6 +225,7 @@ func proxyStartupDelta(previous, next Config) []string {
 		{"remote-cache-compression-threshold", previous.RemoteCacheCompressionThreshold != next.RemoteCacheCompressionThreshold},
 		{"debug", previous.DebugLogging != next.DebugLogging},
 		{"proxy-socket-path", previous.ProxySocketPath != next.ProxySocketPath},
+		{"xcode-path", previous.OriginalXcodebuildPath != next.OriginalXcodebuildPath},
 	}
 
 	var changed []string
@@ -249,59 +239,72 @@ func proxyStartupDelta(previous, next Config) []string {
 }
 
 // restartProxyOnConfigDelta stops a live proxy running on stale startup config; the next request autostarts a fresh one.
-func restartProxyOnConfigDelta(logger log.Logger, osProxy utils.OsProxy, previous *Config, next Config) {
-	if previous == nil {
+func restartProxyOnConfigDelta(logger log.Logger, osProxy utils.OsProxy, previous, next Config) {
+	changed := proxyStartupDelta(previous, next)
+	if len(changed) == 0 {
 		return
 	}
 
-	changed := proxyStartupDelta(*previous, next)
-	if len(changed) == 0 || !proxyRunningFn(osProxy) {
+	fields := strings.Join(changed, ", ")
+	if !proxyRunningFn(osProxy) {
+		logger.Debugf("xcelerate config changed (%s); no live proxy to stop.", fields)
+
 		return
 	}
 
-	logger.TInfof("xcelerate config delta on %s; restarting the proxy.", strings.Join(changed, ", "))
+	logger.TInfof("xcelerate config changed (%s); stopping the proxy so the next build starts it with the new config.", fields)
 	if err := stopProxyFn(logger, osProxy); err != nil {
 		logger.Warnf("Failed to stop the xcelerate proxy for config reload: %s", err)
 	}
 }
 
+// overrideActivateXcodeParamsFromExistingConfig returns the config as read, or the zero Config when unreadable.
 func overrideActivateXcodeParamsFromExistingConfig(
 	logger log.Logger,
 	osProxy utils.OsProxy,
 	activateXcodeParams *Params,
 	decoderFactory utils.DecoderFactory,
 	envs map[string]string,
-) {
-	if existingConfig, err := ReadConfig(osProxy, decoderFactory, envs); err == nil {
-		if strings.Contains(existingConfig.OriginalXcodebuildPath, PathFor(osProxy, BinDir)) {
-			logger.Warnf("Removing xcelerate wrapper as original xcodebuild path...")
-			existingConfig.OriginalXcodebuildPath = ""
+) Config {
+	existingConfig, err := ReadConfig(osProxy, decoderFactory, envs)
+	if err != nil {
+		if isXcelerateInPath(osProxy, envs) {
+			logger.Warnf("It seems that the xcelerate config file is missing, but xcelerate is already in the PATH. \n" +
+				"This will lead to unexpected behavior when determining the xcodebuild path. \n" +
+				"Defaulting to /usr/bin/xcodebuild...")
+			activateXcodeParams.XcodePathOverride = "/usr/bin/xcodebuild"
 		}
 
-		activateXcodeParams.XcodePathOverride = cmp.Or(
-			activateXcodeParams.XcodePathOverride,
-			existingConfig.OriginalXcodebuildPath,
-		)
-
-		if strings.Contains(existingConfig.OriginalXcrunPath, PathFor(osProxy, BinDir)) {
-			logger.Warnf("Removing xcelerate wrapper as original xcrun path...")
-			existingConfig.OriginalXcrunPath = ""
-		}
-
-		activateXcodeParams.XcrunPathOverride = cmp.Or(
-			activateXcodeParams.XcrunPathOverride,
-			existingConfig.OriginalXcrunPath,
-		)
-
-		if !activateXcodeParams.WrapperlessPipelineExplicit {
-			activateXcodeParams.WrapperlessPipelineEnabled = existingConfig.WrapperlessPipelineEnabled
-		}
-	} else if isXcelerateInPath(osProxy, envs) {
-		logger.Warnf("It seems that the xcelerate config file is missing, but xcelerate is already in the PATH. \n" +
-			"This will lead to unexpected behavior when determining the xcodebuild path. \n" +
-			"Defaulting to /usr/bin/xcodebuild...")
-		activateXcodeParams.XcodePathOverride = "/usr/bin/xcodebuild"
+		return Config{}
 	}
+
+	previous := existingConfig
+
+	if strings.Contains(existingConfig.OriginalXcodebuildPath, PathFor(osProxy, BinDir)) {
+		logger.Warnf("Removing xcelerate wrapper as original xcodebuild path...")
+		existingConfig.OriginalXcodebuildPath = ""
+	}
+
+	activateXcodeParams.XcodePathOverride = cmp.Or(
+		activateXcodeParams.XcodePathOverride,
+		existingConfig.OriginalXcodebuildPath,
+	)
+
+	if strings.Contains(existingConfig.OriginalXcrunPath, PathFor(osProxy, BinDir)) {
+		logger.Warnf("Removing xcelerate wrapper as original xcrun path...")
+		existingConfig.OriginalXcrunPath = ""
+	}
+
+	activateXcodeParams.XcrunPathOverride = cmp.Or(
+		activateXcodeParams.XcrunPathOverride,
+		existingConfig.OriginalXcrunPath,
+	)
+
+	if !activateXcodeParams.WrapperlessPipelineExplicit {
+		activateXcodeParams.WrapperlessPipelineEnabled = existingConfig.WrapperlessPipelineEnabled
+	}
+
+	return previous
 }
 
 func isXcelerateInPath(osProxy utils.OsProxy, envs map[string]string) bool {

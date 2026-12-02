@@ -60,6 +60,43 @@ func loadParamsWithSavedWrapperless(t *testing.T, savedWrapperless bool, params 
 	return params
 }
 
+func TestOverrideFromExistingConfig_ReturnsConfigAsRead(t *testing.T) {
+	home := t.TempDir()
+	osProxy := &utilsMocks.OsProxyMock{
+		UserHomeDirFunc: func() (string, error) { return home, nil },
+		OpenFileFunc:    os.OpenFile,
+	}
+	wrapperPath := filepath.Join(PathFor(osProxy, BinDir), "xcodebuild")
+
+	configPath := PathFor(osProxy, "config.json")
+	require.NoError(t, os.MkdirAll(filepath.Dir(configPath), 0o755))
+	body, err := json.Marshal(Config{PushEnabled: true, OriginalXcodebuildPath: wrapperPath})
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(configPath, body, 0o600))
+
+	var params Params
+	previous := overrideActivateXcodeParamsFromExistingConfig(
+		log.NewLogger(), osProxy, &params, utils.DefaultDecoderFactory{}, map[string]string{})
+
+	assert.True(t, previous.PushEnabled)
+	assert.Equal(t, wrapperPath, previous.OriginalXcodebuildPath, "must return what the proxy started with, not the sanitised path")
+	assert.Empty(t, params.XcodePathOverride)
+}
+
+func TestOverrideFromExistingConfig_ZeroConfigWhenUnreadable(t *testing.T) {
+	home := t.TempDir()
+	osProxy := &utilsMocks.OsProxyMock{
+		UserHomeDirFunc: func() (string, error) { return home, nil },
+		OpenFileFunc:    os.OpenFile,
+	}
+
+	var params Params
+	previous := overrideActivateXcodeParamsFromExistingConfig(
+		log.NewLogger(), osProxy, &params, utils.DefaultDecoderFactory{}, map[string]string{})
+
+	assert.Equal(t, Config{}, previous)
+}
+
 func TestEnsureLogDir_CreatesWhatTheProxyWouldCreateLazily(t *testing.T) {
 	home := t.TempDir()
 	logDir := paths.FromHome(home).XcelerateLogDir()
