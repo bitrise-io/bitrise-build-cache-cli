@@ -499,6 +499,10 @@ func TestParentIndex_RescansAfterParentWrittenIntoExistingDir(t *testing.T) {
 	id, ok := index.Lookup(42, 1700)
 	assert.True(t, ok, "WriteParent must invalidate a scan cached before the dir got its record")
 	assert.Equal(t, "parent", id)
+
+	entries, err := os.ReadDir(ledgerRoot())
+	require.NoError(t, err)
+	assert.Len(t, entries, 1, "the mtime bump leaves nothing behind in the root")
 }
 
 func TestParentIndex_MissAfterCleanup(t *testing.T) {

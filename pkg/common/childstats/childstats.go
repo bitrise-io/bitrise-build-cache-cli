@@ -113,11 +113,13 @@ func WriteParent(parentID string, rec ParentRecord) error {
 		return err
 	}
 
-	// MkdirAll leaves the root untouched for an existing dir; ParentIndex rescans only on a root mtime change.
-	now := time.Now()
-	if err := os.Chtimes(ledgerRoot(), now, now); err != nil {
+	// MkdirAll leaves an existing dir's root untouched; a dot-entry create+remove bumps its mtime for ParentIndex.
+	touch, err := os.CreateTemp(filepath.Dir(dir), ".touch-*")
+	if err != nil {
 		return fmt.Errorf("touch ledger root: %w", err)
 	}
+	_ = touch.Close()
+	_ = os.Remove(touch.Name())
 
 	return nil
 }
