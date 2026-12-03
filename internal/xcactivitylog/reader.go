@@ -124,21 +124,22 @@ func readMetrics(path string, logger log.Logger) (Metrics, error) {
 func metricsFromBody(body []byte, path string, logger log.Logger) Metrics {
 	hash := buildDescriptionHash(body)
 
-	if h, tot, carriers := sumBuildOperationMetrics(body); tot > 0 {
+	a := sumBuildOperationMetrics(body)
+	if a.total > 0 {
 		if logger != nil {
-			logger.Debugf("xcactivitylog: cache metrics from %d BuildOperationMetrics attachment(s) at %s", carriers, path)
+			logger.Debugf("xcactivitylog: cache metrics from %d BuildOperationMetrics attachment(s), %d rejected, at %s", a.carriers, a.rejected, path)
 
-			if nh, ntot, ok := noteCounts(body); ok && (nh != h || ntot != tot) {
-				logger.Debugf("xcactivitylog: attachment %d/%d disagrees with note %d/%d at %s", h, tot, nh, ntot, path)
+			if nh, ntot, ok := noteCounts(body); ok && (nh != a.hits || ntot != a.total) {
+				logger.Debugf("xcactivitylog: attachment %d/%d disagrees with note %d/%d at %s", a.hits, a.total, nh, ntot, path)
 			}
 		}
 
-		return okMetrics(h, tot, hash)
+		return okMetrics(a.hits, a.total, hash)
 	}
 
 	if h, tot, ok := noteCounts(body); ok {
 		if logger != nil {
-			logger.Debugf("xcactivitylog: cache metrics from diagnostic note fallback at %s", path)
+			logger.Debugf("xcactivitylog: cache metrics from diagnostic note fallback (%d attachment(s) rejected) at %s", a.rejected, path)
 		}
 
 		return okMetrics(h, tot, hash)

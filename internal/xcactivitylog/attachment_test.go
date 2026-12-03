@@ -43,7 +43,7 @@ func TestReadCompilationCacheMetrics_Attachment(t *testing.T) {
 			name:        "only hits",
 			body:        `SLF013#` + carrier(`{"counters":{"swiftCacheHits":65}}`) + `0#1@`,
 			wantOutcome: xcactivitylog.OutcomeOK, wantHits: 65, wantTotal: 65,
-			wantDebug: "from 1 BuildOperationMetrics attachment(s)",
+			wantDebug: "from 1 BuildOperationMetrics attachment(s), 0 rejected",
 		},
 		{
 			name:        "only misses",
@@ -65,16 +65,16 @@ func TestReadCompilationCacheMetrics_Attachment(t *testing.T) {
 			body: carrier(`{"counters":{"swiftCacheHits":2,"swiftCacheMisses":1}}`) + `0#1@noise` +
 				carrier(`{"counters":{"clangCacheHits":1,"clangCacheMisses":2}}`),
 			wantOutcome: xcactivitylog.OutcomeOK, wantHits: 3, wantTotal: 6,
-			wantDebug: "from 2 BuildOperationMetrics attachment(s)",
+			wantDebug: "from 2 BuildOperationMetrics attachment(s), 0 rejected",
 		},
 		{
-			name: "only accepted carriers counted",
+			name: "only accepted carriers counted, exact-header rejects reported",
 			body: "1" + carrier(`{"counters":{"swiftCacheHits":7}}`) +
 				fmt.Sprintf(`63"%s1#x`, metricsIdentifier) +
 				carrier(`{"counters":[1]}`) +
 				carrier(`{"counters":{"swiftCacheHits":2}}`),
 			wantOutcome: xcactivitylog.OutcomeOK, wantHits: 2, wantTotal: 2,
-			wantDebug: "from 1 BuildOperationMetrics attachment(s)",
+			wantDebug: "from 1 BuildOperationMetrics attachment(s), 2 rejected",
 		},
 		{
 			name:        "attachment wins over a disagreeing note",
@@ -86,6 +86,7 @@ func TestReadCompilationCacheMetrics_Attachment(t *testing.T) {
 			name:        "malformed JSON falls back to note",
 			body:        carrier(`{"counters":{"swiftCacheHits":`) + note,
 			wantOutcome: xcactivitylog.OutcomeOK, wantHits: 0, wantTotal: 4,
+			wantDebug: "note fallback (1 attachment(s) rejected)",
 		},
 		{
 			name:        "malformed JSON without note is unparsed",
@@ -167,9 +168,9 @@ func TestReadCompilationCacheMetrics_RealFixtureParity(t *testing.T) {
 		from, to  string
 		wantDebug string
 	}{
-		{name: "both sources", wantDebug: "from 1 BuildOperationMetrics attachment(s)"},
-		{name: "note scrubbed", from: "cacheable", to: "cachexxxx", wantDebug: "from 1 BuildOperationMetrics attachment(s)"},
-		{name: "attachment scrubbed", from: "BuildOperationMetrics", to: "BuildOperationMetricz", wantDebug: "diagnostic note fallback"},
+		{name: "both sources", wantDebug: "from 1 BuildOperationMetrics attachment(s), 0 rejected"},
+		{name: "note scrubbed", from: "cacheable", to: "cachexxxx", wantDebug: "from 1 BuildOperationMetrics attachment(s), 0 rejected"},
+		{name: "attachment scrubbed", from: "BuildOperationMetrics", to: "BuildOperationMetricz", wantDebug: "diagnostic note fallback (0 attachment(s) rejected)"},
 	}
 
 	for _, tc := range cases {

@@ -20,16 +20,20 @@ type buildOperationMetrics struct {
 	} `json:"counters"`
 }
 
+type attachmentSum struct {
+	hits, total, carriers, rejected int
+}
+
 // sumBuildOperationMetrics sums the cache counters of every SLF carrier shaped
-// `<len>"<identifier><int>#<int>#<N>*<N-byte JSON>`, skipping any occurrence
-// whose framing or JSON does not hold.
-func sumBuildOperationMetrics(body []byte) (int, int, int) {
-	var hits, total, carriers int
+// `<len>"<identifier><int>#<int>#<N>*<N-byte JSON>`, counting as rejected any
+// exact header whose framing or JSON does not hold.
+func sumBuildOperationMetrics(body []byte) attachmentSum {
+	var s attachmentSum
 
 	for pos := 0; ; {
 		idx := bytes.Index(body[pos:], buildOperationMetricsHeader)
 		if idx < 0 {
-			return hits, total, carriers
+			return s
 		}
 
 		start := pos + idx
@@ -39,20 +43,18 @@ func sumBuildOperationMetrics(body []byte) (int, int, int) {
 			continue
 		}
 
-		payload, ok := carrierPayload(body, start+len(buildOperationMetricsHeader))
-		if !ok {
-			continue
-		}
-
 		var m buildOperationMetrics
-		if err := json.Unmarshal(payload, &m); err != nil {
+		payload, ok := carrierPayload(body, start+len(buildOperationMetricsHeader))
+		if !ok || json.Unmarshal(payload, &m) != nil {
+			s.rejected++
+
 			continue
 		}
 
-		carriers++
+		s.carriers++
 		c := m.Counters
-		hits += c.ClangCacheHits + c.SwiftCacheHits
-		total += c.ClangCacheHits + c.SwiftCacheHits + c.ClangCacheMisses + c.SwiftCacheMisses
+		s.hits += c.ClangCacheHits + c.SwiftCacheHits
+		s.total += c.ClangCacheHits + c.SwiftCacheHits + c.ClangCacheMisses + c.SwiftCacheMisses
 	}
 }
 
