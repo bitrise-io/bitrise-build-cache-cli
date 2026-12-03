@@ -286,12 +286,12 @@ func (runner *DefaultRunner) forwardSignals(ctx context.Context, process *os.Pro
 		}
 		forwarded = true
 
+		go runner.killAfterGracePeriod(ctx, process)
+
 		runner.logger.TInfof("Signalling xcodebuild to terminate with code: %s", code.String())
 		if err != nil {
 			runner.logger.Errorf("Graceful shutdown failed: %+v", err)
 		}
-
-		go runner.killAfterGracePeriod(ctx, process)
 	}
 }
 
