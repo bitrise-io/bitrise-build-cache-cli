@@ -46,6 +46,21 @@ type Task struct {
 	// ManifestKey is the matched Command's full llbuild key, `P<N>:` prefix
 	// included; Dependency edges reference Key, not this.
 	ManifestKey string `json:"manifestKey,omitempty"`
+
+	// ExecutionReason is populated by Classify from the build.db join; empty when no build.db was read.
+	ExecutionReason ExecutionReason `json:"executionReason,omitempty"`
+	// Iteration is the llbuild build-counter the rule row carries — equal to
+	// the snapshot's current iteration when the task ran this build, lower
+	// when its result was reused from an earlier build. Zero when no row was
+	// matched.
+	Iteration int64 `json:"iteration,omitempty"`
+	// Signature is the llbuild rule signature hex-encoded. This is the
+	// key-identity hash, stable per rule key — it does NOT change when the
+	// rule's output/inputs change (that signal lives in the rule's Value
+	// BLOB, surfaced as CurrentValueHex when a prior snapshot is available).
+	// Empty when the task had no build.db row (cold rule, or no snapshot
+	// joined).
+	Signature string `json:"signature,omitempty"`
 }
 
 // BuildMeta is the log's longest build section.
