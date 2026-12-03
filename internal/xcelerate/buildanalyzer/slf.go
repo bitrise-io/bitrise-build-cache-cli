@@ -93,18 +93,7 @@ func (r *slfReader) readDouble(start int) (token, error) {
 			hexStr := string(r.body[start:r.pos])
 			r.pos++ // consume `^`
 
-			if len(hexStr) != 16 {
-				return token{}, fmt.Errorf("slf: double literal wrong length at %d: %q", start, hexStr)
-			}
-
-			raw, err := hex.DecodeString(hexStr)
-			if err != nil {
-				return token{}, fmt.Errorf("slf: double hex decode at %d: %w", start, err)
-			}
-
-			bits := binary.LittleEndian.Uint64(raw)
-
-			return token{kind: tokenDouble, floatVal: math.Float64frombits(bits)}, nil
+			return decodeDouble(hexStr, start)
 		}
 		if !isHex(b) {
 			return token{}, fmt.Errorf("slf: bad double hex at %d: %q", start, b)
@@ -113,6 +102,21 @@ func (r *slfReader) readDouble(start int) (token, error) {
 	}
 
 	return token{}, fmt.Errorf("slf: unterminated double literal from %d", start)
+}
+
+func decodeDouble(hexStr string, start int) (token, error) {
+	if len(hexStr) != 16 {
+		return token{}, fmt.Errorf("slf: double literal wrong length at %d: %q", start, hexStr)
+	}
+
+	raw, err := hex.DecodeString(hexStr)
+	if err != nil {
+		return token{}, fmt.Errorf("slf: double hex decode at %d: %w", start, err)
+	}
+
+	bits := binary.LittleEndian.Uint64(raw)
+
+	return token{kind: tokenDouble, floatVal: math.Float64frombits(bits)}, nil
 }
 
 func (r *slfReader) readSentinel(start int, sentinel byte) (token, error) {
@@ -148,7 +152,10 @@ func (r *slfReader) readSentinel(start int, sentinel byte) (token, error) {
 	case '*':
 		return r.consumePayload(tokenJSONAttachment, n)
 	case '^':
-		// `^` without hex prefix shouldn't occur — treat as a stray nil to keep walking.
+		if len(numStr) == 16 {
+			return decodeDouble(numStr, start)
+		}
+
 		return token{kind: tokenNil}, nil
 	default:
 		return token{}, fmt.Errorf("slf: unknown sentinel %q at %d (numeric %q)", sentinel, start, numStr)
