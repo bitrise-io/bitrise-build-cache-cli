@@ -178,9 +178,9 @@ is an `IDEActivityLogCommandInvocationSection` carrying:
   fields that follow its subsections (its text included) land in its last
   child's buffer, and their errors go to that child.
 
-The CLI already has a thin reader at `internal/xcactivitylog/reader.go`
-for CompilationCacheMetrics. The analyzer extends this with a full
-section walker (not a line scanner — SLF payloads trip bufio.Scanner).
+`internal/xcactivitylog/reader.go` reads CompilationCacheMetrics from the
+same format. The analyzer shares no code with it and walks every section
+(not a line scanner — SLF payloads trip bufio.Scanner).
 
 ## Output
 
@@ -190,25 +190,23 @@ build:
 ```jsonc
 {
   "build": {
-    "derivedDataPath": "/Users/me/Library/.../DerivedData/Foo-abc123",
-    "xcbuilddataHex": "d3b07384d113edec49eaa6238ad5ff00",
-    "activityLogUUID": "A1B2C3D4-...",
+    "title": "Build Foo",
     "startedAt": "2026-11-23T10:15:04Z",
     "finishedAt": "2026-11-23T10:17:22Z",
-    "outcome": "succeeded"
+    "duration": 138000000000,
+    "buildDescriptionHash": "d3b07384d113edec49eaa6238ad5ff00"
   },
   "tasks": [
     {
-      "key": "Ld /Foo.app/Foo normal arm64",
+      "key": "Ld /Foo.app/Foo normal (in target 'Foo' from project 'Foo')",
       "target": "Foo",
-      "tool": "ld",
+      "tool": "linker",
+      "startedAt": "2026-11-23T10:17:21Z",
+      "duration": 420000000,
       "ran": true,
-      "duration": "0.42s",
       "inputs":  ["path/a.o", "path/b.o"],
       "outputs": ["Foo.app/Foo"],
-      "executionReason": "signature-mismatch",
-      "signatureMismatchDepKeys": ["Compile path/a.swift"],
-      "errors": []
+      "executionReason": "ran-this-build"
     }
   ]
 }
@@ -257,8 +255,8 @@ fingerprints of the respective Value blobs, and `Task.PriorSignature`
 still carries the prior key-identity hash for backwards compatibility.
 Note that the raw `signature` column on `rule_results` is a stable
 key-identity hash — it does NOT change when a rule's output flips, so we
-diff on Value bytes. The UI should render `prior=<CurrentValueHex>
-now=<PriorValueHex>`, not `prior=<PriorSignature> now=<Signature>`.
+diff on Value bytes. The UI should render `prior=<PriorValueHex>
+now=<CurrentValueHex>`, not `prior=<PriorSignature> now=<Signature>`.
 
 **Upstream-dependency attribution — landed in v4** (see below). The CLI now
 walks the current snapshot's adjacency to attribute every ran-this-build
@@ -467,11 +465,11 @@ by Xcode's build UUID + DerivedData path.
 
 ## References
 
-- `internal/xcactivitylog/reader.go` — existing SLF entry point; the
-  analyzer extends it.
+- `internal/xcactivitylog/reader.go` — the CompilationCacheMetrics SLF
+  reader; the analyzer has its own walker.
 - `internal/xcelerate/wrapperless/` — the CAS stats pipeline; its
   emitter is one of the sidecar hosts.
 - [XCLogParser](https://github.com/MobileNativeFoundation/XCLogParser) —
   reference SLF parser (Swift) used to cross-check our reader.
 - [swift-build / llbuild manifest](https://github.com/swiftlang/swift-build)
-  — source of truth for the `manifest-*.xcbuild` schema.
+  — source of truth for the `manifest.json` schema.
