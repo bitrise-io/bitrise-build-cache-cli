@@ -344,8 +344,14 @@ func (runner *DefaultRunner) killAfterGracePeriod(ctx context.Context, process *
 	case <-grace.C:
 	}
 
+	// Stop comes only after the output drain, so the process may be long reaped.
+	err := process.Kill()
+	if errors.Is(err, os.ErrProcessDone) {
+		return
+	}
+
 	runner.logger.Errorf("Graceful shutdown timed out... forcing exit.")
-	if err := process.Kill(); err != nil {
+	if err != nil {
 		runner.logger.Errorf("Failed to kill process: %+v", err)
 	}
 }
