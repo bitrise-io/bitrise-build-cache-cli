@@ -294,13 +294,17 @@ func TestRun_ReportsAnXcodebuildExitCodeAsItIs(t *testing.T) {
 	}
 
 	t.Setenv(interruptChildEnv, "xcodebuild")
+	runner := newChildRunner(t, &lineLog{})
+	logs := &recordingLog{Logger: runner.logger}
+	runner.logger = logs
 
-	stats := newChildRunner(t, &lineLog{}).Run(t.Context(), []string{"-test.run=^" + t.Name() + "$"})
+	stats := runner.Run(t.Context(), []string{"-test.run=^" + t.Name() + "$"})
 
 	require.Error(t, stats.Error)
 	assert.False(t, stats.Success)
 	assert.Equal(t, 65, stats.ExitCode)
 	assert.Zero(t, stats.Signal)
+	assert.Empty(t, logs.warnings, "nothing held the output open")
 }
 
 // Signals after the forwarded one are dropped while the command still runs.

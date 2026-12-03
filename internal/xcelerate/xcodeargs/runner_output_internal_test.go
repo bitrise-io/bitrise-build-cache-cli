@@ -108,28 +108,49 @@ func TestRun_ReturnsWhenADescendantHoldsTheOutputOpen(t *testing.T) {
 	}}
 	runner := newChildRunner(t, logFile)
 	runner.outputDrainTimeout = 500 * time.Millisecond
-	debug := &debugLog{Logger: runner.logger}
-	runner.logger = debug
+	logs := &recordingLog{Logger: runner.logger}
+	runner.logger = logs
 
 	start := time.Now()
 	stats := runner.Run(t.Context(), []string{"-test.run=^" + t.Name() + "$"})
 	elapsed := time.Since(start)
-
-	for _, line := range logFile.lines() {
-		if pid, ok := strings.CutPrefix(line, "holder "); ok {
-			n, err := strconv.Atoi(pid)
-			require.NoError(t, err)
-			_ = syscall.Kill(n, syscall.SIGKILL)
-		}
-	}
+	killHolder(t, logFile)
 
 	assert.Less(t, elapsed, 5*time.Second, "Run must stop reading the output after the drain timeout")
 	require.NoError(t, stats.Error, "a held-open output must not fail a successful build")
 	assert.True(t, stats.Success)
 	assert.Equal(t, int64(7), stats.CacheStats.Hits)
-	assert.GreaterOrEqual(t, debug.waitAfterLastOutput(t), runner.outputDrainTimeout)
+	assert.Len(t, logs.warnings, 1, "the dropped output must be reported")
+	assert.GreaterOrEqual(t, logs.waitAfterLastOutput(t), runner.outputDrainTimeout)
 	assert.LessOrEqual(t, time.Duration(stats.DurationMS)*time.Millisecond, elapsed-runner.outputDrainTimeout, "the duration must leave out the output drain")
 	assert.GreaterOrEqual(t, stats.DurationMS, lastLineLogged.Sub(stats.StartTime).Milliseconds(), "the duration must not end before xcodebuild exits")
+}
+
+// Wait reports the drain timeout only for a successful run.
+func TestRun_WarnsAboutDroppedOutputOfAFailedCommand(t *testing.T) {
+	if os.Getenv(outputChildEnv) == "failing-holder" {
+		holder := exec.CommandContext(context.Background(), "sleep", "30")
+		holder.Stdout = os.Stdout
+		if err := holder.Start(); err != nil {
+			os.Exit(3)
+		}
+		fmt.Fprintf(os.Stdout, "holder %d\n", holder.Process.Pid)
+		os.Exit(65)
+	}
+
+	t.Setenv(outputChildEnv, "failing-holder")
+	logFile := &lineLog{}
+	runner := newChildRunner(t, logFile)
+	runner.outputDrainTimeout = 500 * time.Millisecond
+	logs := &recordingLog{Logger: runner.logger}
+	runner.logger = logs
+
+	stats := runner.Run(t.Context(), []string{"-test.run=^" + t.Name() + "$"})
+	killHolder(t, logFile)
+
+	assert.Equal(t, 65, stats.ExitCode)
+	require.Len(t, logs.warnings, 1, "the dropped output must be reported")
+	assert.Contains(t, logs.warnings[0], "output still open")
 }
 
 func TestLineWriter_SplitsWritesIntoLines(t *testing.T) {
@@ -212,17 +233,22 @@ func (l *lineLog) lines() []string {
 	return strings.Split(strings.TrimSuffix(l.buf.String(), "\n"), "\n")
 }
 
-// debugLog records the debug lines Run logs from its own goroutine.
-type debugLog struct {
+// recordingLog records the debug and warning lines Run logs from its own goroutine.
+type recordingLog struct {
 	log.Logger
-	lines []string
+	lines    []string
+	warnings []string
 }
 
-func (l *debugLog) TDebugf(format string, v ...any) {
+func (l *recordingLog) TDebugf(format string, v ...any) {
 	l.lines = append(l.lines, fmt.Sprintf(format, v...))
 }
 
-func (l *debugLog) waitAfterLastOutput(t *testing.T) time.Duration {
+func (l *recordingLog) Warnf(format string, v ...any) {
+	l.warnings = append(l.warnings, fmt.Sprintf(format, v...))
+}
+
+func (l *recordingLog) waitAfterLastOutput(t *testing.T) time.Duration {
 	t.Helper()
 
 	re := regexp.MustCompile(`^Finished waiting for xcodebuild (\S+) after its last output$`)
@@ -237,6 +263,19 @@ func (l *debugLog) waitAfterLastOutput(t *testing.T) time.Duration {
 	t.Fatalf("no wait-after-last-output line in %q", l.lines)
 
 	return 0
+}
+
+// killHolder kills the descendant a stand-in reported holding its output open.
+func killHolder(t *testing.T, logFile *lineLog) {
+	t.Helper()
+
+	for _, line := range logFile.lines() {
+		if pid, ok := strings.CutPrefix(line, "holder "); ok {
+			n, err := strconv.Atoi(pid)
+			require.NoError(t, err)
+			_ = syscall.Kill(n, syscall.SIGKILL)
+		}
+	}
 }
 
 func without(lines []string, substr string) []string {

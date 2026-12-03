@@ -122,9 +122,11 @@ func (runner *DefaultRunner) Run(ctx context.Context, args []string) RunStats {
 	stderr.flush()
 
 	ended := time.Now()
-	if errors.Is(err, exec.ErrWaitDelay) {
+	if stdout.cut || stderr.cut {
 		runner.logger.Warnf("xcodebuild output still open %s after it exited; the rest was dropped", innerCmd.WaitDelay)
-		// Wait starts the WaitDelay timer once xcodebuild has exited.
+	}
+	if errors.Is(err, exec.ErrWaitDelay) {
+		// Only a successful run's drain is left out: Wait reports it only then, timed from xcodebuild's exit.
 		ended = waited.Add(-innerCmd.WaitDelay)
 		err = nil
 	}
@@ -384,6 +386,16 @@ type lineWriter struct {
 	mu        *sync.Mutex
 	buf       []byte
 	lastWrite time.Time
+	// cut is set when the WaitDelay closed the pipe before EOF.
+	cut bool
+}
+
+// ReadFrom sees the pipe closed under the output copier, which Wait reports only for a successful run.
+func (w *lineWriter) ReadFrom(r io.Reader) (int64, error) {
+	n, err := io.Copy(struct{ io.Writer }{w}, r)
+	w.cut = errors.Is(err, os.ErrClosed)
+
+	return n, err //nolint:wrapcheck // stands in for the copier's own io.Copy
 }
 
 func (w *lineWriter) Write(p []byte) (int, error) {
