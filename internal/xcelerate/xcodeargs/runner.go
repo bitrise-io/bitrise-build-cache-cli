@@ -35,6 +35,14 @@ type RunStats struct {
 	XcodeVersion     string
 	XcodeBuildNumber string
 	CacheStats       CompCacheStats
+	// Signal killed xcodebuild; 0 if it exited.
+	Signal syscall.Signal
+}
+
+// Exit ends the wrapper as xcodebuild ended, so a shell running `xcodebuild build; xcodebuild test` stops at an interrupted build.
+func (s *RunStats) Exit() {
+	execpkg.DieBy(s.Signal)
+	os.Exit(s.ExitCode)
 }
 
 type CompCacheStats struct {
@@ -129,6 +137,7 @@ func (runner *DefaultRunner) Run(ctx context.Context, args []string) RunStats {
 		var exitError *exec.ExitError
 		if errors.As(err, &exitError) {
 			runStats.ExitCode = execpkg.ShellExitCode(exitError.ProcessState)
+			runStats.Signal = execpkg.TermSignal(exitError.ProcessState)
 		} else {
 			runStats.ExitCode = 1
 		}

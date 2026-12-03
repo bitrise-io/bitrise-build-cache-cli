@@ -266,6 +266,26 @@ func TestRun_ReportsAnXcodebuildKilledBySIGTERMAs143(t *testing.T) {
 	require.Error(t, stats.Error)
 	assert.False(t, stats.Success)
 	assert.Equal(t, 143, stats.ExitCode)
+	assert.Equal(t, syscall.SIGTERM, stats.Signal)
+}
+
+// A shell stops a command sequence at a child killed by SIGINT, but not at one exiting 130.
+func TestRunStatsExit_DiesByTheSIGINTThatKilledXcodebuild(t *testing.T) {
+	switch os.Getenv(interruptChildEnv) {
+	case "xcodebuild":
+		signalSelf(syscall.SIGINT)
+	case "1":
+		t.Setenv(interruptChildEnv, "xcodebuild")
+		stats := newChildRunner(t, &lineLog{}).Run(context.Background(), []string{"-test.run=^" + t.Name() + "$"})
+		stats.Exit()
+	}
+
+	var exitErr *exec.ExitError
+	require.ErrorAs(t, runInterruptChild(t), &exitErr)
+	status, ok := exitErr.Sys().(syscall.WaitStatus)
+	require.True(t, ok)
+	require.True(t, status.Signaled(), "the wrapper must die by the signal, not exit %d", status.ExitStatus())
+	assert.Equal(t, syscall.SIGINT, status.Signal())
 }
 
 func TestRun_ReportsAnXcodebuildExitCodeAsItIs(t *testing.T) {
@@ -280,6 +300,7 @@ func TestRun_ReportsAnXcodebuildExitCodeAsItIs(t *testing.T) {
 	require.Error(t, stats.Error)
 	assert.False(t, stats.Success)
 	assert.Equal(t, 65, stats.ExitCode)
+	assert.Zero(t, stats.Signal)
 }
 
 // Signals after the forwarded one are dropped while the command still runs.

@@ -4,6 +4,7 @@ package exec
 
 import (
 	osexec "os/exec"
+	"syscall"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -24,4 +25,9 @@ func TestShellExitCode(t *testing.T) {
 			assert.Equal(t, want, ShellExitCode(cmd.ProcessState))
 		})
 	}
+}
+
+// Killing itself by SIGQUIT would end the test binary with Go's goroutine dump.
+func TestDieBy_LeavesSIGQUITToTheCallersExit(t *testing.T) {
+	DieBy(syscall.SIGQUIT)
 }
