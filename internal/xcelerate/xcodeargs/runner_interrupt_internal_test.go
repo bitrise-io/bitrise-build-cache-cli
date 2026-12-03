@@ -4,6 +4,7 @@ package xcodeargs
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"os"
@@ -241,6 +242,7 @@ func TestStartWithInterruptForwarding_KeepsAnInheritedSIGHUPIgnore(t *testing.T)
 	cmd := exec.CommandContext(ctx, "sh", "-c", `trap "" HUP; exec "$0" "$@"`, os.Args[0], "-test.run=^"+t.Name()+"$") //nolint:gosec // re-executes this test binary
 	cmd.Env = append(os.Environ(), interruptChildEnv+"=1", outputHandoffEnv+"="+handoff)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	captureOutput(t, cmd)
 	require.NoError(t, cmd.Start())
 
 	require.Eventually(t, func() bool {
@@ -363,8 +365,24 @@ func runInterruptChild(t *testing.T) error {
 
 	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^"+t.Name()+"$") //nolint:gosec // re-executes this test binary
 	cmd.Env = append(os.Environ(), interruptChildEnv+"=1")
+	captureOutput(t, cmd)
 
 	return cmd.Run() //nolint:wrapcheck // asserted by the caller
+}
+
+// captureOutput shows a child's output, such as its race report, in a failing test's log.
+func captureOutput(t *testing.T, cmd *exec.Cmd) {
+	t.Helper()
+
+	var out bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &out
+	// A descendant left holding the output must not hang the test.
+	cmd.WaitDelay = time.Second
+	t.Cleanup(func() {
+		if t.Failed() {
+			t.Logf("child output:\n%s", out.String())
+		}
+	})
 }
 
 // terminateSelf sends this process SIGTERM and exits 0 if it survives.
