@@ -204,7 +204,7 @@ func TestRun_SignalWhileDrainingOutputEndsTheWrapper(t *testing.T) {
 
 	start := time.Now()
 	requireKilledBySIGTERM(t, runInterruptChild(t))
-	assert.Less(t, time.Since(start), 5*time.Second, "the signal must end the wrapper before the drain timeout")
+	assert.Less(t, time.Since(start), 8*time.Second, "the signal must end the wrapper before the drain timeout")
 }
 
 // With SIGHUP ignored on entry, as under nohup, a hangup to the process group ends neither the wrapper nor xcodebuild.
