@@ -127,23 +127,36 @@ func metricsFromBody(body []byte, path string, logger log.Logger) Metrics {
 	if h, tot, carriers := sumBuildOperationMetrics(body); tot > 0 {
 		if logger != nil {
 			logger.Debugf("xcactivitylog: cache metrics from %d BuildOperationMetrics attachment(s) at %s", carriers, path)
+
+			if nh, ntot, ok := noteCounts(body); ok && (nh != h || ntot != tot) {
+				logger.Debugf("xcactivitylog: attachment %d/%d disagrees with note %d/%d at %s", h, tot, nh, ntot, path)
+			}
 		}
 
 		return okMetrics(h, tot, hash)
 	}
 
-	if m := HitRateRegexp.FindSubmatch(body); m != nil {
+	if h, tot, ok := noteCounts(body); ok {
 		if logger != nil {
 			logger.Debugf("xcactivitylog: cache metrics from diagnostic note fallback at %s", path)
 		}
-
-		h, _ := strconv.Atoi(string(m[1]))
-		tot, _ := strconv.Atoi(string(m[2]))
 
 		return okMetrics(h, tot, hash)
 	}
 
 	return Metrics{Outcome: OutcomeUnparsed, BuildDescriptionHash: hash}
+}
+
+func noteCounts(body []byte) (int, int, bool) {
+	m := HitRateRegexp.FindSubmatch(body)
+	if m == nil {
+		return 0, 0, false
+	}
+
+	h, _ := strconv.Atoi(string(m[1]))
+	tot, _ := strconv.Atoi(string(m[2]))
+
+	return h, tot, true
 }
 
 // buildDescriptionHash is empty when the log names more than one plan: no hash skips the sidecar filter, a wrong one drops the right sidecar.

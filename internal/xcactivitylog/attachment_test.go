@@ -80,6 +80,7 @@ func TestReadCompilationCacheMetrics_Attachment(t *testing.T) {
 			name:        "attachment wins over a disagreeing note",
 			body:        note + carrier(`{"counters":{"swiftCacheHits":3,"swiftCacheMisses":1}}`),
 			wantOutcome: xcactivitylog.OutcomeOK, wantHits: 3, wantTotal: 4,
+			wantDebug: "attachment 3/4 disagrees with note 0/4",
 		},
 		{
 			name:        "malformed JSON falls back to note",
@@ -193,6 +194,7 @@ func TestReadCompilationCacheMetrics_RealFixtureParity(t *testing.T) {
 				assert.Equal(t, tc.wantTotal, m.Total)
 				assert.Equal(t, tc.wantHash, m.BuildDescriptionHash)
 				assert.Contains(t, buf.String(), v.wantDebug)
+				assert.NotContains(t, buf.String(), "disagrees")
 			})
 		}
 	}
