@@ -122,10 +122,7 @@ func readMetrics(path string, logger log.Logger) (Metrics, error) {
 }
 
 func metricsFromBody(body []byte, path string, logger log.Logger) Metrics {
-	var hash string
-	if m := buildDescriptionHashRegexp.FindSubmatch(body); m != nil {
-		hash = string(m[1])
-	}
+	hash := buildDescriptionHash(body)
 
 	if h, tot, carriers := sumBuildOperationMetrics(body); tot > 0 {
 		if logger != nil {
@@ -147,6 +144,21 @@ func metricsFromBody(body []byte, path string, logger log.Logger) Metrics {
 	}
 
 	return Metrics{Outcome: OutcomeUnparsed, BuildDescriptionHash: hash}
+}
+
+// buildDescriptionHash is empty when the log names more than one plan: no hash skips the sidecar filter, a wrong one drops the right sidecar.
+func buildDescriptionHash(body []byte) string {
+	var hash string
+	for _, m := range buildDescriptionHashRegexp.FindAllSubmatch(body, -1) {
+		switch h := string(m[1]); {
+		case hash == "":
+			hash = h
+		case h != hash:
+			return ""
+		}
+	}
+
+	return hash
 }
 
 func okMetrics(hits, total int, hash string) Metrics {

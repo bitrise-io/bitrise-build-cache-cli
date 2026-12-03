@@ -281,6 +281,18 @@ func TestReadCompilationCacheMetrics_BuildDescriptionHash(t *testing.T) {
 			wantOutcome: xcactivitylog.OutcomeOK,
 		},
 		{
+			name:        "same hash repeated",
+			body:        "Build description path: /DD/XCBuildData/ea6297e079ee1683905d008d83044b10.xcbuilddata\nnote: 7 hits / 10 cacheable tasks (70%)\nBuild description path: /DD/XCBuildData/ea6297e079ee1683905d008d83044b10.xcbuilddata\n",
+			wantHash:    "ea6297e079ee1683905d008d83044b10",
+			wantOutcome: xcactivitylog.OutcomeOK,
+		},
+		{
+			name:        "two build descriptions leave the hash empty",
+			body:        "Build description path: /DD/XCBuildData/ea6297e079ee1683905d008d83044b10.xcbuilddata\nnote: 7 hits / 10 cacheable tasks (70%)\nBuild description path: /DD/XCBuildData/0123456789abcdef0123456789abcdef.xcbuilddata\n",
+			wantHash:    "",
+			wantOutcome: xcactivitylog.OutcomeOK,
+		},
+		{
 			name:        "hit rate without hash still OK",
 			body:        "note: 3 hits / 4 cacheable tasks (75%)",
 			wantHash:    "",
