@@ -388,6 +388,8 @@ type lineWriter struct {
 	lastWrite time.Time
 	// cut is set when the WaitDelay closed the pipe before EOF.
 	cut bool
+	// forcedBreak marks a line emitted at maxLineSize, so its own newline is not taken for a blank line.
+	forcedBreak bool
 }
 
 // ReadFrom sees the pipe closed under the output copier, which Wait reports only for a successful run.
@@ -400,6 +402,11 @@ func (w *lineWriter) ReadFrom(r io.Reader) (int64, error) {
 
 func (w *lineWriter) Write(p []byte) (int, error) {
 	w.lastWrite = time.Now()
+	n := len(p)
+	if w.forcedBreak && n > 0 {
+		p = bytes.TrimPrefix(p, []byte{'\n'})
+		w.forcedBreak = false
+	}
 	w.buf = append(w.buf, p...)
 
 	rest := w.buf
@@ -416,11 +423,12 @@ func (w *lineWriter) Write(p []byte) (int, error) {
 	if len(rest) >= maxLineSize {
 		w.emit(rest)
 		rest = nil
+		w.forcedBreak = true
 	}
 
 	w.buf = append(w.buf[:0], rest...)
 
-	return len(p), nil
+	return n, nil
 }
 
 // flush emits an unterminated last line.

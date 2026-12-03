@@ -197,6 +197,18 @@ func TestLineWriter_EmitsAnUnterminatedLineOnceItReachesMaxLineSize(t *testing.T
 	assert.Equal(t, []int{maxLineSize, 1}, lengths)
 }
 
+func TestLineWriter_EndsAMaxLineSizeLineAtTheNewlineStartingTheNextWrite(t *testing.T) {
+	var lengths []int
+	w := &lineWriter{out: io.Discard, capture: func(line string) { lengths = append(lengths, len(line)) }, mu: &sync.Mutex{}}
+
+	_, err := w.Write(bytes.Repeat([]byte{'a'}, maxLineSize))
+	require.NoError(t, err)
+	n, err := w.Write([]byte("\n\nb\n"))
+	require.NoError(t, err)
+	assert.Equal(t, 4, n)
+	assert.Equal(t, []int{maxLineSize, 0, 1}, lengths, "only the second newline is a blank line")
+}
+
 // newChildRunner runs this test binary as xcodebuild.
 func newChildRunner(t *testing.T, logFile *lineLog) *DefaultRunner {
 	t.Helper()
