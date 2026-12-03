@@ -10,6 +10,10 @@ import (
 
 // TermSignal reports the signal that killed the process, 0 if it exited.
 func TermSignal(state *os.ProcessState) syscall.Signal {
+	if state == nil {
+		return 0
+	}
+
 	if status, ok := state.Sys().(syscall.WaitStatus); ok && status.Signaled() {
 		return status.Signal()
 	}

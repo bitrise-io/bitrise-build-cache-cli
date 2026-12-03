@@ -27,6 +27,11 @@ func TestShellExitCode(t *testing.T) {
 	}
 }
 
+func TestExitHelpers_TreatANilProcessStateAsNeverStarted(t *testing.T) {
+	assert.Zero(t, TermSignal(nil))
+	assert.Equal(t, -1, ShellExitCode(nil))
+}
+
 // Killing itself by SIGQUIT would end the test binary with Go's goroutine dump.
 func TestDieBy_LeavesSIGQUITToTheCallersExit(t *testing.T) {
 	DieBy(syscall.SIGQUIT)
