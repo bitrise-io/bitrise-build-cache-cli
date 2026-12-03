@@ -133,6 +133,10 @@ func TestStartWithInterruptForwarding_ForwardsSIGQUITAfterAnEarlierRun(t *testin
 		_ = earlier.Wait()
 		stop()
 
+		// Inherited, so the SIGQUIT leaves no core; a ulimit inside the command could run after the signal lands.
+		if syscall.Setrlimit(syscall.RLIMIT_CORE, &syscall.Rlimit{}) != nil {
+			os.Exit(3)
+		}
 		cmd := exec.CommandContext(context.Background(), "sleep", "30")
 		stop, err = runner.startWithInterruptForwarding(context.Background(), cmd)
 		if err != nil {
