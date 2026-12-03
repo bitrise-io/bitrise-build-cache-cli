@@ -21,6 +21,7 @@ import (
 	"github.com/bitrise-io/go-utils/v2/log"
 
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/config/xcelerate"
+	execpkg "github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/exec"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcactivitylog"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/xcodeversion"
 )
@@ -127,7 +128,7 @@ func (runner *DefaultRunner) Run(ctx context.Context, args []string) RunStats {
 
 		var exitError *exec.ExitError
 		if errors.As(err, &exitError) {
-			runStats.ExitCode = shellExitCode(exitError.ProcessState)
+			runStats.ExitCode = execpkg.ShellExitCode(exitError.ProcessState)
 		} else {
 			runStats.ExitCode = 1
 		}
@@ -136,15 +137,6 @@ func (runner *DefaultRunner) Run(ctx context.Context, args []string) RunStats {
 	}
 
 	return runStats
-}
-
-// shellExitCode reports a process killed by signal N as 128+N, as a shell does, instead of ExitCode's -1.
-func shellExitCode(state *os.ProcessState) int {
-	if status, ok := state.Sys().(syscall.WaitStatus); ok && status.Signaled() {
-		return 128 + int(status.Signal())
-	}
-
-	return state.ExitCode()
 }
 
 // logWaitAfterLastOutput must run after Wait, which joins the output copiers that set lastWrite.

@@ -1,0 +1,27 @@
+//go:build unit
+
+package exec
+
+import (
+	osexec "os/exec"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func TestShellExitCode(t *testing.T) {
+	for script, want := range map[string]int{
+		"exit 0":        0,
+		"exit 65":       65,
+		"kill -TERM $$": 143,
+	} {
+		t.Run(script, func(t *testing.T) {
+			cmd := osexec.CommandContext(t.Context(), "sh", "-c", script)
+			_ = cmd.Run()
+
+			require.NotNil(t, cmd.ProcessState)
+			assert.Equal(t, want, ShellExitCode(cmd.ProcessState))
+		})
+	}
+}
