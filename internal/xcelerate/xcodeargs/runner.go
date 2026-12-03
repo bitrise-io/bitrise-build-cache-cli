@@ -35,11 +35,11 @@ type RunStats struct {
 	XcodeVersion     string
 	XcodeBuildNumber string
 	CacheStats       CompCacheStats
-	// Signal killed xcodebuild; 0 if it exited.
+	// Signal killed xcodebuild; 0 if it exited or never started.
 	Signal syscall.Signal
 }
 
-// Exit ends the wrapper as xcodebuild ended, so a shell running `xcodebuild build; xcodebuild test` stops at an interrupted build.
+// Exit ends the wrapper as xcodebuild ended, by its killing signal too: xcodebuild dies by SIGTERM but exits 75 on SIGINT.
 func (s *RunStats) Exit() {
 	execpkg.DieBy(s.Signal)
 	os.Exit(s.ExitCode)

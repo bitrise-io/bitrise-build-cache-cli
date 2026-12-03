@@ -30,7 +30,7 @@ func ShellExitCode(state *os.ProcessState) int {
 	return state.ExitCode()
 }
 
-// DieBy ends this process by s, as a shell expects of an interrupted child, and returns where Go cannot die by s.
+// DieBy ends this process by SIGHUP, SIGINT or SIGTERM, as a shell expects of an interrupted child, and returns for any other signal or one this process ignores.
 func DieBy(s syscall.Signal) {
 	// Go's own handler turns SIGQUIT, for one, into a goroutine dump and exit 2.
 	if !slices.Contains([]syscall.Signal{syscall.SIGHUP, syscall.SIGINT, syscall.SIGTERM}, s) || signal.Ignored(s) {
