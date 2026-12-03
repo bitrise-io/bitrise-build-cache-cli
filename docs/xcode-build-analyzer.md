@@ -355,7 +355,7 @@ all the inspector gets.
 
 | Phase | Scope | Status |
 |---|---|---|
-| **v0** | xcactivitylog → flat list of tasks w/ status, duration, errors. JSON dump. No manifest. No build.db. | **landed** |
+| **v0** | xcactivitylog → flat list of tasks w/ duration, errors. JSON dump. No manifest. No build.db. | **landed** |
 | **v1** | + manifest parse → real planned task graph joined to executed sections. Graphviz dot renderer. | **landed** |
 | **v1.1** | Join-time fixups on top of v1: Task.Args populated from the matched manifest Command; description-side normalization widened (`\ ` → ` `, whitespace-run collapse) on both sides of the join so SwiftDriver/CompileSwift rows land; SwiftCompile/SwiftEmitModule/SwiftDriverJobDiscovery activity-log sub-events attribute to the parent `SwiftDriver Compilation <target>` command by target name (its file lists go on the driver's own row, else on its first sub-event); llbuild `P<N>:<scope>:<config>:` priority prefix split off the keys and surfaced as `Task.Priority` + `Task.ManifestKey`, with Dependency edges and dot labels using the stripped form. | **landed** |
 | **v2** | + build.db read (`modernc.org/sqlite`, pure Go) → execution-reason classifier populates `Task.ExecutionReason` / `Task.Iteration` / `Task.Signature`. Four buckets: `cold`, `ran-this-build`, `skipped-up-to-date`, `unclassified`. Pretty output gains a one-letter reason column (C/R/S/U); dot renderer thickens node borders for `ran-this-build`. | **landed** |
@@ -392,6 +392,7 @@ of executed tasks, already better than `xcodebuild -verbose` greps).
     from the store given the log's finish-time; `ReadSnapshotPair(...)`
     opens both and populates `Snapshot.PriorRules` so Classify runs the
     signature-diff + new-task promotion path.
+  - `slf.go` — tokenizer for the activity log's SLF encoding.
   - `activity.go` — SLF walker that surfaces one Task per
     `IDEActivityLogCommandInvocationSection`, plus v1's `JoinManifest`
     that annotates Tasks with Planned/Tool/Inputs/Outputs and emits
