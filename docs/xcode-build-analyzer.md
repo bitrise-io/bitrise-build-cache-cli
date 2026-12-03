@@ -170,7 +170,11 @@ Gzipped SLF; current logs start `SLF013#` (format version 13). Source of
 "did this plan actually run, and with what outcome". Each executed command
 is an `IDEActivityLogCommandInvocationSection` carrying:
 
-- `commandDetail` — matches the manifest's command description.
+- `signature` — becomes `Task.Key`. It matches the manifest command's
+  `description` modulo the `(in target 'X' from project 'Y')` suffix, so
+  it is the join key.
+- `commandDetailDesc` — read only to find the `CreateBuildDescription`
+  section, whose `xcbuildSignature` names `BuildDescriptionHash`.
 - `timeStartedRecording` / `timeStoppedRecording` — wall-clock.
 - `text` — the emitted output. `Task.Errors` holds the distinct `error:`
   lines (split on `\r` / `\n`) of every string in the section's buffered
