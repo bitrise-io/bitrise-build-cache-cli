@@ -1,15 +1,13 @@
-// Package buildanalyzer post-mortem reads Xcode build artifacts and reports
-// what ran: executed command sections from the gzipped .xcactivitylog, joined
-// with the llbuild manifest and build.db when present — see
-// docs/xcode-build-analyzer.md.
+// Package buildanalyzer post-mortem reads a gzipped .xcactivitylog and reports
+// its executed command sections — see docs/xcode-build-analyzer.md.
 package buildanalyzer
 
 import "time"
 
 // Task is a single IDEActivityLogCommandInvocationSection.
 type Task struct {
-	// Key is the section signature — the stable identifier Xcode and llbuild
-	// share, e.g. `Ld /path/Foo normal arm64`.
+	// Key is the section signature, e.g.
+	// `Ld /path/Foo.app/Foo normal (in target 'Foo' from project 'Foo')`.
 	Key string `json:"key"`
 	// Target is a best-effort extraction of the target name from the section
 	// signature; empty when the signature doesn't include a `in target 'X'`
@@ -36,8 +34,7 @@ type BuildMeta struct {
 	BuildDescriptionHash string `json:"buildDescriptionHash,omitempty"`
 }
 
-// Report is the JSON shape rendered by `xcode analyze`. Build and Tasks come
-// from the xcactivitylog.
+// Report is what the xcactivitylog says about a build.
 type Report struct {
 	Build BuildMeta `json:"build"`
 	Tasks []Task    `json:"tasks"`

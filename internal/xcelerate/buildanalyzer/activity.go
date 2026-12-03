@@ -89,10 +89,7 @@ func MostRecentActivityLog(derivedData string) (string, error) {
 
 // Private — SLF parse
 
-// commandInvocationClass is the one class name whose instances become
-// Tasks. Other sections (Preparation, BuildOperation, Target
-// dependency graph) are structurally the same SLF layout but carry no
-// executed-task payload — their commandDetail is a label, not a cmdline.
+// commandInvocationClass is the one section class whose instances become Tasks.
 const commandInvocationClass = "IDEActivityLogCommandInvocationSection"
 
 // buildSectionClass and commandLineBuildLogClass carry a title and
@@ -282,9 +279,8 @@ func (s *parseState) flush() {
 	s.isCommand = false
 }
 
-// taskFromFields pulls the Task payload out of a buffered field window. The
-// window may include tokens from nested attachments; the lift is heuristic
-// (first-string→title, second→signature, first-double→started, …).
+// taskFromFields lifts a Task from a section's buffered tokens, which may
+// include tokens of nested attachments and messages.
 func taskFromFields(fields []token) (Task, bool) {
 	var (
 		strs    []string
@@ -302,18 +298,12 @@ func taskFromFields(fields []token) (Task, bool) {
 		}
 	}
 
-	if len(strs) < 2 || len(doubles) < 2 {
+	if len(strs) < 3 || len(doubles) < 2 {
 		return Task{}, false
 	}
 
-	// strs[0] = domainType, strs[1] = title, strs[2] = signature. When the
-	// section omits domainType (seen on top-level only), fall back to the
-	// earliest string.
-	signature := strs[1]
-	if len(strs) >= 3 {
-		signature = strs[2]
-	}
-
+	// strs[0] = domainType, strs[1] = title, strs[2] = signature.
+	signature := strs[2]
 	started := doubles[0]
 	stopped := doubles[1]
 
@@ -363,7 +353,7 @@ func metaFromFields(fields []token) (BuildMeta, bool) {
 // Private — field helpers
 
 // targetFromSignatureRegexp pulls the target name out of signatures shaped
-// like `Ld /path/Foo.app/Foo normal arm64 (in target 'Foo' from project 'Foo')`.
+// like `Ld /path/Foo.app/Foo normal (in target 'Foo' from project 'Foo')`.
 //
 //nolint:gochecknoglobals // compiled once, read-only
 var targetFromSignatureRegexp = regexp.MustCompile(`in target '([^']+)'`)
@@ -376,10 +366,7 @@ func extractTarget(signature string) string {
 	return ""
 }
 
-// extractTool returns the first whitespace-delimited token of the signature.
-// For cache-aware signatures (`Ld /path normal arm64 ...`) this is the tool
-// label llbuild uses. Compute/discovery sections return the whole short
-// label, which is still useful as a tool hint.
+// extractTool returns the signature's first word (`Ld`, `SwiftCompile`, …).
 func extractTool(signature string) string {
 	sig := strings.TrimSpace(signature)
 	if sig == "" {
