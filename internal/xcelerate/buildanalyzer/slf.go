@@ -56,8 +56,7 @@ func newSLFReader(body []byte) (*slfReader, error) {
 
 func (r *slfReader) atEOF() bool { return r.pos >= len(r.body) }
 
-// next advances past one token. Unknown sentinels are skipped as a no-op so
-// a single Xcode-side format drift doesn't poison the whole scan.
+// next advances past one token; an unknown sentinel is an error.
 func (r *slfReader) next() (token, error) {
 	if r.atEOF() {
 		return token{}, errEOF
