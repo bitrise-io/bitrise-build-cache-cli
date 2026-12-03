@@ -137,7 +137,7 @@ func parseReport(body []byte) (Report, error) {
 	st.flush()
 
 	build := pickPrimaryBuild(st.metas)
-	build.BuildDescriptionHash = st.buildDescriptionHash
+	build.BuildDescriptionHash = st.buildDescriptionFor(build)
 
 	return Report{Build: build, Tasks: st.tasks}, nil
 }
@@ -163,8 +163,14 @@ type parseState struct {
 	isCommand bool
 	haveOpen  bool
 
-	buildDescriptionHash string
-	inBuildDescription   bool
+	buildDescriptions  []buildDescription
+	inBuildDescription bool
+}
+
+// buildDescription is a plan the log names, stamped with the start of the section it was read in.
+type buildDescription struct {
+	hash string
+	at   time.Time
 }
 
 func (s *parseState) consume(tok token) {
@@ -184,16 +190,39 @@ func (s *parseState) consume(tok token) {
 	}
 }
 
-// noteBuildDescription keeps the first xcbuildSignature that follows a
+// noteBuildDescription records each xcbuildSignature that follows a
 // CreateBuildDescription detail within the same section.
 func (s *parseState) noteBuildDescription(str string) {
 	switch {
-	case s.buildDescriptionHash != "":
 	case str == createBuildDescriptionDetail:
 		s.inBuildDescription = true
 	case s.inBuildDescription:
-		s.buildDescriptionHash = decodeBuildDescriptionSignature(str)
+		if hash := decodeBuildDescriptionSignature(str); hash != "" {
+			s.buildDescriptions = append(s.buildDescriptions, buildDescription{hash: hash, at: s.sectionStart()})
+			s.inBuildDescription = false
+		}
 	}
+}
+
+func (s *parseState) sectionStart() time.Time {
+	for _, tok := range s.fields {
+		if tok.kind == tokenDouble {
+			return absoluteTimeToTime(tok.floatVal)
+		}
+	}
+
+	return time.Time{}
+}
+
+// buildDescriptionFor is the first plan named inside build's window; the flat walk can't tell which build a section belongs to.
+func (s *parseState) buildDescriptionFor(build BuildMeta) string {
+	for _, d := range s.buildDescriptions {
+		if !d.at.Before(build.StartedAt) && !d.at.After(build.FinishedAt) {
+			return d.hash
+		}
+	}
+
+	return ""
 }
 
 // decodeBuildDescriptionSignature returns the 32-hex hash from an

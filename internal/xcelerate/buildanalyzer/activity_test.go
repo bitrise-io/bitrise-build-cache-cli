@@ -276,17 +276,21 @@ func TestReadReport_Synthesized_Errors(t *testing.T) {
 }
 
 // buildSynthLogMultiSection writes a gzipped SLF payload of consecutive
-// IDEActivityLogSections and no command invocations.
+// IDEActivityLogSections, each naming its own build description when hash is set.
 func buildSynthLogMultiSection(t *testing.T, builds []synthBuild) []byte {
 	t.Helper()
 
 	b := &slfBuilder{}
 	b.magic()
 	b.intTok(13)
-	b.classNameTok("IDEActivityLogSection") // pool[1]
+	b.classNameTok("IDEActivityLogSection")                  // pool[1]
+	b.classNameTok("IDEActivityLogCommandInvocationSection") // pool[2]
 
 	for _, build := range builds {
 		b.section(1, build.title, build.started, build.stopped)
+		if build.hash != "" {
+			b.task(2, createBuildDescriptionTask(build.hash, build.started))
+		}
 	}
 
 	return gzipBody(t, b.bytes())
@@ -296,43 +300,52 @@ type synthBuild struct {
 	title   string
 	started float64
 	stopped float64
+	hash    string
 }
 
 func TestReadReport_MultipleSections_PicksLongest(t *testing.T) {
-	const base = 812533954.0
+	const (
+		base      = 812533954.0
+		shortPlan = "11111111111111111111111111111111"
+		longPlan  = "22222222222222222222222222222222"
+	)
 
 	tests := []struct {
 		name         string
 		sections     []synthBuild
 		wantTitle    string
 		wantDuration time.Duration
+		wantHash     string
 	}{
 		{
 			name: "microsecond section first",
 			sections: []synthBuild{
-				{title: "Prepare packages", started: base, stopped: base + 0.0002},
-				{title: "Build Nuke", started: base + 1, stopped: base + 6},
+				{title: "Prepare packages", started: base, stopped: base + 0.0002, hash: shortPlan},
+				{title: "Build Nuke", started: base + 1, stopped: base + 6, hash: longPlan},
 			},
 			wantTitle:    "Build Nuke",
 			wantDuration: 5 * time.Second,
+			wantHash:     longPlan,
 		},
 		{
 			name: "longest section first",
 			sections: []synthBuild{
-				{title: "Build Nuke", started: base, stopped: base + 5},
-				{title: "Prepare packages", started: base + 6, stopped: base + 6.0002},
+				{title: "Build Nuke", started: base, stopped: base + 5, hash: longPlan},
+				{title: "Prepare packages", started: base + 6, stopped: base + 6.0002, hash: shortPlan},
 			},
 			wantTitle:    "Build Nuke",
 			wantDuration: 5 * time.Second,
+			wantHash:     longPlan,
 		},
 		{
 			name: "later section starts inside the earlier one and outlasts it",
 			sections: []synthBuild{
-				{title: "Prepare packages", started: base, stopped: base + 0.000113},
-				{title: "Build Nuke", started: base + 0.0001, stopped: base + 21.9301},
+				{title: "Prepare packages", started: base, stopped: base + 0.000113, hash: shortPlan},
+				{title: "Build Nuke", started: base + 0.0001, stopped: base + 21.9301, hash: longPlan},
 			},
 			wantTitle:    "Build Nuke",
 			wantDuration: 21930 * time.Millisecond,
+			wantHash:     longPlan,
 		},
 		{
 			name: "equal durations keep the first",
@@ -342,6 +355,15 @@ func TestReadReport_MultipleSections_PicksLongest(t *testing.T) {
 			},
 			wantTitle:    "Build A",
 			wantDuration: 2 * time.Second,
+		},
+		{
+			name: "longest section names no plan",
+			sections: []synthBuild{
+				{title: "Prepare packages", started: base, stopped: base + 0.0002, hash: shortPlan},
+				{title: "Build Nuke", started: base + 1, stopped: base + 6},
+			},
+			wantTitle:    "Build Nuke",
+			wantDuration: 5 * time.Second,
 		},
 	}
 
@@ -354,6 +376,7 @@ func TestReadReport_MultipleSections_PicksLongest(t *testing.T) {
 
 			assert.Equal(t, tc.wantTitle, report.Build.Title)
 			assert.InDelta(t, tc.wantDuration, report.Build.Duration, float64(time.Millisecond))
+			assert.Equal(t, tc.wantHash, report.Build.BuildDescriptionHash)
 		})
 	}
 }

@@ -39,9 +39,9 @@ EndWatcher) is deferred to the wrapperless-flow integration where the
 proxy already watches DerivedData for other reasons.
 
 A Report carries `"partial": "<reason>"` (absent on a full Report) when the
-DerivedData may hold another build's data. The manifest is the plan the log names
-(`buildDescriptionHash`), or the newest plan when the log names none; build.db
-is shared by every plan.
+DerivedData may hold another build's data. The manifest is the plan the log's
+longest build section names (`buildDescriptionHash`), or the newest plan when it
+names none; build.db is shared by every plan.
 
 | Plan | Later build in the DerivedData | `partial` | Manifest joined | build.db joined |
 |---|---|---|---|---|
