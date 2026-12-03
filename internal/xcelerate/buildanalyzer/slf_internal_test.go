@@ -44,6 +44,11 @@ func TestSLFReader_DoubleWithDecimalDigitsOnly_WrongLength(t *testing.T) {
 	}
 }
 
+func TestParseReport_BodyEndsMidToken(t *testing.T) {
+	_, err := parseReport([]byte(slfMagic + "13#12"))
+	assert.ErrorContains(t, err, "truncated token")
+}
+
 func TestSLFReader_PayloadLengthPastEnd(t *testing.T) {
 	for _, header := range []string{`9223372036854775807"`, `18446744073709551615"`, `5"abc`} {
 		t.Run(header, func(t *testing.T) {

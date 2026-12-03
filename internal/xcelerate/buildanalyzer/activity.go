@@ -124,10 +124,6 @@ func parseReport(body []byte) (Report, error) {
 	for !rd.atEOF() {
 		tok, err := rd.next()
 		if err != nil {
-			if errors.Is(err, errEOF) {
-				break
-			}
-
 			return Report{}, err
 		}
 

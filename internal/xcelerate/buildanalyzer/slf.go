@@ -82,7 +82,7 @@ func (r *slfReader) next() (token, error) {
 		}
 	}
 
-	return token{}, errEOF
+	return token{}, fmt.Errorf("slf: truncated token at %d", start)
 }
 
 func (r *slfReader) readDouble(start int) (token, error) {
