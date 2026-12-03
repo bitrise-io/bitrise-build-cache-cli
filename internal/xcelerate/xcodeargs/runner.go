@@ -46,10 +46,9 @@ type CompCacheStats struct {
 }
 
 type DefaultRunner struct {
-	logger  log.Logger
-	config  xcelerate.Config
-	logFile io.Writer
-	// outputDrainTimeout overrides defaultOutputDrainTimeout.
+	logger             log.Logger
+	config             xcelerate.Config
+	logFile            io.Writer
 	outputDrainTimeout time.Duration
 }
 
@@ -378,7 +377,6 @@ func (runner *DefaultRunner) determineXcodeVersionAndBuildNumber(ctx context.Con
 	return nil
 }
 
-// lineWriter hands each line written to it to capture, then writes it to out.
 type lineWriter struct {
 	out        io.Writer
 	capture    loglineCapturer
