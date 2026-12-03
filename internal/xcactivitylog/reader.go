@@ -124,11 +124,7 @@ func metricsFromBody(body []byte, path string, logger log.Logger) Metrics {
 	a := sumBuildOperationMetrics(body)
 	if a.total > 0 {
 		if logger != nil {
-			logger.Debugf("xcactivitylog: cache metrics from %d BuildOperationMetrics attachment(s), %d rejected, at %s", a.carriers, a.rejected, path)
-
-			if nh, ntot, ok := noteCounts(body); ok && (nh != a.hits || ntot != a.total) {
-				logger.Debugf("xcactivitylog: attachment %d/%d disagrees with note %d/%d at %s", a.hits, a.total, nh, ntot, path)
-			}
+			debugAttachmentSource(logger, a, body, path)
 		}
 
 		return okMetrics(a.hits, a.total, hash)
@@ -143,6 +139,19 @@ func metricsFromBody(body []byte, path string, logger log.Logger) Metrics {
 	}
 
 	return Metrics{Outcome: OutcomeUnparsed, BuildDescriptionHash: hash}
+}
+
+func debugAttachmentSource(logger log.Logger, a attachmentSum, body []byte, path string) {
+	logger.Debugf("xcactivitylog: cache metrics from %d BuildOperationMetrics attachment(s), %d rejected, at %s", a.carriers, a.rejected, path)
+
+	// Notes are per operation, so only a single-carrier sum has one note to match.
+	if a.carriers != 1 {
+		return
+	}
+
+	if nh, ntot, ok := noteCounts(body); ok && (nh != a.hits || ntot != a.total) {
+		logger.Debugf("xcactivitylog: attachment %d/%d disagrees with note %d/%d at %s", a.hits, a.total, nh, ntot, path)
+	}
 }
 
 func noteCounts(body []byte) (int, int, bool) {

@@ -38,6 +38,7 @@ func TestReadCompilationCacheMetrics_Attachment(t *testing.T) {
 		wantHits    int
 		wantTotal   int
 		wantDebug   string
+		noDebug     string
 	}{
 		{
 			name:        "only hits",
@@ -66,6 +67,14 @@ func TestReadCompilationCacheMetrics_Attachment(t *testing.T) {
 				carrier(`{"counters":{"clangCacheHits":1,"clangCacheMisses":2}}`),
 			wantOutcome: xcactivitylog.OutcomeOK, wantHits: 3, wantTotal: 6,
 			wantDebug: "from 2 BuildOperationMetrics attachment(s), 0 rejected",
+		},
+		{
+			name: "several carriers not compared against the first operation's note",
+			body: `2 hits / 3 cacheable tasks` + carrier(`{"counters":{"swiftCacheHits":2,"swiftCacheMisses":1}}`) +
+				`1 hit / 3 cacheable tasks` + carrier(`{"counters":{"clangCacheHits":1,"clangCacheMisses":2}}`),
+			wantOutcome: xcactivitylog.OutcomeOK, wantHits: 3, wantTotal: 6,
+			wantDebug: "from 2 BuildOperationMetrics attachment(s), 0 rejected",
+			noDebug:   "disagrees",
 		},
 		{
 			name: "only accepted carriers counted, exact-header rejects reported",
@@ -147,6 +156,9 @@ func TestReadCompilationCacheMetrics_Attachment(t *testing.T) {
 			assert.Equal(t, tc.wantHits, m.Hits)
 			assert.Equal(t, tc.wantTotal, m.Total)
 			assert.Contains(t, buf.String(), tc.wantDebug)
+			if tc.noDebug != "" {
+				assert.NotContains(t, buf.String(), tc.noDebug)
+			}
 		})
 	}
 }
