@@ -157,7 +157,7 @@ func noteCounts(body []byte) (int, int, bool) {
 	return h, tot, true
 }
 
-// buildDescriptionHash is empty when the log names more than one plan: no hash skips the sidecar filter, a wrong one drops the right sidecar.
+// buildDescriptionHash is empty when the log names more than one distinct plan.
 func buildDescriptionHash(body []byte) string {
 	var hash string
 	for _, m := range buildDescriptionHashRegexp.FindAllSubmatch(body, -1) {
