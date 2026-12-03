@@ -26,7 +26,7 @@ var (
 	allowedTeams    = []string{"FAKETEAMID"}
 	teamPrefixes    = []string{`DEVELOPMENT_TEAM\=`, `application-identifier" = "`, `team-identifier" = `}
 	signingPrefixes = []string{"Development:", "Distribution:", "Developer:", "Application:", "Installer:"}
-	tempDirPrefix   = "/var/folders/"
+	tempDirPrefixes = []string{"/var/folders/", `\/var\/folders\/`}
 	zeroedTempDir   = "00/000000000000000000000000000000"
 	base64JSONRuns  = regexp.MustCompile(`eyJ[A-Za-z0-9+/]+={0,2}`)
 	encodings       = []func(string) string{
@@ -54,7 +54,14 @@ func personalData(body []byte) []string {
 			found = append(found, unallowedAfter(scanned, enc(p), allowedUsers, enc)...)
 		}
 
-		found = append(found, unallowedAfter(scanned, enc(tempDirPrefix), []string{zeroedTempDir}, enc)...)
+		for _, p := range tempDirPrefixes {
+			zeroed := zeroedTempDir
+			if strings.HasPrefix(p, `\`) {
+				zeroed = strings.ReplaceAll(zeroedTempDir, "/", `\/`)
+			}
+
+			found = append(found, unallowedAfter(scanned, enc(p), []string{zeroed}, enc)...)
+		}
 
 		for _, p := range teamPrefixes {
 			found = append(found, unallowedAfter(scanned, enc(p), allowedTeams, enc)...)
@@ -134,6 +141,9 @@ func TestPersonalData(t *testing.T) {
 		{name: "zeroed temp dir", body: "/var/folders/" + zeroedTempDir + "/T/x", want: 0},
 		{name: "temp dir leak", body: "/var/folders/3d/abcdefghijklmnopqrstuvwxyz0123/T/x", want: 1},
 		{name: "hex temp dir leak", body: hexU("/var/folders/3d/abcdefghijklmnopqrstuvwxyz0123/T/x"), want: 1},
+		{name: "zeroed JSON-escaped temp dir", body: `"\/var\/folders\/00\/000000000000000000000000000000\/T"`, want: 0},
+		{name: "JSON-escaped temp dir leak", body: `"\/var\/folders\/3d\/private-temp\/T"`, want: 1},
+		{name: "base64 JSON temp dir leak", body: `216"` + b64(`{"tmp":"\/var\/folders\/3d\/private-temp\/T"}`) + `0#`, want: 1},
 		{name: "unsigned identity", body: `Signing Identity:     "Sign to Run Locally" CODE_SIGN_IDENTITY_NO\=Apple\ Development`, want: 0},
 		{name: "signing identity leak", body: `Signing Identity:     "Apple Development: Jane Doe (ABCDE12345)"`, want: 1},
 		{name: "escaped signing identity leak", body: `EXPANDED_CODE_SIGN_IDENTITY_NAME\=Developer\ ID\ Application:\ Jane\ Doe\ \(ABCDE12345\)`, want: 1},
