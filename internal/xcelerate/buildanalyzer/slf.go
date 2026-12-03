@@ -9,10 +9,7 @@ import (
 	"strconv"
 )
 
-// SLF (Structured Log Format) token kinds. Each token starts with ASCII
-// digits encoding either the value (int) or the payload length / class pool
-// index, followed by a single sentinel byte, optionally followed by a
-// payload. See XCLogParser's LoggingTokenParser for the reference grammar.
+// SLF (Structured Log Format) token kinds, per XCLogParser's lexer/Lexer.swift.
 type tokenKind int
 
 const (
