@@ -8,11 +8,14 @@ import (
 	"io"
 	"math"
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/paths"
 )
 
 // ReadReport decompresses a .xcactivitylog and returns a Report with one
@@ -43,7 +46,7 @@ func ReadReport(path string) (Report, error) {
 // derivedData and returns the newest by mtime. Empty string + no error when
 // the directory holds no such file (callers decide whether that's fatal).
 func MostRecentActivityLog(derivedData string) (string, error) {
-	dir := derivedData + "/Logs/Build"
+	dir := paths.XcodeBuildLogsDir(derivedData)
 
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -69,7 +72,7 @@ func MostRecentActivityLog(derivedData string) (string, error) {
 			continue
 		}
 
-		cands = append(cands, candidate{path: dir + "/" + e.Name(), mtime: info.ModTime()})
+		cands = append(cands, candidate{path: filepath.Join(dir, e.Name()), mtime: info.ModTime()})
 	}
 
 	if len(cands) == 0 {
