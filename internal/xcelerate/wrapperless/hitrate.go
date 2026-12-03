@@ -1,6 +1,8 @@
 package wrapperless
 
 import (
+	"github.com/bitrise-io/go-utils/v2/log"
+
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcactivitylog"
 )
 
@@ -54,12 +56,12 @@ func computeHitStats(bucket Bucket, logMetrics xcactivitylog.Metrics) HitStats {
 	return hs
 }
 
-func readBucketLog(bucket Bucket) xcactivitylog.Metrics {
+func readBucketLog(bucket Bucket, logger log.Logger) xcactivitylog.Metrics {
 	if bucket.XCActivityLogPath == "" {
 		return xcactivitylog.Metrics{Outcome: xcactivitylog.OutcomeFileMissing}
 	}
 
-	m, _ := xcactivitylog.ReadCompilationCacheMetrics(bucket.XCActivityLogPath)
+	m, _ := xcactivitylog.ReadCompilationCacheMetricsWithLogger(bucket.XCActivityLogPath, logger)
 
 	return m
 }
