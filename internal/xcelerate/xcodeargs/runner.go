@@ -406,7 +406,11 @@ func (w *lineWriter) Write(p []byte) (int, error) {
 	w.lastWrite = time.Now()
 	n := len(p)
 	if w.forcedBreak && n > 0 {
-		p = bytes.TrimPrefix(p, []byte{'\n'})
+		if rest, ok := bytes.CutPrefix(p, []byte("\r\n")); ok {
+			p = rest
+		} else {
+			p = bytes.TrimPrefix(p, []byte{'\n'})
+		}
 		w.forcedBreak = false
 	}
 	w.buf = append(w.buf, p...)

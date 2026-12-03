@@ -156,15 +156,19 @@ func TestLineWriter_EmitsAnUnterminatedLineOnceItReachesMaxLineSize(t *testing.T
 }
 
 func TestLineWriter_EndsAMaxLineSizeLineAtTheNewlineStartingTheNextWrite(t *testing.T) {
-	var lengths []int
-	w := &lineWriter{out: io.Discard, capture: func(line string) { lengths = append(lengths, len(line)) }, mu: &sync.Mutex{}}
+	for _, next := range []string{"\n\nb\n", "\r\n\r\nb\r\n"} {
+		t.Run(strconv.Quote(next), func(t *testing.T) {
+			var lengths []int
+			w := &lineWriter{out: io.Discard, capture: func(line string) { lengths = append(lengths, len(line)) }, mu: &sync.Mutex{}}
 
-	_, err := w.Write(bytes.Repeat([]byte{'a'}, maxLineSize))
-	require.NoError(t, err)
-	n, err := w.Write([]byte("\n\nb\n"))
-	require.NoError(t, err)
-	assert.Equal(t, 4, n)
-	assert.Equal(t, []int{maxLineSize, 0, 1}, lengths, "only the second newline is a blank line")
+			_, err := w.Write(bytes.Repeat([]byte{'a'}, maxLineSize))
+			require.NoError(t, err)
+			n, err := w.Write([]byte(next))
+			require.NoError(t, err)
+			assert.Equal(t, len(next), n)
+			assert.Equal(t, []int{maxLineSize, 0, 1}, lengths, "only the second line break is a blank line")
+		})
+	}
 }
 
 const heldOutputDrainTimeout = 500 * time.Millisecond
