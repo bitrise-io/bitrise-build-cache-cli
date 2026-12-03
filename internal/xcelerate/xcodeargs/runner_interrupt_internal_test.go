@@ -264,11 +264,33 @@ func TestRun_ReportsAnXcodebuildKilledBySIGTERMAs143(t *testing.T) {
 	assert.Equal(t, 143, stats.ExitCode)
 }
 
+func TestRun_ReportsAnXcodebuildExitCodeAsItIs(t *testing.T) {
+	if os.Getenv(interruptChildEnv) == "xcodebuild" {
+		os.Exit(65)
+	}
+
+	t.Setenv(interruptChildEnv, "xcodebuild")
+
+	stats := newChildRunner(&lineLog{}).Run(t.Context(), []string{"-test.run=^" + t.Name() + "$"})
+
+	require.Error(t, stats.Error)
+	assert.False(t, stats.Success)
+	assert.Equal(t, 65, stats.ExitCode)
+}
+
 // Signals after the forwarded one are dropped while the command still runs.
 func TestStartWithInterruptForwarding_DropsLaterSignalsWhileTheCommandRuns(t *testing.T) {
+	const (
+		termsFile = "terms"
+		doneFile  = "done"
+	)
+
 	if os.Getenv(interruptChildEnv) == "1" {
+		handoff := os.Getenv(outputHandoffEnv)
 		runner := &DefaultRunner{logger: log.NewLogger()}
-		cmd := exec.CommandContext(context.Background(), "sh", "-c", `trap "" TERM; echo ready; sleep 1`)
+		// Waits on a background sleep, so each TERM's trap runs as it lands instead of once at the end.
+		cmd := exec.CommandContext(context.Background(), "sh", "-c", `trap 'echo TERM >> "$0"' TERM; echo ready; until [ -e "$1" ]; do sleep 0.01 & wait $!; done`,
+			filepath.Join(handoff, termsFile), filepath.Join(handoff, doneFile))
 		ready, err := cmd.StdoutPipe()
 		if err != nil {
 			os.Exit(3)
@@ -284,6 +306,8 @@ func TestStartWithInterruptForwarding_DropsLaterSignalsWhileTheCommandRuns(t *te
 		_ = syscall.Kill(os.Getpid(), syscall.SIGTERM)
 		time.Sleep(200 * time.Millisecond)
 		_ = syscall.Kill(os.Getpid(), syscall.SIGTERM)
+		time.Sleep(200 * time.Millisecond)
+		_ = os.WriteFile(filepath.Join(handoff, doneFile), nil, 0o600)
 		if err := cmd.Wait(); err != nil {
 			os.Exit(4)
 		}
@@ -291,7 +315,13 @@ func TestStartWithInterruptForwarding_DropsLaterSignalsWhileTheCommandRuns(t *te
 		os.Exit(0)
 	}
 
+	handoff := t.TempDir()
+	t.Setenv(outputHandoffEnv, handoff)
+
 	require.NoError(t, runInterruptChild(t), "the wrapper must survive signals while the command runs")
+	terms, err := os.ReadFile(filepath.Join(handoff, termsFile))
+	require.NoError(t, err)
+	assert.Equal(t, "TERM\n", string(terms), "only the first signal may reach the command")
 }
 
 // runInterruptChild re-executes the calling test in a child process with interruptChildEnv set.

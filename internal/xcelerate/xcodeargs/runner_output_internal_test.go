@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -157,6 +158,21 @@ func TestLineWriter_TimestampsOnlyTheWrittenLine(t *testing.T) {
 
 	assert.Equal(t, []string{hitRateLine}, captured)
 	assert.Regexp(t, `^\[\d{2}:\d{2}:\d{2}\] `+regexp.QuoteMeta(hitRateLine)+"\n$", out.String())
+}
+
+func TestLineWriter_EmitsAnUnterminatedLineOnceItReachesMaxLineSize(t *testing.T) {
+	var lengths []int
+	w := &lineWriter{out: io.Discard, capture: func(line string) { lengths = append(lengths, len(line)) }, mu: &sync.Mutex{}}
+
+	_, err := w.Write(bytes.Repeat([]byte{'a'}, maxLineSize-1))
+	require.NoError(t, err)
+	assert.Empty(t, lengths)
+
+	_, err = w.Write([]byte("a"))
+	require.NoError(t, err)
+	_, err = w.Write([]byte("b\n"))
+	require.NoError(t, err)
+	assert.Equal(t, []int{maxLineSize, 1}, lengths)
 }
 
 // newChildRunner runs this test binary as xcodebuild.
