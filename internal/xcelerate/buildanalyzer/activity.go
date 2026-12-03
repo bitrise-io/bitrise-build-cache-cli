@@ -375,6 +375,10 @@ func extractTool(signature string) string {
 func extractErrors(strs []string) []string {
 	var out []string
 	for _, s := range strs {
+		if !strings.Contains(s, "error:") {
+			continue
+		}
+
 		for _, line := range strings.FieldsFunc(s, func(r rune) bool { return r == '\n' || r == '\r' }) {
 			line = strings.TrimSpace(line)
 			if strings.Contains(line, "error:") && !slices.Contains(out, line) {
