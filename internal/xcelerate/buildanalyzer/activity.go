@@ -276,61 +276,78 @@ func (s *parseState) flush() {
 // taskFromFields lifts a Task from a section's buffered tokens, which may
 // include tokens of nested attachments and messages.
 func taskFromFields(fields []token) (Task, bool) {
-	strs, doubles := stringsAndDoubles(fields)
-	if len(strs) < 3 || len(doubles) < 2 {
+	h, ok := headerFromFields(fields)
+	if !ok {
 		return Task{}, false
 	}
 
-	// strs[0] = domainType, strs[1] = title, strs[2] = signature.
-	signature := strs[2]
-	started := doubles[0]
-	stopped := doubles[1]
-
 	return Task{
-		Key:       signature,
-		Target:    extractTarget(signature),
-		Tool:      extractTool(signature),
-		StartedAt: absoluteTimeToTime(started),
-		Duration:  durationBetween(started, stopped),
-		Errors:    extractErrors(strs),
+		Key:       h.signature,
+		Target:    extractTarget(h.signature),
+		Tool:      extractTool(h.signature),
+		StartedAt: absoluteTimeToTime(h.started),
+		Duration:  durationBetween(h.started, h.stopped),
+		Errors:    extractErrors(bufferedStrings(fields)),
 		Ran:       true,
 	}, true
 }
 
 // metaFromFields lifts a BuildMeta from a build section's buffered tokens.
 func metaFromFields(fields []token) (BuildMeta, bool) {
-	strs, doubles := stringsAndDoubles(fields)
-	if len(strs) < 2 || len(doubles) < 2 {
+	h, ok := headerFromFields(fields)
+	if !ok {
 		return BuildMeta{}, false
 	}
 
 	return BuildMeta{
-		Title:      strs[1],
-		StartedAt:  absoluteTimeToTime(doubles[0]),
-		FinishedAt: absoluteTimeToTime(doubles[1]),
-		Duration:   durationBetween(doubles[0], doubles[1]),
+		Title:      h.title,
+		StartedAt:  absoluteTimeToTime(h.started),
+		FinishedAt: absoluteTimeToTime(h.stopped),
+		Duration:   durationBetween(h.started, h.stopped),
 	}, true
 }
 
 // Private — field helpers
 
-func stringsAndDoubles(fields []token) ([]string, []float64) {
-	var (
-		strs    []string
-		doubles []float64
-	)
+// sectionHeader holds the fields every section class writes ahead of its subsections.
+type sectionHeader struct {
+	title     string
+	signature string
+	started   float64
+	stopped   float64
+}
 
-	for _, tok := range fields {
-		switch tok.kind {
-		case tokenString:
-			strs = append(strs, tok.strVal)
-		case tokenDouble:
-			doubles = append(doubles, tok.floatVal)
-		case tokenInt, tokenNil, tokenListHeader, tokenClassName, tokenClassRef, tokenJSONAttachment:
+// headerFromFields reads the header by position: sectionType, domainType,
+// title, signature, timeStartedRecording, timeStoppedRecording.
+func headerFromFields(fields []token) (sectionHeader, bool) {
+	if len(fields) < 6 || fields[0].kind != tokenInt || fields[4].kind != tokenDouble || fields[5].kind != tokenDouble {
+		return sectionHeader{}, false
+	}
+
+	// A nil string's strVal is empty.
+	for _, tok := range fields[1:4] {
+		if tok.kind != tokenString && tok.kind != tokenNil {
+			return sectionHeader{}, false
 		}
 	}
 
-	return strs, doubles
+	return sectionHeader{
+		title:     fields[2].strVal,
+		signature: fields[3].strVal,
+		started:   fields[4].floatVal,
+		stopped:   fields[5].floatVal,
+	}, true
+}
+
+func bufferedStrings(fields []token) []string {
+	var strs []string
+	for _, tok := range fields {
+		if tok.kind == tokenString {
+			strs = append(strs, tok.strVal)
+		}
+	}
+
+	return strs
 }
 
 // targetFromSignatureRegexp pulls the target name out of signatures shaped

@@ -335,7 +335,37 @@ func TestReadReport_Synthesized_Errors_TrailingTextLandsInLastOpenedSection(t *t
 	}, report.Tasks[1].Errors)
 }
 
-// With a leading string missing, which string is the signature is unknown, so the section is skipped.
+// A nil header string reads as empty rather than pulling a later string into its place.
+func TestReadReport_Synthesized_NilHeaderStrings(t *testing.T) {
+	const (
+		base      = 812533954.0
+		signature = "SwiftCompile A (in target 'Foo' from project 'Foo')"
+	)
+
+	b := &slfBuilder{}
+	b.magic().intTok(13)
+	b.classNameTok("IDEActivityLogSection") // pool[1]
+	b.classRefTok(1).intTok(0).nilTok().strTok("Build Foo").strTok("Build Foo signature").doubleTok(base).doubleTok(base + 5).listHeader(1)
+	b.classNameTok("IDEActivityLogCommandInvocationSection") // pool[2]
+	b.classRefTok(2).intTok(2).nilTok().nilTok().strTok(signature).doubleTok(base + 1).doubleTok(base + 2).nilTok()
+	b.sectionTail(synthTask{
+		text:          "Compiling A.swift\r",
+		commandDetail: "swiftc A.swift",
+		uuid:          "11111111-1111-1111-1111-111111111111",
+	})
+	path := writeSynthLog(t, "nil-header.xcactivitylog", gzipBody(t, b.bytes()))
+
+	report, err := buildanalyzer.ReadReport(path)
+	require.NoError(t, err)
+
+	assert.Equal(t, "Build Foo", report.Build.Title)
+	require.Len(t, report.Tasks, 1)
+	assert.Equal(t, signature, report.Tasks[0].Key)
+	assert.Equal(t, "Foo", report.Tasks[0].Target)
+	assert.InDelta(t, time.Second, report.Tasks[0].Duration, float64(time.Millisecond))
+}
+
+// A header missing a string is out of shape, so the section is skipped.
 func TestReadReport_Synthesized_CommandSectionWithTwoStrings_Skipped(t *testing.T) {
 	const base = 812533954.0
 
