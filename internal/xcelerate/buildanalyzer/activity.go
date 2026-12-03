@@ -4,10 +4,8 @@ import (
 	"cmp"
 	"compress/gzip"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"math"
 	"os"
 	"regexp"
@@ -22,10 +20,6 @@ import (
 func ReadReport(path string) (Report, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return Report{}, fmt.Errorf("open xcactivitylog: %w", err)
-		}
-
 		return Report{}, fmt.Errorf("open xcactivitylog: %w", err)
 	}
 	defer f.Close()
