@@ -196,13 +196,9 @@ func (runner *DefaultRunner) hitRateCapturer(runStats *RunStats) loglineCapturer
 }
 
 func (runner *DefaultRunner) newLineWriter(terminal io.Writer, mu *sync.Mutex, capture loglineCapturer) *lineWriter {
-	out := terminal
-	if runner.logFile != nil {
-		out = io.MultiWriter(terminal, runner.logFile)
-	}
-
 	return &lineWriter{
-		out:        out,
+		terminal:   terminal,
+		logFile:    runner.logFile,
 		capture:    capture,
 		timestamps: runner.config.XcodebuildTimestamps && !runner.config.Silent,
 		mu:         mu,
@@ -381,10 +377,11 @@ func (runner *DefaultRunner) determineXcodeVersionAndBuildNumber(ctx context.Con
 }
 
 type lineWriter struct {
-	out        io.Writer
+	terminal   io.Writer
+	logFile    io.Writer
 	capture    loglineCapturer
 	timestamps bool
-	// mu is shared by stdout's and stderr's writers, whose lines meet in capture and the log file.
+	// mu, shared with the other stream's writer, guards only capture and logFile, so a stalled terminal stalls just its own stream.
 	mu        *sync.Mutex
 	buf       []byte
 	lastWrite time.Time
@@ -447,16 +444,17 @@ func (w *lineWriter) flush() {
 
 func (w *lineWriter) emit(raw []byte) {
 	line := string(bytes.TrimSuffix(raw, []byte{'\r'}))
-
-	w.mu.Lock()
-	defer w.mu.Unlock()
-
-	w.capture(line)
-
+	text := line + "\n"
 	if w.timestamps {
-		line = fmt.Sprintf("[%s] %s", time.Now().Format("15:04:05"), line)
+		text = fmt.Sprintf("[%s] %s\n", time.Now().Format("15:04:05"), line)
 	}
 
-	//nolint: errcheck
-	fmt.Fprintf(w.out, "%s\n", line)
+	w.mu.Lock()
+	w.capture(line)
+	if w.logFile != nil {
+		_, _ = io.WriteString(w.logFile, text)
+	}
+	w.mu.Unlock()
+
+	_, _ = io.WriteString(w.terminal, text)
 }

@@ -114,7 +114,7 @@ func TestRun_WarnsAboutDroppedOutputOfAFailedCommand(t *testing.T) {
 func TestLineWriter_SplitsWritesIntoLines(t *testing.T) {
 	var out bytes.Buffer
 	var captured []string
-	w := &lineWriter{out: &out, capture: func(line string) { captured = append(captured, line) }, mu: &sync.Mutex{}}
+	w := &lineWriter{terminal: &out, capture: func(line string) { captured = append(captured, line) }, mu: &sync.Mutex{}}
 
 	for _, chunk := range []string{"first\r", "\nsec", "ond\n\nlast"} {
 		n, err := w.Write([]byte(chunk))
@@ -129,20 +129,82 @@ func TestLineWriter_SplitsWritesIntoLines(t *testing.T) {
 }
 
 func TestLineWriter_TimestampsOnlyTheWrittenLine(t *testing.T) {
-	var out bytes.Buffer
+	var out, logFile bytes.Buffer
 	var captured []string
-	w := &lineWriter{out: &out, capture: func(line string) { captured = append(captured, line) }, timestamps: true, mu: &sync.Mutex{}}
+	w := &lineWriter{terminal: &out, logFile: &logFile, capture: func(line string) { captured = append(captured, line) }, timestamps: true, mu: &sync.Mutex{}}
 
 	_, err := w.Write([]byte(hitRateLine + "\n"))
 	require.NoError(t, err)
 
 	assert.Equal(t, []string{hitRateLine}, captured)
 	assert.Regexp(t, `^\[\d{2}:\d{2}:\d{2}\] `+regexp.QuoteMeta(hitRateLine)+"\n$", out.String())
+	assert.Equal(t, out.String(), logFile.String())
+}
+
+func TestLineWriter_AStalledTerminalDoesNotStallTheOtherStream(t *testing.T) {
+	const bound = 5 * time.Second
+	var mu sync.Mutex
+	release := make(chan struct{})
+	unblock := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(unblock)
+	stdoutTerminal := &gatedWriter{entered: make(chan struct{}, 1), release: release, out: make(chanWriter, 1)}
+	stderrTerminal, logFile := make(chanWriter, 1), make(chanWriter, 2)
+	stdout := &lineWriter{terminal: stdoutTerminal, logFile: logFile, capture: func(string) {}, mu: &mu}
+	stderr := &lineWriter{terminal: stderrTerminal, logFile: logFile, capture: func(string) {}, mu: &mu}
+
+	go func() { _, _ = stdout.Write([]byte("out\n")) }()
+	receive(t, stdoutTerminal.entered, bound)
+	go func() { _, _ = stderr.Write([]byte("err\n")) }()
+
+	assert.Equal(t, "err\n", receive(t, stderrTerminal, bound))
+	for line := ""; line != "err\n"; {
+		line = receive(t, logFile, bound)
+	}
+
+	unblock()
+	assert.Equal(t, "out\n", receive(t, stdoutTerminal.out, bound))
+}
+
+type chanWriter chan string
+
+func (c chanWriter) Write(p []byte) (int, error) {
+	c <- string(p)
+
+	return len(p), nil
+}
+
+// gatedWriter holds every Write until release is closed.
+type gatedWriter struct {
+	entered chan struct{}
+	release <-chan struct{}
+	out     chanWriter
+}
+
+func (g *gatedWriter) Write(p []byte) (int, error) {
+	g.entered <- struct{}{}
+	<-g.release
+
+	return g.out.Write(p)
+}
+
+func receive[T any](t *testing.T, c <-chan T, bound time.Duration) T {
+	t.Helper()
+
+	select {
+	case v := <-c:
+		return v
+	case <-time.After(bound):
+		require.FailNow(t, "nothing received", "within %s", bound)
+
+		var zero T
+
+		return zero
+	}
 }
 
 func TestLineWriter_EmitsAnUnterminatedLineOnceItReachesMaxLineSize(t *testing.T) {
 	var lengths []int
-	w := &lineWriter{out: io.Discard, capture: func(line string) { lengths = append(lengths, len(line)) }, mu: &sync.Mutex{}}
+	w := &lineWriter{terminal: io.Discard, capture: func(line string) { lengths = append(lengths, len(line)) }, mu: &sync.Mutex{}}
 
 	_, err := w.Write(bytes.Repeat([]byte{'a'}, maxLineSize-1))
 	require.NoError(t, err)
@@ -159,7 +221,7 @@ func TestLineWriter_EndsAMaxLineSizeLineAtTheNewlineStartingTheNextWrite(t *test
 	for _, next := range []string{"\n\nb\n", "\r\n\r\nb\r\n"} {
 		t.Run(strconv.Quote(next), func(t *testing.T) {
 			var lengths []int
-			w := &lineWriter{out: io.Discard, capture: func(line string) { lengths = append(lengths, len(line)) }, mu: &sync.Mutex{}}
+			w := &lineWriter{terminal: io.Discard, capture: func(line string) { lengths = append(lengths, len(line)) }, mu: &sync.Mutex{}}
 
 			_, err := w.Write(bytes.Repeat([]byte{'a'}, maxLineSize))
 			require.NoError(t, err)
