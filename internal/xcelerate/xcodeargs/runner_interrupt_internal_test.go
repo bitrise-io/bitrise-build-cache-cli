@@ -333,9 +333,10 @@ func TestStartWithInterruptForwarding_DropsLaterSignalsWhileTheCommandRuns(t *te
 		}
 
 		_ = syscall.Kill(os.Getpid(), syscall.SIGTERM)
-		time.Sleep(200 * time.Millisecond)
+		waitForFile(filepath.Join(handoff, termsFile))
 		_ = syscall.Kill(os.Getpid(), syscall.SIGTERM)
-		time.Sleep(200 * time.Millisecond)
+		// Nothing shows the forwarder took the second signal, which must happen before Wait reaps the command.
+		time.Sleep(time.Second)
 		_ = os.WriteFile(filepath.Join(handoff, doneFile), nil, 0o600)
 		if err := cmd.Wait(); err != nil {
 			os.Exit(4)
