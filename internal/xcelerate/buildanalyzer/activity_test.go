@@ -126,7 +126,14 @@ func (b *slfBuilder) task(classRef int64, task synthTask) *slfBuilder {
 	b.strTok(task.signature)
 	b.doubleTok(task.started)
 	b.doubleTok(task.stopped)
-	b.nilTok() // subSections placeholder
+	if len(task.children) > 0 {
+		b.listHeader(int64(len(task.children)))
+		for _, child := range task.children {
+			b.task(classRef, child)
+		}
+	} else {
+		b.nilTok()
+	}
 	if task.text != "" {
 		b.strTok(task.text)
 	} else {
@@ -175,6 +182,8 @@ type synthTask struct {
 	text          string
 	// xcbuildSignature is the raw hex-encoded field; empty writes nil.
 	xcbuildSignature string
+	// children are written as subsections, ahead of the section's remaining fields.
+	children []synthTask
 }
 
 // createBuildDescriptionTask is the section that names hash as the build's build description.
@@ -480,6 +489,37 @@ func TestReadReport_BuildDescriptionHash(t *testing.T) {
 	}
 }
 
+// In real logs CreateBuildDescription has subsections, so its own detail and
+// xcbuildSignature follow them and land in the last child's buffer.
+func TestReadReport_BuildDescriptionHash_AfterSubsections(t *testing.T) {
+	const (
+		base = 812533954.0
+		hash = "edd98fcade2eb33aa542593a7cd8b696"
+	)
+
+	cbd := createBuildDescriptionTask(hash, base+0.5)
+	cbd.stopped = base + 1.5
+	cbd.text = "Build description signature: " + hash + "\rBuild description path: /DD/Build/Intermediates.noindex/XCBuildData/" + hash + ".xcbuilddata\r"
+	cbd.children = []synthTask{{
+		title:            "Discovering version info for ld",
+		signature:        "ExecuteExternalTool /usr/bin/ld -version_details",
+		started:          base + 1,
+		stopped:          base + 1.2,
+		commandDetail:    "ExecuteExternalTool /usr/bin/ld -version_details",
+		uuid:             "D6C19A30-2DA5-41AD-9525-A3D1DC990406",
+		xcbuildSignature: hex.EncodeToString(append([]byte{0x01}, `["/usr/bin/ld", "-version_details"]`...)),
+	}}
+
+	path := writeSynthLog(t, "nested.xcactivitylog", buildSynthLog(t, "Build App", base, base+5, []synthTask{cbd}))
+
+	report, err := buildanalyzer.ReadReport(path)
+	require.NoError(t, err)
+
+	assert.Equal(t, hash, report.Build.BuildDescriptionHash)
+	require.Len(t, report.Tasks, 2)
+	assert.Equal(t, "CreateBuildDescription", report.Tasks[0].Key)
+}
+
 func TestReadReport_MissingFile(t *testing.T) {
 	_, err := buildanalyzer.ReadReport(filepath.Join(t.TempDir(), "nope.xcactivitylog"))
 	require.Error(t, err)
@@ -547,9 +587,7 @@ func TestMostRecentActivityLog_MissingDir(t *testing.T) {
 // re-committing a second real log under this package's testdata.
 func TestReadReport_RealSample(t *testing.T) {
 	path := filepath.Join("..", "..", "xcactivitylog", "testdata", "sample.xcactivitylog")
-	if _, err := os.Stat(path); os.IsNotExist(err) {
-		t.Skip("sibling testdata sample not committed in this environment")
-	}
+	require.FileExists(t, path)
 
 	report, err := buildanalyzer.ReadReport(path)
 	require.NoError(t, err)
@@ -558,8 +596,11 @@ func TestReadReport_RealSample(t *testing.T) {
 	assert.False(t, report.Build.StartedAt.IsZero(), "top-level StartedAt decodes from CF absolute time")
 	assert.Positive(t, report.Build.Duration, "top-level build duration is positive")
 
-	assert.NotEmpty(t, report.Tasks, "a CasProbe build produces at least one executed task")
 	assert.Equal(t, "edd98fcade2eb33aa542593a7cd8b696", report.Build.BuildDescriptionHash)
+	require.Len(t, report.Tasks, 340)
+	assert.Equal(t, "SwiftDriver CasProbe normal arm64 com.apple.xcode.tools.swift.compiler (in target 'CasProbe' from project 'CasProbe')", report.Tasks[314].Key)
+	assert.Equal(t, "CasProbe", report.Tasks[314].Target)
+	assert.Equal(t, "SwiftDriver", report.Tasks[314].Tool)
 
 	for _, task := range report.Tasks {
 		assert.NotEmpty(t, task.Key, "every task carries a signature")
