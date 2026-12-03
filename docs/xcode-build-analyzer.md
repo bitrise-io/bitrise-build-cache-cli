@@ -166,9 +166,9 @@ The manifest is the authoritative "what Xcode planned to do" input.
 
 Path: `~/Library/Developer/Xcode/DerivedData/<Proj>-<hash>/Logs/Build/<UUID>.xcactivitylog`
 
-Gzipped SLF v11. Source of "did this plan actually run, and with what
-outcome". Each executed command is an `IDEActivityLogCommandInvocationSection`
-carrying:
+Gzipped SLF; current logs start `SLF013#` (format version 13). Source of
+"did this plan actually run, and with what outcome". Each executed command
+is an `IDEActivityLogCommandInvocationSection` carrying:
 
 - `commandDetail` — matches the manifest's command description.
 - `timeStartedRecording` / `timeStoppedRecording` — wall-clock.

@@ -581,10 +581,8 @@ func TestMostRecentActivityLog_MissingDir(t *testing.T) {
 	require.Error(t, err)
 }
 
-// TestReadReport_RealSample exercises the walker against the committed
-// fixture from the sibling xcactivitylog package — a ~405 KB CasProbe build
-// with Xcode 26.x logFormatVersion 11. The fixture is shared to avoid
-// re-committing a second real log under this package's testdata.
+// TestReadReport_RealSample reads the sibling xcactivitylog package's CasProbe
+// fixture (logFormatVersion 13), shared to avoid committing a second real log.
 func TestReadReport_RealSample(t *testing.T) {
 	path := filepath.Join("..", "..", "xcactivitylog", "testdata", "sample.xcactivitylog")
 	require.FileExists(t, path)
