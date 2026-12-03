@@ -25,7 +25,7 @@ type HitStats struct {
 //     not cache requests.
 //
 // Mirrors the wrapper's precedence; see cmd/xcode/xcodebuild.go:getHitRateFromSessionAndRunStats.
-// Keep in lockstep.
+// Keep in lockstep. Multi-operation logs: attachment sums all, note fallback takes the first, wrapper stdout the last.
 //
 // DirectionSnapshot.OpCount counts successful transfers (hits), not total
 // attempts — RecordMiss() bumps MissCount only, leaving OpCount at zero. So
