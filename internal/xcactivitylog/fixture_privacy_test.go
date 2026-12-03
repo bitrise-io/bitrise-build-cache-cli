@@ -19,6 +19,11 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+const (
+	alphanumeric  = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+	usernameChars = alphanumeric + "._-"
+)
+
 //nolint:gochecknoglobals // read-only
 var (
 	allowedUsers    = []string{"xcodeuser.anon", "vagrant", "runner", "Shared"}
@@ -36,7 +41,7 @@ var (
 	}
 )
 
-// personalData returns what follows each user, temp-dir or team prefix unless an allowed placeholder does,
+// personalData returns what follows each user, temp-dir or team prefix unless it is a whole allowed placeholder,
 // and what follows each signing-certificate prefix; prefixes are matched plain and hex-encoded, in the body
 // and its decoded eyJ base64 runs.
 func personalData(body []byte) []string {
@@ -51,7 +56,7 @@ func personalData(body []byte) []string {
 
 	for _, enc := range encodings {
 		for _, p := range userPrefixes {
-			found = append(found, unallowedAfter(scanned, enc(p), allowedUsers, enc)...)
+			found = append(found, unallowedAfter(scanned, enc(p), allowedUsers, usernameChars, enc)...)
 		}
 
 		for _, p := range tempDirPrefixes {
@@ -60,22 +65,22 @@ func personalData(body []byte) []string {
 				zeroed = strings.ReplaceAll(zeroedTempDir, "/", `\/`)
 			}
 
-			found = append(found, unallowedAfter(scanned, enc(p), []string{zeroed}, enc)...)
+			found = append(found, unallowedAfter(scanned, enc(p), []string{zeroed}, alphanumeric, enc)...)
 		}
 
 		for _, p := range teamPrefixes {
-			found = append(found, unallowedAfter(scanned, enc(p), allowedTeams, enc)...)
+			found = append(found, unallowedAfter(scanned, enc(p), allowedTeams, alphanumeric, enc)...)
 		}
 
 		for _, p := range signingPrefixes {
-			found = append(found, unallowedAfter(scanned, enc(p), nil, enc)...)
+			found = append(found, unallowedAfter(scanned, enc(p), nil, "", enc)...)
 		}
 	}
 
 	return found
 }
 
-func unallowedAfter(body []byte, prefix string, allowed []string, enc func(string) string) []string {
+func unallowedAfter(body []byte, prefix string, allowed []string, cont string, enc func(string) string) []string {
 	var found []string
 
 	for rest := body; ; {
@@ -85,10 +90,21 @@ func unallowedAfter(body []byte, prefix string, allowed []string, enc func(strin
 		}
 
 		rest = rest[idx+len(prefix):]
-		if !slices.ContainsFunc(allowed, func(a string) bool { return bytes.HasPrefix(rest, []byte(enc(a))) }) {
+		if !slices.ContainsFunc(allowed, func(a string) bool { return isWhole(rest, enc(a), cont, enc) }) {
 			found = append(found, prefix+string(rest[:min(len(rest), 32)]))
 		}
 	}
+}
+
+// isWhole reports whether rest starts with value and no cont character extends it.
+func isWhole(rest []byte, value, cont string, enc func(string) string) bool {
+	if !bytes.HasPrefix(rest, []byte(value)) {
+		return false
+	}
+
+	tail := rest[len(value):]
+
+	return !strings.ContainsFunc(cont, func(c rune) bool { return bytes.HasPrefix(tail, []byte(enc(string(c)))) })
 }
 
 func TestFixtures_NoPersonalData(t *testing.T) {
@@ -125,6 +141,9 @@ func TestPersonalData(t *testing.T) {
 		{name: "anonymised hex", body: hexU("/Users/xcodeuser.anon/x") + hex.EncodeToString([]byte("/Users/xcodeuser.anon")), want: 0},
 		{name: "CI homes", body: "/Users/vagrant/x /Users/runner/x /Users/Shared/x", want: 0},
 		{name: "plain leak", body: "/Users/someone/x", want: 1},
+		{name: "allowed-prefix username collision", body: "/Users/runner-personal/project", want: 1},
+		{name: "allowed-prefix setting collision", body: `USER\=runner.personal `, want: 1},
+		{name: "hex allowed-prefix collision", body: hexU("/Users/vagrant2/x"), want: 1},
 		{name: "upper hex leak", body: "ab" + hexU("/Users/someone.else/x"), want: 1},
 		{name: "lower hex leak", body: hex.EncodeToString([]byte("/Users/someone.else/x")), want: 1},
 		{name: "leak at end of body", body: "/Users/", want: 1},
@@ -152,6 +171,7 @@ func TestPersonalData(t *testing.T) {
 		{name: "installer identity leak", body: `3rd Party Mac Developer Installer: Jane Doe (ABCDE12345)`, want: 1},
 		{name: "team ID leak", body: `DEVELOPMENT_TEAM\=ABCDE12345`, want: 1},
 		{name: "placeholder team", body: `DEVELOPMENT_TEAM\=FAKETEAMID`, want: 0},
+		{name: "allowed-prefix team collision", body: `DEVELOPMENT_TEAM\=FAKETEAMIDX`, want: 1},
 		{name: "application-identifier leak", body: `"application-identifier" = "ABCDE12345.com.example.app";`, want: 1},
 		{name: "placeholder application-identifier", body: `"application-identifier" = "FAKETEAMID.";`, want: 0},
 		{name: "team-identifier leak", body: `"com.apple.developer.team-identifier" = ABCDE12345;`, want: 1},
