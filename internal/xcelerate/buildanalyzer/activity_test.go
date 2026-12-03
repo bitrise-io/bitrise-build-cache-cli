@@ -574,12 +574,11 @@ func TestReadReport_BadMagic(t *testing.T) {
 }
 
 func TestReadReport_TruncatedGzip(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "trunc.xcactivitylog")
-	require.NoError(t, os.WriteFile(path, []byte{0x1f, 0x8b, 0x08}, 0o644))
+	body := buildSynthLog(t, "Build Foo", 812533954, 812533955, nil)
+	path := writeSynthLog(t, "trunc.xcactivitylog", body[:len(body)-8])
 
 	_, err := buildanalyzer.ReadReport(path)
-	require.Error(t, err)
+	require.ErrorContains(t, err, "read xcactivitylog body")
 }
 
 func TestMostRecentActivityLog_PicksNewest(t *testing.T) {
