@@ -95,7 +95,7 @@ func TestReadCompilationCacheMetrics_Attachment(t *testing.T) {
 			name:        "malformed JSON falls back to note",
 			body:        carrier(`{"counters":{"swiftCacheHits":`) + note,
 			wantOutcome: xcactivitylog.OutcomeOK, wantHits: 0, wantTotal: 4,
-			wantDebug: "note fallback (1 attachment(s) rejected)",
+			wantDebug: "note fallback (0 attachment(s) with zero counts, 1 rejected)",
 		},
 		{
 			name:        "malformed JSON without note is unparsed",
@@ -104,8 +104,9 @@ func TestReadCompilationCacheMetrics_Attachment(t *testing.T) {
 		},
 		{
 			name:        "zero total falls back to note",
-			body:        carrier(`{"counters":{}}`) + note,
+			body:        carrier(`{"counters":{"swiftCacheHitz":5}}`) + note,
 			wantOutcome: xcactivitylog.OutcomeOK, wantHits: 0, wantTotal: 4,
+			wantDebug: "note fallback (1 attachment(s) with zero counts, 0 rejected)",
 		},
 		{
 			name:        "wrong identifier length prefix ignored",
@@ -182,7 +183,7 @@ func TestReadCompilationCacheMetrics_RealFixtureParity(t *testing.T) {
 	}{
 		{name: "both sources", wantDebug: "from 1 BuildOperationMetrics attachment(s), 0 rejected"},
 		{name: "note scrubbed", from: "cacheable", to: "cachexxxx", wantDebug: "from 1 BuildOperationMetrics attachment(s), 0 rejected"},
-		{name: "attachment scrubbed", from: "BuildOperationMetrics", to: "BuildOperationMetricz", wantDebug: "diagnostic note fallback (0 attachment(s) rejected)"},
+		{name: "attachment scrubbed", from: "BuildOperationMetrics", to: "BuildOperationMetricz", wantDebug: "diagnostic note fallback (0 attachment(s) with zero counts, 0 rejected)"},
 	}
 
 	for _, tc := range cases {

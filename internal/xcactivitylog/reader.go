@@ -132,7 +132,7 @@ func metricsFromBody(body []byte, path string, logger log.Logger) Metrics {
 
 	if h, tot, ok := noteCounts(body); ok {
 		if logger != nil {
-			logger.Debugf("xcactivitylog: cache metrics from diagnostic note fallback (%d attachment(s) rejected) at %s", a.rejected, path)
+			logger.Debugf("xcactivitylog: cache metrics from diagnostic note fallback (%d attachment(s) with zero counts, %d rejected) at %s", a.carriers, a.rejected, path)
 		}
 
 		return okMetrics(h, tot, hash)
