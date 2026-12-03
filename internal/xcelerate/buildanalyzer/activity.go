@@ -235,8 +235,6 @@ func (s *parseState) consumeClassRef(tok token) {
 	idx := int(tok.intVal)
 	switch {
 	case idx <= 0 || idx >= len(s.pool):
-		// Nil / out-of-range ref — treat as a plain nil field inside the
-		// current section.
 		if s.haveOpen {
 			s.fields = append(s.fields, token{kind: tokenNil})
 		}
@@ -245,10 +243,6 @@ func (s *parseState) consumeClassRef(tok token) {
 		s.inBuildDescription = false
 		s.haveOpen = true
 		s.isCommand = s.pool[idx] == commandInvocationClass
-	default:
-		// Attachment or diagnostic — not a section boundary. The field
-		// tokens that follow still belong to the enclosing section; we skip
-		// the ref itself but keep collecting.
 	}
 }
 
@@ -282,22 +276,7 @@ func (s *parseState) flush() {
 // taskFromFields lifts a Task from a section's buffered tokens, which may
 // include tokens of nested attachments and messages.
 func taskFromFields(fields []token) (Task, bool) {
-	var (
-		strs    []string
-		doubles []float64
-	)
-
-	for _, tok := range fields {
-		switch tok.kind {
-		case tokenString:
-			strs = append(strs, tok.strVal)
-		case tokenDouble:
-			doubles = append(doubles, tok.floatVal)
-		case tokenInt, tokenNil, tokenListHeader, tokenClassName, tokenClassRef, tokenJSONAttachment:
-			// irrelevant for the lift
-		}
-	}
-
+	strs, doubles := stringsAndDoubles(fields)
 	if len(strs) < 3 || len(doubles) < 2 {
 		return Task{}, false
 	}
@@ -318,26 +297,9 @@ func taskFromFields(fields []token) (Task, bool) {
 	}, true
 }
 
-// metaFromFields pulls the BuildMeta payload out of a build section —
-// identical shape as taskFromFields but only the title + bracketing
-// timestamps matter.
+// metaFromFields lifts a BuildMeta from a build section's buffered tokens.
 func metaFromFields(fields []token) (BuildMeta, bool) {
-	var (
-		strs    []string
-		doubles []float64
-	)
-
-	for _, tok := range fields {
-		switch tok.kind {
-		case tokenString:
-			strs = append(strs, tok.strVal)
-		case tokenDouble:
-			doubles = append(doubles, tok.floatVal)
-		case tokenInt, tokenNil, tokenListHeader, tokenClassName, tokenClassRef, tokenJSONAttachment:
-			// irrelevant for the lift
-		}
-	}
-
+	strs, doubles := stringsAndDoubles(fields)
 	if len(strs) < 2 || len(doubles) < 2 {
 		return BuildMeta{}, false
 	}
@@ -351,6 +313,25 @@ func metaFromFields(fields []token) (BuildMeta, bool) {
 }
 
 // Private — field helpers
+
+func stringsAndDoubles(fields []token) ([]string, []float64) {
+	var (
+		strs    []string
+		doubles []float64
+	)
+
+	for _, tok := range fields {
+		switch tok.kind {
+		case tokenString:
+			strs = append(strs, tok.strVal)
+		case tokenDouble:
+			doubles = append(doubles, tok.floatVal)
+		case tokenInt, tokenNil, tokenListHeader, tokenClassName, tokenClassRef, tokenJSONAttachment:
+		}
+	}
+
+	return strs, doubles
+}
 
 // targetFromSignatureRegexp pulls the target name out of signatures shaped
 // like `Ld /path/Foo.app/Foo normal (in target 'Foo' from project 'Foo')`.

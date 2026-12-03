@@ -72,7 +72,6 @@ func (r *slfReader) next() (token, error) {
 
 			return token{kind: tokenNil}, nil
 		case b >= 'a' && b <= 'f':
-			// Hex prefix of a double — advance until `^`.
 			return r.readDouble(start)
 		default:
 			return r.readSentinel(start, b)
@@ -87,7 +86,7 @@ func (r *slfReader) readDouble(start int) (token, error) {
 		b := r.body[r.pos]
 		if b == '^' {
 			hexStr := string(r.body[start:r.pos])
-			r.pos++ // consume `^`
+			r.pos++
 
 			return decodeDouble(hexStr, start)
 		}
@@ -116,14 +115,10 @@ func decodeDouble(hexStr string, start int) (token, error) {
 }
 
 func (r *slfReader) readSentinel(start int, sentinel byte) (token, error) {
-	// Numeric header: digits from `start`..current; sentinel is the current byte.
 	numStr := string(r.body[start:r.pos])
 	var n int64
 	if numStr != "" {
-		// Xcode writes UInt64 sentinel flags like `18446744073709551615` (=
-		// max uint64) for optional ints; parse unsigned then cast so those
-		// don't surface as parse errors. Signed overflow wraps to a stable
-		// sentinel — callers that care treat it as nil.
+		// Xcode writes max uint64 for unset optional ints, so parse unsigned.
 		u, err := strconv.ParseUint(numStr, 10, 64)
 		if err != nil {
 			return token{}, fmt.Errorf("slf: bad digits at %d: %w", start, err)
@@ -132,7 +127,7 @@ func (r *slfReader) readSentinel(start int, sentinel byte) (token, error) {
 		n = int64(u) //nolint:gosec // intentional wrap: ints are opaque flags at this layer
 	}
 
-	r.pos++ // consume sentinel
+	r.pos++
 
 	switch sentinel {
 	case '#':
