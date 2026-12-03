@@ -238,6 +238,8 @@ func TestUnknownDerivedData(t *testing.T) {
 		{name: "JSON-escaped project and folder", body: `"\/tmp\/cas-probe\/CasProbe.xcodeproj" DerivedData\/CasProbe-fkvakophsgwfqphghcrsxoabqmwa\/`, want: 0},
 		{name: "project in base64 JSON", body: b64(`{"p":"\/tmp\/cas-probe\/CasProbe.xcodeproj"}`) + ` ` + derived, want: 0},
 		{name: "upper hex folder", body: project + ` 360"` + hexU("/Users/x/"+derived), want: 0},
+		{name: "project only in hex", body: hexU(project) + ` ` + derived, want: 0},
+		{name: "multi-escaped project and folder", body: `"\\\/tmp\\\/cas-probe\\\/CasProbe.xcodeproj" DerivedData\\\/CasProbe-fkvakophsgwfqphghcrsxoabqmwa\\\/`, want: 0},
 		{name: "placeholder", body: "DerivedData/App-" + strings.Repeat("x", 28) + "/", want: 0},
 		{name: "hash of another path", body: project + ` ` + otherHash, want: 1},
 		{name: "no project named", body: derived, want: 1},
