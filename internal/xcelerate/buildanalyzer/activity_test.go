@@ -328,6 +328,25 @@ func TestReadReport_Synthesized_Errors_ParentTextLandsInLastChild(t *testing.T) 
 	}, report.Tasks[1].Errors)
 }
 
+// With a leading string missing, which string is the signature is unknown, so the section is skipped.
+func TestReadReport_Synthesized_CommandSectionWithTwoStrings_Skipped(t *testing.T) {
+	const base = 812533954.0
+
+	b := &slfBuilder{}
+	b.magic().intTok(13)
+	b.classNameTok("IDEActivityLogSection") // pool[1]
+	b.section(1, "Build Foo", base, base+5)
+	b.classNameTok("IDEActivityLogCommandInvocationSection") // pool[2]
+	b.classRefTok(2).intTok(2).strTok("Compile A").strTok("SwiftCompile A (in target 'Foo' from project 'Foo')").doubleTok(base + 1).doubleTok(base + 2)
+	path := writeSynthLog(t, "two-strings.xcactivitylog", gzipBody(t, b.bytes()))
+
+	report, err := buildanalyzer.ReadReport(path)
+	require.NoError(t, err)
+
+	assert.Equal(t, "Build Foo", report.Build.Title)
+	assert.Empty(t, report.Tasks)
+}
+
 // buildSynthLogMultiSection writes a gzipped SLF payload of consecutive
 // IDEActivityLogSections, each naming its own build description when hash is set.
 func buildSynthLogMultiSection(t *testing.T, builds []synthBuild) []byte {
@@ -618,11 +637,21 @@ func TestMostRecentActivityLog_PicksNewest(t *testing.T) {
 
 func TestMostRecentActivityLog_TieKeepsFirstByName(t *testing.T) {
 	dir := t.TempDir()
-	mtime := time.Date(2026, 11, 27, 10, 0, 0, 0, time.UTC)
+	newest := time.Date(2026, 11, 27, 10, 0, 0, 0, time.UTC)
 
-	writeLogsBuildEntry(t, dir, "B.xcactivitylog", mtime)
-	first := writeLogsBuildEntry(t, dir, "A.xcactivitylog", mtime)
-	writeLogsBuildEntry(t, dir, "C.xcactivitylog", mtime)
+	// Over 12 logs: below that sort.Slice is an insertion sort and keeps a tie's order.
+	var first string
+	for i := range 16 {
+		mtime := newest.Add(-time.Duration(i+1) * time.Minute)
+		if i%4 == 1 {
+			mtime = newest
+		}
+
+		path := writeLogsBuildEntry(t, dir, fmt.Sprintf("log-%02d.xcactivitylog", i), mtime)
+		if i == 1 {
+			first = path
+		}
+	}
 
 	path, err := buildanalyzer.MostRecentActivityLog(dir)
 	require.NoError(t, err)
