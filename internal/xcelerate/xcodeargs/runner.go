@@ -125,9 +125,11 @@ func (runner *DefaultRunner) Run(ctx context.Context, args []string) RunStats {
 	if stdout.cut || stderr.cut {
 		runner.logger.Warnf("xcodebuild output still open %s after it exited; the rest was dropped", innerCmd.WaitDelay)
 	}
-	if errors.Is(err, exec.ErrWaitDelay) {
-		// Only a successful run's drain is left out: Wait reports it only then, timed from xcodebuild's exit.
+	// The drain timer starts at xcodebuild's reaping; Wait reports it only on success, and an EOF racing it leaves no cut.
+	if stdout.cut || stderr.cut || errors.Is(err, exec.ErrWaitDelay) {
 		ended = waited.Add(-innerCmd.WaitDelay)
+	}
+	if errors.Is(err, exec.ErrWaitDelay) {
 		err = nil
 	}
 

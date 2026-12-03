@@ -82,75 +82,33 @@ func TestRun_ReadsAllOutputOfAnExitedCommand(t *testing.T) {
 
 func TestRun_ReturnsWhenADescendantHoldsTheOutputOpen(t *testing.T) {
 	if os.Getenv(outputChildEnv) == "holder" {
-		holder := exec.CommandContext(context.Background(), "sleep", "30")
-		holder.Stdout = os.Stdout
-		if err := holder.Start(); err != nil {
-			os.Exit(3)
-		}
-		fmt.Fprintf(os.Stdout, "holder %d\n", holder.Process.Pid)
-		fmt.Fprintln(os.Stdout, hitRateLine)
-		// Exit only once the last line is logged, so the drain timer starts right after it.
-		waitForFile(filepath.Join(os.Getenv(outputHandoffEnv), lastLineLoggedFile))
-		os.Exit(0)
+		holdOutputAndExit(0, hitRateLine)
 	}
 
-	handoff := t.TempDir()
-	t.Setenv(outputChildEnv, "holder")
-	t.Setenv(outputHandoffEnv, handoff)
-	// A race-enabled child otherwise sleeps 1s between its last line and its exit.
-	t.Setenv("GORACE", "atexit_sleep_ms=0")
-	var lastLineLogged time.Time
-	logFile := &lineLog{onLine: func(line string) {
-		if line == hitRateLine {
-			lastLineLogged = time.Now()
-			assert.NoError(t, os.WriteFile(filepath.Join(handoff, lastLineLoggedFile), nil, 0o600))
-		}
-	}}
-	runner := newChildRunner(t, logFile)
-	runner.outputDrainTimeout = 500 * time.Millisecond
-	logs := &recordingLog{Logger: runner.logger}
-	runner.logger = logs
+	run := runHoldingOutput(t, "holder", hitRateLine)
 
-	start := time.Now()
-	stats := runner.Run(t.Context(), []string{"-test.run=^" + t.Name() + "$"})
-	elapsed := time.Since(start)
-	killHolder(t, logFile)
-
-	assert.Less(t, elapsed, 5*time.Second, "Run must stop reading the output after the drain timeout")
-	require.NoError(t, stats.Error, "a held-open output must not fail a successful build")
-	assert.True(t, stats.Success)
-	assert.Equal(t, int64(7), stats.CacheStats.Hits)
-	assert.Len(t, logs.warnings, 1, "the dropped output must be reported")
-	assert.GreaterOrEqual(t, logs.waitAfterLastOutput(t), runner.outputDrainTimeout)
-	assert.LessOrEqual(t, time.Duration(stats.DurationMS)*time.Millisecond, elapsed-runner.outputDrainTimeout, "the duration must leave out the output drain")
-	assert.GreaterOrEqual(t, stats.DurationMS, lastLineLogged.Sub(stats.StartTime).Milliseconds(), "the duration must not end before xcodebuild exits")
+	assert.Less(t, run.elapsed, 5*time.Second, "Run must stop reading the output after the drain timeout")
+	require.NoError(t, run.stats.Error, "a held-open output must not fail a successful build")
+	assert.True(t, run.stats.Success)
+	assert.Equal(t, int64(7), run.stats.CacheStats.Hits)
+	assert.Len(t, run.logs.warnings, 1, "the dropped output must be reported")
+	assert.GreaterOrEqual(t, run.logs.waitAfterLastOutput(t), heldOutputDrainTimeout)
+	run.assertDurationLeavesOutTheDrain(t)
 }
 
 // Wait reports the drain timeout only for a successful run.
 func TestRun_WarnsAboutDroppedOutputOfAFailedCommand(t *testing.T) {
+	const failedLine = "** BUILD FAILED **"
 	if os.Getenv(outputChildEnv) == "failing-holder" {
-		holder := exec.CommandContext(context.Background(), "sleep", "30")
-		holder.Stdout = os.Stdout
-		if err := holder.Start(); err != nil {
-			os.Exit(3)
-		}
-		fmt.Fprintf(os.Stdout, "holder %d\n", holder.Process.Pid)
-		os.Exit(65)
+		holdOutputAndExit(65, failedLine)
 	}
 
-	t.Setenv(outputChildEnv, "failing-holder")
-	logFile := &lineLog{}
-	runner := newChildRunner(t, logFile)
-	runner.outputDrainTimeout = 500 * time.Millisecond
-	logs := &recordingLog{Logger: runner.logger}
-	runner.logger = logs
+	run := runHoldingOutput(t, "failing-holder", failedLine)
 
-	stats := runner.Run(t.Context(), []string{"-test.run=^" + t.Name() + "$"})
-	killHolder(t, logFile)
-
-	assert.Equal(t, 65, stats.ExitCode)
-	require.Len(t, logs.warnings, 1, "the dropped output must be reported")
-	assert.Contains(t, logs.warnings[0], "output still open")
+	assert.Equal(t, 65, run.stats.ExitCode)
+	require.Len(t, run.logs.warnings, 1, "the dropped output must be reported")
+	assert.Contains(t, run.logs.warnings[0], "output still open")
+	run.assertDurationLeavesOutTheDrain(t)
 }
 
 func TestLineWriter_SplitsWritesIntoLines(t *testing.T) {
@@ -207,6 +165,65 @@ func TestLineWriter_EndsAMaxLineSizeLineAtTheNewlineStartingTheNextWrite(t *test
 	require.NoError(t, err)
 	assert.Equal(t, 4, n)
 	assert.Equal(t, []int{maxLineSize, 0, 1}, lengths, "only the second newline is a blank line")
+}
+
+const heldOutputDrainTimeout = 500 * time.Millisecond
+
+// holdOutputAndExit leaves a descendant holding stdout open and exits with code once lastLine is logged, so the drain timer starts right after it.
+func holdOutputAndExit(code int, lastLine string) {
+	holder := exec.CommandContext(context.Background(), "sleep", "30")
+	holder.Stdout = os.Stdout
+	if err := holder.Start(); err != nil {
+		os.Exit(3)
+	}
+	fmt.Fprintf(os.Stdout, "holder %d\n", holder.Process.Pid)
+	fmt.Fprintln(os.Stdout, lastLine)
+	waitForFile(filepath.Join(os.Getenv(outputHandoffEnv), lastLineLoggedFile))
+	os.Exit(code)
+}
+
+type heldOutputRun struct {
+	stats   RunStats
+	logs    *recordingLog
+	elapsed time.Duration
+	// exited is when the stand-in was let exit; it is reaped only after.
+	exited time.Time
+}
+
+// runHoldingOutput runs the calling test's holdOutputAndExit stand-in as xcodebuild.
+func runHoldingOutput(t *testing.T, child, lastLine string) heldOutputRun {
+	t.Helper()
+
+	handoff := t.TempDir()
+	t.Setenv(outputChildEnv, child)
+	t.Setenv(outputHandoffEnv, handoff)
+	// A race-enabled child otherwise sleeps 1s between its last line and its exit.
+	t.Setenv("GORACE", "atexit_sleep_ms=0")
+	var run heldOutputRun
+	logFile := &lineLog{onLine: func(line string) {
+		if line == lastLine {
+			run.exited = time.Now()
+			assert.NoError(t, os.WriteFile(filepath.Join(handoff, lastLineLoggedFile), nil, 0o600))
+		}
+	}}
+	runner := newChildRunner(t, logFile)
+	runner.outputDrainTimeout = heldOutputDrainTimeout
+	run.logs = &recordingLog{Logger: runner.logger}
+	runner.logger = run.logs
+
+	start := time.Now()
+	run.stats = runner.Run(t.Context(), []string{"-test.run=^" + t.Name() + "$"})
+	run.elapsed = time.Since(start)
+	killHolder(t, logFile)
+
+	return run
+}
+
+func (run heldOutputRun) assertDurationLeavesOutTheDrain(t *testing.T) {
+	t.Helper()
+
+	assert.LessOrEqual(t, time.Duration(run.stats.DurationMS)*time.Millisecond, run.elapsed-heldOutputDrainTimeout, "the duration must leave out the output drain")
+	assert.GreaterOrEqual(t, run.stats.DurationMS, run.exited.Sub(run.stats.StartTime).Milliseconds(), "the duration must not end before xcodebuild exits")
 }
 
 // newChildRunner runs this test binary as xcodebuild.
