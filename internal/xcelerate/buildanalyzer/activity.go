@@ -390,7 +390,8 @@ func extractErrors(strs []string) []string {
 		for _, line := range strings.FieldsFunc(s, func(r rune) bool { return r == '\n' || r == '\r' }) {
 			line = strings.TrimSpace(line)
 			if strings.Contains(line, "error:") && !slices.Contains(out, line) {
-				out = append(out, line)
+				// Clone so a kept line doesn't pin the whole, possibly multi-MB, section string.
+				out = append(out, strings.Clone(line))
 			}
 		}
 	}
