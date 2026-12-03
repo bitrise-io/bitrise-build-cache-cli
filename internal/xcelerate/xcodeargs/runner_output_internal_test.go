@@ -269,6 +269,7 @@ func (l *lineLog) lines() []string {
 // recordingLog records the debug and warning lines Run logs from its own goroutine.
 type recordingLog struct {
 	log.Logger
+
 	lines    []string
 	warnings []string
 }

@@ -18,7 +18,7 @@ func TestShellExitCode(t *testing.T) {
 		"kill -TERM $$": 143,
 	} {
 		t.Run(script, func(t *testing.T) {
-			cmd := osexec.CommandContext(t.Context(), "sh", "-c", script)
+			cmd := osexec.CommandContext(t.Context(), "sh", "-c", script) //nolint:gosec // the table's own scripts
 			_ = cmd.Run()
 
 			require.NotNil(t, cmd.ProcessState)

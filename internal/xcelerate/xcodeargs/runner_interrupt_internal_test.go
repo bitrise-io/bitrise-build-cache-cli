@@ -22,7 +22,11 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-const interruptChildEnv = "XCODEARGS_INTERRUPT_CHILD"
+const (
+	interruptChildEnv = "XCODEARGS_INTERRUPT_CHILD"
+	// xcodebuildChild marks a child running as Run's xcodebuild.
+	xcodebuildChild = "xcodebuild"
+)
 
 // The child stops the interrupt handler and then signals itself: with default
 // handling restored it dies from SIGTERM, otherwise the signal is swallowed and
@@ -62,10 +66,10 @@ func TestStartWithInterruptForwarding_FailedStartRestoresDefaultSignalHandling(t
 // Go's own SIGQUIT handler would dump goroutines and exit 2.
 func TestRun_ExitsWith131OnASIGQUITAfterXcodebuildReturns(t *testing.T) {
 	switch os.Getenv(interruptChildEnv) {
-	case "xcodebuild":
+	case xcodebuildChild:
 		os.Exit(0)
 	case "1":
-		t.Setenv(interruptChildEnv, "xcodebuild")
+		t.Setenv(interruptChildEnv, xcodebuildChild)
 		newChildRunner(t, &lineLog{}).Run(context.Background(), []string{"-test.run=^" + t.Name() + "$"})
 		signalSelf(syscall.SIGQUIT)
 	}
@@ -81,11 +85,11 @@ func TestRun_ExitsWith131OnASIGQUITAfterXcodebuildReturns(t *testing.T) {
 // Ignored in-process: Go installs its SIGQUIT handler over one the parent ignored.
 func TestRun_KeepsAnIgnoredSIGQUITIgnoredAfterXcodebuildReturns(t *testing.T) {
 	switch os.Getenv(interruptChildEnv) {
-	case "xcodebuild":
+	case xcodebuildChild:
 		os.Exit(0)
 	case "1":
 		signal.Ignore(syscall.SIGQUIT)
-		t.Setenv(interruptChildEnv, "xcodebuild")
+		t.Setenv(interruptChildEnv, xcodebuildChild)
 		newChildRunner(t, &lineLog{}).Run(context.Background(), []string{"-test.run=^" + t.Name() + "$"})
 		if !signal.Ignored(syscall.SIGQUIT) {
 			os.Exit(4)
@@ -111,13 +115,7 @@ func TestStartWithInterruptForwarding_ForwardsTheSignalToTheCommand(t *testing.T
 		err = cmd.Wait()
 		stop()
 
-		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) {
-			if status, ok := exitErr.Sys().(syscall.WaitStatus); ok && status.Signal() == syscall.SIGTERM {
-				os.Exit(0)
-			}
-		}
-		os.Exit(4)
+		exitZeroIfKilledBy(err, syscall.SIGTERM)
 	}
 
 	require.NoError(t, runInterruptChild(t), "the command must die from the forwarded SIGTERM while the wrapper survives it")
@@ -149,13 +147,7 @@ func TestStartWithInterruptForwarding_ForwardsSIGQUITAfterAnEarlierRun(t *testin
 		err = cmd.Wait()
 		stop()
 
-		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) {
-			if status, ok := exitErr.Sys().(syscall.WaitStatus); ok && status.Signal() == syscall.SIGQUIT {
-				os.Exit(0)
-			}
-		}
-		os.Exit(4)
+		exitZeroIfKilledBy(err, syscall.SIGQUIT)
 	}
 
 	require.NoError(t, runInterruptChild(t), "the command must die from the forwarded SIGQUIT while the wrapper survives it")
@@ -167,7 +159,7 @@ func TestRun_SignalWhileDrainingOutputEndsTheWrapper(t *testing.T) {
 	handoff := os.Getenv(outputHandoffEnv)
 
 	switch os.Getenv(interruptChildEnv) {
-	case "xcodebuild":
+	case xcodebuildChild:
 		holder := exec.CommandContext(context.Background(), "sleep", "30")
 		holder.Stdout = os.Stdout
 		if err := holder.Start(); err != nil {
@@ -177,7 +169,7 @@ func TestRun_SignalWhileDrainingOutputEndsTheWrapper(t *testing.T) {
 		writePIDFile(filepath.Join(handoff, childPIDFile), os.Getpid())
 		os.Exit(0)
 	case "1":
-		t.Setenv(interruptChildEnv, "xcodebuild")
+		t.Setenv(interruptChildEnv, xcodebuildChild)
 		runner := newChildRunner(t, &lineLog{})
 		runner.outputDrainTimeout = 10 * time.Second
 		go func() {
@@ -220,7 +212,7 @@ func TestStartWithInterruptForwarding_KeepsAnInheritedSIGHUPIgnore(t *testing.T)
 		handoff := os.Getenv(outputHandoffEnv)
 		runner := &DefaultRunner{logger: log.NewLogger()}
 		// Single-threaded, so a hangup is acted on before the stand-in can see the file and exit.
-		cmd := exec.CommandContext(context.Background(), "sh", "-c", `for i in $(seq 1000); do [ -e "$0" ] && exit 0; sleep 0.01; done; exit 1`, filepath.Join(handoff, hupSentFile))
+		cmd := exec.CommandContext(context.Background(), "sh", "-c", `for i in $(seq 1000); do [ -e "$0" ] && exit 0; sleep 0.01; done; exit 1`, filepath.Join(handoff, hupSentFile)) //nolint:gosec // fixed script, passed a temp path
 		stop, err := runner.startWithInterruptForwarding(context.Background(), cmd)
 		if err != nil {
 			os.Exit(3)
@@ -258,11 +250,11 @@ func TestStartWithInterruptForwarding_KeepsAnInheritedSIGHUPIgnore(t *testing.T)
 }
 
 func TestRun_ReportsAnXcodebuildKilledBySIGTERMAs143(t *testing.T) {
-	if os.Getenv(interruptChildEnv) == "xcodebuild" {
+	if os.Getenv(interruptChildEnv) == xcodebuildChild {
 		terminateSelf()
 	}
 
-	t.Setenv(interruptChildEnv, "xcodebuild")
+	t.Setenv(interruptChildEnv, xcodebuildChild)
 
 	stats := newChildRunner(t, &lineLog{}).Run(t.Context(), []string{"-test.run=^" + t.Name() + "$"})
 
@@ -275,10 +267,10 @@ func TestRun_ReportsAnXcodebuildKilledBySIGTERMAs143(t *testing.T) {
 // A shell stops a command sequence at a child killed by SIGINT, but not at one exiting 130.
 func TestRunStatsExit_DiesByTheSIGINTThatKilledXcodebuild(t *testing.T) {
 	switch os.Getenv(interruptChildEnv) {
-	case "xcodebuild":
+	case xcodebuildChild:
 		signalSelf(syscall.SIGINT)
 	case "1":
-		t.Setenv(interruptChildEnv, "xcodebuild")
+		t.Setenv(interruptChildEnv, xcodebuildChild)
 		stats := newChildRunner(t, &lineLog{}).Run(context.Background(), []string{"-test.run=^" + t.Name() + "$"})
 		stats.Exit()
 	}
@@ -292,11 +284,11 @@ func TestRunStatsExit_DiesByTheSIGINTThatKilledXcodebuild(t *testing.T) {
 }
 
 func TestRun_ReportsAnXcodebuildExitCodeAsItIs(t *testing.T) {
-	if os.Getenv(interruptChildEnv) == "xcodebuild" {
+	if os.Getenv(interruptChildEnv) == xcodebuildChild {
 		os.Exit(65)
 	}
 
-	t.Setenv(interruptChildEnv, "xcodebuild")
+	t.Setenv(interruptChildEnv, xcodebuildChild)
 	runner := newChildRunner(t, &lineLog{})
 	logs := &recordingLog{Logger: runner.logger}
 	runner.logger = logs
@@ -321,7 +313,7 @@ func TestStartWithInterruptForwarding_DropsLaterSignalsWhileTheCommandRuns(t *te
 		handoff := os.Getenv(outputHandoffEnv)
 		runner := &DefaultRunner{logger: log.NewLogger()}
 		// Waits on a background sleep, so each TERM's trap runs as it lands instead of once at the end.
-		cmd := exec.CommandContext(context.Background(), "sh", "-c", `trap 'echo TERM >> "$0"' TERM; echo ready; until [ -e "$1" ]; do sleep 0.01 & wait $!; done`,
+		cmd := exec.CommandContext(context.Background(), "sh", "-c", `trap 'echo TERM >> "$0"' TERM; echo ready; until [ -e "$1" ]; do sleep 0.01 & wait $!; done`, //nolint:gosec // fixed script, passed temp paths
 			filepath.Join(handoff, termsFile), filepath.Join(handoff, doneFile))
 		ready, err := cmd.StdoutPipe()
 		if err != nil {
@@ -404,6 +396,17 @@ func (b *lockedBuffer) String() string {
 	defer b.mu.Unlock()
 
 	return b.buf.String()
+}
+
+// exitZeroIfKilledBy exits 0 if err reports a death by s, else 4.
+func exitZeroIfKilledBy(err error, s syscall.Signal) {
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) {
+		if status, ok := exitErr.Sys().(syscall.WaitStatus); ok && status.Signal() == s {
+			os.Exit(0)
+		}
+	}
+	os.Exit(4)
 }
 
 // terminateSelf sends this process SIGTERM and exits 0 if it survives.
