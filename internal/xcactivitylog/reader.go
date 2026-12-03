@@ -138,7 +138,7 @@ func metricsFromBody(body []byte, path string, logger log.Logger) Metrics {
 		return okMetrics(h, tot, hash)
 	}
 
-	if logger != nil && a.carriers+a.rejected > 0 {
+	if logger != nil {
 		logger.Debugf("xcactivitylog: no cache metrics (%d attachment(s) with zero counts, %d rejected) at %s", a.carriers, a.rejected, path)
 	}
 

@@ -98,6 +98,18 @@ func TestReadCompilationCacheMetrics_Attachment(t *testing.T) {
 			wantDebug: "note fallback (0 attachment(s) with zero counts, 1 rejected)",
 		},
 		{
+			name:        "nothing to read is unparsed",
+			body:        "random SLF noise",
+			wantOutcome: xcactivitylog.OutcomeUnparsed,
+			wantDebug:   "no cache metrics (0 attachment(s) with zero counts, 0 rejected)",
+		},
+		{
+			name:        "zero-count carrier without note is unparsed",
+			body:        carrier(`{"counters":{"swiftCacheHitz":5}}`),
+			wantOutcome: xcactivitylog.OutcomeUnparsed,
+			wantDebug:   "no cache metrics (1 attachment(s) with zero counts, 0 rejected)",
+		},
+		{
 			name:        "rejected carrier leaves a note of another operation uncompared",
 			body:        carrier(`{"counters":[1]}`) + note + carrier(`{"counters":{"swiftCacheHits":3,"swiftCacheMisses":1}}`),
 			wantOutcome: xcactivitylog.OutcomeOK, wantHits: 3, wantTotal: 4,
