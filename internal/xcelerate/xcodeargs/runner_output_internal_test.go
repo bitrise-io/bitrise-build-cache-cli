@@ -247,6 +247,14 @@ func waitReaped(t *testing.T, pid string) {
 	t.Error("the child was not reaped")
 }
 
+// writePIDFile renames the pid into place, so a reader polling for the file never reads it empty.
+func writePIDFile(path string, pid int) {
+	tmp := path + ".tmp"
+	if os.WriteFile(tmp, []byte(strconv.Itoa(pid)), 0o600) != nil || os.Rename(tmp, path) != nil {
+		os.Exit(3)
+	}
+}
+
 func waitForFile(path string) {
 	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
 		if _, err := os.Stat(path); err == nil {

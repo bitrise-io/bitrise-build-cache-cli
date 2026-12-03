@@ -168,7 +168,7 @@ func TestRun_SignalWhileDrainingOutputEndsTheWrapper(t *testing.T) {
 			os.Exit(3)
 		}
 		_ = os.WriteFile(filepath.Join(handoff, holderPIDFile), []byte(strconv.Itoa(holder.Process.Pid)), 0o600)
-		_ = os.WriteFile(filepath.Join(handoff, childPIDFile), []byte(strconv.Itoa(os.Getpid())), 0o600)
+		writePIDFile(filepath.Join(handoff, childPIDFile), os.Getpid())
 		os.Exit(0)
 	case "1":
 		t.Setenv(interruptChildEnv, "xcodebuild")
@@ -177,7 +177,10 @@ func TestRun_SignalWhileDrainingOutputEndsTheWrapper(t *testing.T) {
 		go func() {
 			pidFile := filepath.Join(handoff, childPIDFile)
 			waitForFile(pidFile)
-			pid, _ := os.ReadFile(pidFile)
+			pid, err := os.ReadFile(pidFile)
+			if _, perr := strconv.Atoi(string(pid)); err != nil || perr != nil {
+				os.Exit(6)
+			}
 			waitReaped(t, string(pid))
 			_ = syscall.Kill(os.Getpid(), syscall.SIGTERM)
 		}()
