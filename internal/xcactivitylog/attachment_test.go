@@ -101,6 +101,7 @@ func TestReadCompilationCacheMetrics_Attachment(t *testing.T) {
 			name:        "malformed JSON without note is unparsed",
 			body:        carrier(`{"counters":[1,2]}`),
 			wantOutcome: xcactivitylog.OutcomeUnparsed,
+			wantDebug:   "no cache metrics (0 attachment(s) with zero counts, 1 rejected)",
 		},
 		{
 			name:        "zero total falls back to note",
