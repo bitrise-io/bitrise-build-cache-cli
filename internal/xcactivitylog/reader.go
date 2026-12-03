@@ -47,7 +47,7 @@ var HitRateRegexp = regexp.MustCompile(`(\d+)\s+hits?\s*/\s*(\d+)\s+cacheable\s+
 // writes into the log body as a plain ASCII substring.
 //
 //nolint:gochecknoglobals // compiled once, read-only
-var buildDescriptionHashRegexp = regexp.MustCompile(`Build description path: .*/XCBuildData/([0-9a-f]{32})\.xcbuilddata`)
+var buildDescriptionHashRegexp = regexp.MustCompile(`Build description path: .*?/XCBuildData/([0-9a-f]{32})\.xcbuilddata`)
 
 const largeLogThresholdBytes = 20 * 1024 * 1024
 
