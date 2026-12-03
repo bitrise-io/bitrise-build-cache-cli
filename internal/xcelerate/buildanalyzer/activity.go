@@ -112,8 +112,7 @@ const createBuildDescriptionDetail = "CreateBuildDescription"
 // consecutive section openers (classRef to IDEActivityLogSection,
 // IDECommandLineBuildLog or IDEActivityLogCommandInvocationSection).
 // Attachments and diagnostics are classRef to OTHER classes; those are not
-// section boundaries and get swallowed into the current buffer, where the
-// longest string still surfaces as commandDetail.
+// section boundaries and get swallowed into the current buffer.
 func parseReport(body []byte) (Report, error) {
 	rd, err := newSLFReader(body)
 	if err != nil {
@@ -322,20 +321,13 @@ func taskFromFields(fields []token) (Task, bool) {
 	started := doubles[0]
 	stopped := doubles[1]
 
-	var commandDetail string
-	for _, s := range strs {
-		if len(s) > len(commandDetail) {
-			commandDetail = s
-		}
-	}
-
 	return Task{
 		Key:       signature,
 		Target:    extractTarget(signature),
 		Tool:      extractTool(signature),
 		StartedAt: absoluteTimeToTime(started),
 		Duration:  durationBetween(started, stopped),
-		Errors:    extractErrors(commandDetail),
+		Errors:    extractErrors(strs),
 		Ran:       true,
 	}, true
 }
@@ -405,24 +397,17 @@ func extractTool(signature string) string {
 	return sig
 }
 
-// extractErrors pulls `error:` lines out of a commandDetail blob. Xcode
-// embeds compiler stderr verbatim in the emittedOutputText field, which the
-// longest-string heuristic collapses into commandDetail.
-func extractErrors(blob string) []string {
-	if blob == "" {
-		return nil
-	}
-
+// extractErrors pulls the distinct `error:` lines out of a section's strings;
+// Xcode separates emitted output lines with `\r`.
+func extractErrors(strs []string) []string {
 	var out []string
-	for line := range strings.SplitSeq(blob, "\n") {
-		line = strings.TrimSpace(line)
-		if strings.Contains(line, "error:") {
-			out = append(out, line)
+	for _, s := range strs {
+		for _, line := range strings.FieldsFunc(s, func(r rune) bool { return r == '\n' || r == '\r' }) {
+			line = strings.TrimSpace(line)
+			if strings.Contains(line, "error:") && !slices.Contains(out, line) {
+				out = append(out, line)
+			}
 		}
-	}
-
-	if len(out) == 0 {
-		return nil
 	}
 
 	return out

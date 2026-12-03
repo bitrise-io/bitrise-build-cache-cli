@@ -127,7 +127,11 @@ func (b *slfBuilder) task(classRef int64, task synthTask) *slfBuilder {
 	b.doubleTok(task.started)
 	b.doubleTok(task.stopped)
 	b.nilTok() // subSections placeholder
-	b.nilTok()
+	if task.text != "" {
+		b.strTok(task.text)
+	} else {
+		b.nilTok()
+	}
 	b.nilTok()
 	b.intTok(0)
 	b.intTok(0)
@@ -168,6 +172,7 @@ type synthTask struct {
 	stopped       float64
 	commandDetail string
 	uuid          string
+	text          string
 	// xcbuildSignature is the raw hex-encoded field; empty writes nil.
 	xcbuildSignature string
 }
@@ -263,7 +268,8 @@ func TestReadReport_Synthesized_Errors(t *testing.T) {
 		signature:     "SwiftCompile Bad.swift (in target 'Foo' from project 'Foo')",
 		started:       base + 1,
 		stopped:       base + 2,
-		commandDetail: "swiftc Bad.swift\nBad.swift:12:5: error: cannot find 'nope' in scope\nerror: compilation failed",
+		commandDetail: "swiftc -module-name Foo -Onone -enable-testing -target arm64-apple-macos14.0 -sdk /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk -I /DD/Build/Products/Debug Bad.swift",
+		text:          "Bad.swift:12:5: error: cannot find 'nope' in scope\r\nerror: compilation failed\rBad.swift:12:5: error: cannot find 'nope' in scope\r",
 		uuid:          "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE",
 	}})
 	path := writeSynthLog(t, "fail.xcactivitylog", body)
@@ -272,7 +278,10 @@ func TestReadReport_Synthesized_Errors(t *testing.T) {
 	require.NoError(t, err)
 
 	require.Len(t, report.Tasks, 1)
-	assert.Len(t, report.Tasks[0].Errors, 2, "every `error:` line becomes an Errors entry")
+	assert.Equal(t, []string{
+		"Bad.swift:12:5: error: cannot find 'nope' in scope",
+		"error: compilation failed",
+	}, report.Tasks[0].Errors, "the output's `error:` lines, deduped, even when the command line is longer")
 }
 
 // buildSynthLogMultiSection writes a gzipped SLF payload of consecutive
