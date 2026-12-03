@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -206,12 +207,22 @@ func (runner *DefaultRunner) newLineWriter(terminal io.Writer, mu *sync.Mutex, c
 func (runner *DefaultRunner) startWithInterruptForwarding(ctx context.Context, cmd *exec.Cmd) (func(), error) {
 	// Trapped before Start: a signal between Start and Notify would kill the wrapper and could orphan xcodebuild.
 	sig := make(chan os.Signal, 1)
-	if sigs := trappableSignals(); len(sigs) > 0 {
+	sigs := trappableSignals()
+	if len(sigs) > 0 {
 		signal.Notify(sig, sigs...)
+	}
+	signal.Stop(postRunQuit)
+
+	// Each hand-over overlaps, so a SIGQUIT never reaches Go's own handler.
+	restore := func() {
+		if slices.Contains(sigs, os.Signal(syscall.SIGQUIT)) {
+			exitOnPostRunQuit()
+		}
+		signal.Stop(sig)
 	}
 
 	if err := cmd.Start(); err != nil {
-		signal.Stop(sig)
+		restore()
 
 		return nil, err //nolint:wrapcheck // reported as xcodebuild's own launch error
 	}
@@ -225,7 +236,7 @@ func (runner *DefaultRunner) startWithInterruptForwarding(ctx context.Context, c
 	}()
 
 	return func() {
-		signal.Stop(sig)
+		restore()
 		cancelForward()
 		<-done
 	}, nil
@@ -288,6 +299,23 @@ func reraise(s syscall.Signal) {
 	}
 
 	_ = syscall.Kill(os.Getpid(), s)
+}
+
+//nolint:gochecknoglobals
+var (
+	postRunQuit     = make(chan os.Signal, 1)
+	postRunQuitOnce sync.Once
+)
+
+// exitOnPostRunQuit ends the wrapper by 131 on a SIGQUIT outside a run, which Go's own handler would turn into a dump and exit 2.
+func exitOnPostRunQuit() {
+	postRunQuitOnce.Do(func() {
+		go func() {
+			<-postRunQuit
+			reraise(syscall.SIGQUIT)
+		}()
+	})
+	signal.Notify(postRunQuit, syscall.SIGQUIT)
 }
 
 // nextSignal prefers a pending signal over cancellation, so one caught while stop runs still ends the wrapper.

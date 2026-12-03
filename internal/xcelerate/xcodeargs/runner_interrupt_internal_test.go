@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"strconv"
 	"syscall"
@@ -56,6 +57,44 @@ func TestStartWithInterruptForwarding_FailedStartRestoresDefaultSignalHandling(t
 	requireKilledBySIGTERM(t, runInterruptChild(t))
 }
 
+// Go's own SIGQUIT handler would dump goroutines and exit 2.
+func TestRun_ExitsWith131OnASIGQUITAfterXcodebuildReturns(t *testing.T) {
+	switch os.Getenv(interruptChildEnv) {
+	case "xcodebuild":
+		os.Exit(0)
+	case "1":
+		t.Setenv(interruptChildEnv, "xcodebuild")
+		newChildRunner(&lineLog{}).Run(context.Background(), []string{"-test.run=^" + t.Name() + "$"})
+		signalSelf(syscall.SIGQUIT)
+	}
+
+	var exitErr *exec.ExitError
+	require.ErrorAs(t, runInterruptChild(t), &exitErr, "the child must not survive the SIGQUIT")
+	status, ok := exitErr.Sys().(syscall.WaitStatus)
+	require.True(t, ok)
+	require.True(t, status.Exited(), "the child must exit, not die by a signal")
+	assert.Equal(t, 131, status.ExitStatus())
+}
+
+// Ignored in-process: Go installs its SIGQUIT handler over one the parent ignored.
+func TestRun_KeepsAnIgnoredSIGQUITIgnoredAfterXcodebuildReturns(t *testing.T) {
+	switch os.Getenv(interruptChildEnv) {
+	case "xcodebuild":
+		os.Exit(0)
+	case "1":
+		signal.Ignore(syscall.SIGQUIT)
+		t.Setenv(interruptChildEnv, "xcodebuild")
+		newChildRunner(&lineLog{}).Run(context.Background(), []string{"-test.run=^" + t.Name() + "$"})
+		if !signal.Ignored(syscall.SIGQUIT) {
+			os.Exit(4)
+		}
+		_ = syscall.Kill(os.Getpid(), syscall.SIGQUIT)
+		os.Exit(0)
+	}
+
+	require.NoError(t, runInterruptChild(t), "the wrapper must keep ignoring SIGQUIT after the run")
+}
+
 // The child signals itself while forwarding, so a broken trap kills the child, not the test binary.
 func TestStartWithInterruptForwarding_ForwardsTheSignalToTheCommand(t *testing.T) {
 	if os.Getenv(interruptChildEnv) == "1" {
@@ -80,6 +119,40 @@ func TestStartWithInterruptForwarding_ForwardsTheSignalToTheCommand(t *testing.T
 	}
 
 	require.NoError(t, runInterruptChild(t), "the command must die from the forwarded SIGTERM while the wrapper survives it")
+}
+
+// An earlier run's post-run SIGQUIT exit must not outlive the next start.
+func TestStartWithInterruptForwarding_ForwardsSIGQUITAfterAnEarlierRun(t *testing.T) {
+	if os.Getenv(interruptChildEnv) == "1" {
+		runner := &DefaultRunner{logger: log.NewLogger()}
+		earlier := exec.CommandContext(context.Background(), "true")
+		stop, err := runner.startWithInterruptForwarding(context.Background(), earlier)
+		if err != nil {
+			os.Exit(3)
+		}
+		_ = earlier.Wait()
+		stop()
+
+		cmd := exec.CommandContext(context.Background(), "sleep", "30")
+		stop, err = runner.startWithInterruptForwarding(context.Background(), cmd)
+		if err != nil {
+			os.Exit(3)
+		}
+
+		_ = syscall.Kill(os.Getpid(), syscall.SIGQUIT)
+		err = cmd.Wait()
+		stop()
+
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			if status, ok := exitErr.Sys().(syscall.WaitStatus); ok && status.Signal() == syscall.SIGQUIT {
+				os.Exit(0)
+			}
+		}
+		os.Exit(4)
+	}
+
+	require.NoError(t, runInterruptChild(t), "the command must die from the forwarded SIGQUIT while the wrapper survives it")
 }
 
 // A signal that lands after xcodebuild is reaped, while a descendant holds its output open, ends the wrapper.
@@ -233,7 +306,12 @@ func runInterruptChild(t *testing.T) error {
 
 // terminateSelf sends this process SIGTERM and exits 0 if it survives.
 func terminateSelf() {
-	_ = syscall.Kill(os.Getpid(), syscall.SIGTERM)
+	signalSelf(syscall.SIGTERM)
+}
+
+// signalSelf sends this process s and exits 0 if it survives.
+func signalSelf(s syscall.Signal) {
+	_ = syscall.Kill(os.Getpid(), s)
 	time.Sleep(5 * time.Second)
 	os.Exit(0)
 }
