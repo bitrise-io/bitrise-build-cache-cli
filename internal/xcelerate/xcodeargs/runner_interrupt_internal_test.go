@@ -12,6 +12,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strconv"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -374,8 +375,8 @@ func runInterruptChild(t *testing.T) error {
 func captureOutput(t *testing.T, cmd *exec.Cmd) {
 	t.Helper()
 
-	var out bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &out, &out
+	out := &lockedBuffer{}
+	cmd.Stdout, cmd.Stderr = out, out
 	// A descendant left holding the output must not hang the test.
 	cmd.WaitDelay = time.Second
 	t.Cleanup(func() {
@@ -383,6 +384,26 @@ func captureOutput(t *testing.T, cmd *exec.Cmd) {
 			t.Logf("child output:\n%s", out.String())
 		}
 	})
+}
+
+// lockedBuffer lets a test that failed before Wait read output exec may still be copying.
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	return b.buf.Write(p) //nolint:wrapcheck // bytes.Buffer
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	return b.buf.String()
 }
 
 // terminateSelf sends this process SIGTERM and exits 0 if it survives.
