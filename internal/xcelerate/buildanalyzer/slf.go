@@ -163,7 +163,7 @@ func (r *slfReader) readSentinel(start int, sentinel byte) (token, error) {
 }
 
 func (r *slfReader) consumePayload(kind tokenKind, n int64) (token, error) {
-	if n < 0 || r.pos+int(n) > len(r.body) {
+	if n < 0 || n > int64(len(r.body)-r.pos) {
 		return token{}, fmt.Errorf("slf: payload length %d out of bounds at %d", n, r.pos)
 	}
 
