@@ -64,7 +64,7 @@ func TestRun_ExitsWith131OnASIGQUITAfterXcodebuildReturns(t *testing.T) {
 		os.Exit(0)
 	case "1":
 		t.Setenv(interruptChildEnv, "xcodebuild")
-		newChildRunner(&lineLog{}).Run(context.Background(), []string{"-test.run=^" + t.Name() + "$"})
+		newChildRunner(t, &lineLog{}).Run(context.Background(), []string{"-test.run=^" + t.Name() + "$"})
 		signalSelf(syscall.SIGQUIT)
 	}
 
@@ -84,7 +84,7 @@ func TestRun_KeepsAnIgnoredSIGQUITIgnoredAfterXcodebuildReturns(t *testing.T) {
 	case "1":
 		signal.Ignore(syscall.SIGQUIT)
 		t.Setenv(interruptChildEnv, "xcodebuild")
-		newChildRunner(&lineLog{}).Run(context.Background(), []string{"-test.run=^" + t.Name() + "$"})
+		newChildRunner(t, &lineLog{}).Run(context.Background(), []string{"-test.run=^" + t.Name() + "$"})
 		if !signal.Ignored(syscall.SIGQUIT) {
 			os.Exit(4)
 		}
@@ -172,7 +172,7 @@ func TestRun_SignalWhileDrainingOutputEndsTheWrapper(t *testing.T) {
 		os.Exit(0)
 	case "1":
 		t.Setenv(interruptChildEnv, "xcodebuild")
-		runner := newChildRunner(&lineLog{})
+		runner := newChildRunner(t, &lineLog{})
 		runner.outputDrainTimeout = 10 * time.Second
 		go func() {
 			pidFile := filepath.Join(handoff, childPIDFile)
@@ -257,7 +257,7 @@ func TestRun_ReportsAnXcodebuildKilledBySIGTERMAs143(t *testing.T) {
 
 	t.Setenv(interruptChildEnv, "xcodebuild")
 
-	stats := newChildRunner(&lineLog{}).Run(t.Context(), []string{"-test.run=^" + t.Name() + "$"})
+	stats := newChildRunner(t, &lineLog{}).Run(t.Context(), []string{"-test.run=^" + t.Name() + "$"})
 
 	require.Error(t, stats.Error)
 	assert.False(t, stats.Success)
@@ -271,7 +271,7 @@ func TestRun_ReportsAnXcodebuildExitCodeAsItIs(t *testing.T) {
 
 	t.Setenv(interruptChildEnv, "xcodebuild")
 
-	stats := newChildRunner(&lineLog{}).Run(t.Context(), []string{"-test.run=^" + t.Name() + "$"})
+	stats := newChildRunner(t, &lineLog{}).Run(t.Context(), []string{"-test.run=^" + t.Name() + "$"})
 
 	require.Error(t, stats.Error)
 	assert.False(t, stats.Success)

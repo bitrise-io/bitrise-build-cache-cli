@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -63,7 +64,7 @@ func TestRun_ReadsAllOutputOfAnExitedCommand(t *testing.T) {
 		waitReaped(t, string(pid))
 	}}
 
-	stats := newChildRunner(logFile).Run(t.Context(), []string{"-test.run=^" + t.Name() + "$"})
+	stats := newChildRunner(t, logFile).Run(t.Context(), []string{"-test.run=^" + t.Name() + "$"})
 
 	require.NoError(t, stats.Error)
 	want := make([]string, 0, outputLines+1)
@@ -105,7 +106,7 @@ func TestRun_ReturnsWhenADescendantHoldsTheOutputOpen(t *testing.T) {
 			assert.NoError(t, os.WriteFile(filepath.Join(handoff, lastLineLoggedFile), nil, 0o600))
 		}
 	}}
-	runner := newChildRunner(logFile)
+	runner := newChildRunner(t, logFile)
 	runner.outputDrainTimeout = 500 * time.Millisecond
 	debug := &debugLog{Logger: runner.logger}
 	runner.logger = debug
@@ -176,7 +177,11 @@ func TestLineWriter_EmitsAnUnterminatedLineOnceItReachesMaxLineSize(t *testing.T
 }
 
 // newChildRunner runs this test binary as xcodebuild.
-func newChildRunner(logFile *lineLog) *DefaultRunner {
+func newChildRunner(t *testing.T, logFile *lineLog) *DefaultRunner {
+	t.Helper()
+	// Run leaves the post-run SIGQUIT exit armed, which would cost a hung test binary its SIGQUIT dump.
+	t.Cleanup(func() { signal.Stop(postRunQuit) })
+
 	return &DefaultRunner{
 		logger:  log.NewLogger(),
 		config:  xcelerate.Config{OriginalXcodebuildPath: os.Args[0]},
