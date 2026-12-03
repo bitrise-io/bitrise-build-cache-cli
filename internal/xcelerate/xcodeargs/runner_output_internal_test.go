@@ -97,8 +97,10 @@ func TestRun_ReturnsWhenADescendantHoldsTheOutputOpen(t *testing.T) {
 	t.Setenv(outputHandoffEnv, handoff)
 	// A race-enabled child otherwise sleeps 1s between its last line and its exit.
 	t.Setenv("GORACE", "atexit_sleep_ms=0")
+	var lastLineLogged time.Time
 	logFile := &lineLog{onLine: func(line string) {
 		if line == hitRateLine {
+			lastLineLogged = time.Now()
 			assert.NoError(t, os.WriteFile(filepath.Join(handoff, lastLineLoggedFile), nil, 0o600))
 		}
 	}}
@@ -124,6 +126,8 @@ func TestRun_ReturnsWhenADescendantHoldsTheOutputOpen(t *testing.T) {
 	assert.True(t, stats.Success)
 	assert.Equal(t, int64(7), stats.CacheStats.Hits)
 	assert.GreaterOrEqual(t, debug.waitAfterLastOutput(t), runner.outputDrainTimeout)
+	assert.LessOrEqual(t, time.Duration(stats.DurationMS)*time.Millisecond, elapsed-runner.outputDrainTimeout, "the duration must leave out the output drain")
+	assert.GreaterOrEqual(t, stats.DurationMS, lastLineLogged.Sub(stats.StartTime).Milliseconds(), "the duration must not end before xcodebuild exits")
 }
 
 func TestLineWriter_SplitsWritesIntoLines(t *testing.T) {

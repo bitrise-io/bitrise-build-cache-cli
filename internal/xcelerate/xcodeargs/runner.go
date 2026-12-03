@@ -102,24 +102,26 @@ func (runner *DefaultRunner) Run(ctx context.Context, args []string) RunStats {
 	innerCmd.Stderr = stderr
 	innerCmd.WaitDelay = cmp.Or(runner.outputDrainTimeout, defaultOutputDrainTimeout)
 
+	var waited time.Time
 	stopInterrupt, err := runner.startWithInterruptForwarding(ctx, innerCmd)
 	if err == nil {
 		err = innerCmd.Wait()
-		waited := time.Now()
+		waited = time.Now()
 		stopInterrupt()
 		runner.logWaitAfterLastOutput(waited, stdout, stderr)
 	}
 	stdout.flush()
 	stderr.flush()
 
+	ended := time.Now()
 	if errors.Is(err, exec.ErrWaitDelay) {
 		runner.logger.Warnf("xcodebuild output still open %s after it exited; the rest was dropped", innerCmd.WaitDelay)
+		// Wait starts the WaitDelay timer once xcodebuild has exited.
+		ended = waited.Add(-innerCmd.WaitDelay)
 		err = nil
 	}
 
-	duration := time.Since(runStats.StartTime)
-
-	runStats.DurationMS = duration.Milliseconds()
+	runStats.DurationMS = ended.Sub(runStats.StartTime).Milliseconds()
 	if err != nil {
 		runStats.Error = err
 		runStats.Success = false
