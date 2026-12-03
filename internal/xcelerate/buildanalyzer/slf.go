@@ -151,11 +151,7 @@ func (r *slfReader) readSentinel(start int, sentinel byte) (token, error) {
 	case '*':
 		return r.consumePayload(tokenJSONAttachment, n)
 	case '^':
-		if len(numStr) == 16 {
-			return decodeDouble(numStr, start)
-		}
-
-		return token{kind: tokenNil}, nil
+		return decodeDouble(numStr, start)
 	default:
 		return token{}, fmt.Errorf("slf: unknown sentinel %q at %d (numeric %q)", sentinel, start, numStr)
 	}

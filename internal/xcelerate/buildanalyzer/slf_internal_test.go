@@ -32,6 +32,18 @@ func TestSLFReader_DoubleWithDecimalDigitsOnly(t *testing.T) {
 	}
 }
 
+func TestSLFReader_DoubleWithDecimalDigitsOnly_WrongLength(t *testing.T) {
+	for _, literal := range []string{"^", "123^", "00000000000000000^"} {
+		t.Run(literal, func(t *testing.T) {
+			r, err := newSLFReader([]byte(slfMagic + literal))
+			require.NoError(t, err)
+
+			_, err = r.next()
+			assert.ErrorContains(t, err, "wrong length")
+		})
+	}
+}
+
 func TestSLFReader_PayloadLengthPastEnd(t *testing.T) {
 	for _, header := range []string{`9223372036854775807"`, `18446744073709551615"`, `5"abc`} {
 		t.Run(header, func(t *testing.T) {
