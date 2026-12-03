@@ -98,6 +98,13 @@ func TestReadCompilationCacheMetrics_Attachment(t *testing.T) {
 			wantDebug: "note fallback (0 attachment(s) with zero counts, 1 rejected)",
 		},
 		{
+			name:        "rejected carrier leaves a note of another operation uncompared",
+			body:        carrier(`{"counters":[1]}`) + note + carrier(`{"counters":{"swiftCacheHits":3,"swiftCacheMisses":1}}`),
+			wantOutcome: xcactivitylog.OutcomeOK, wantHits: 3, wantTotal: 4,
+			wantDebug: "from 1 BuildOperationMetrics attachment(s), 1 rejected",
+			noDebug:   "disagrees",
+		},
+		{
 			name:        "malformed JSON without note is unparsed",
 			body:        carrier(`{"counters":[1,2]}`),
 			wantOutcome: xcactivitylog.OutcomeUnparsed,

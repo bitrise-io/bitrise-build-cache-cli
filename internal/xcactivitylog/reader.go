@@ -148,8 +148,8 @@ func metricsFromBody(body []byte, path string, logger log.Logger) Metrics {
 func debugAttachmentSource(logger log.Logger, a attachmentSum, body []byte, path string) {
 	logger.Debugf("xcactivitylog: cache metrics from %d BuildOperationMetrics attachment(s), %d rejected, at %s", a.carriers, a.rejected, path)
 
-	// Notes are per operation, so only a single-carrier sum has one note to match.
-	if a.carriers != 1 {
+	// Notes are per operation, so only a lone, unrejected carrier has one note to match.
+	if a.carriers != 1 || a.rejected != 0 {
 		return
 	}
 
