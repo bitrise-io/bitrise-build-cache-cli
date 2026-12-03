@@ -19,7 +19,7 @@ type HitStats struct {
 //  2. KV   — proxy KV GETs (overlays blob; KV is cache-key decisions, not blob
 //     fetches those decisions cause, so it reflects the user signal more
 //     faithfully)
-//  3. xcactivitylog's CompilationCacheMetrics — Xcode's own log-parsed number,
+//  3. xcactivitylog's cacheable-task counts — Xcode's own log-parsed number,
 //     the only signal that survives when the proxy observes zero CAS traffic
 //     (warm local cache). Overlays KV because Xcode counts cacheable tasks,
 //     not cache requests.

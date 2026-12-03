@@ -35,10 +35,7 @@ const (
 	OutcomeReadError
 )
 
-// HitRateRegexp matches the CompilationCacheMetrics line in both its stdout
-// diagnostic form (`note: N hits / M cacheable tasks`) and its bare SLF
-// payload form inside an .xcactivitylog; the trailing `(NN%)` suffix only
-// appears in the SLF form, so it is optional.
+// HitRateRegexp matches the `N hits / M cacheable tasks` note on stdout and in the log body; `(NN%)` is optional in both.
 //
 //nolint:gochecknoglobals // compiled once, read-only
 var HitRateRegexp = regexp.MustCompile(`(\d+)\s+hits?\s*/\s*(\d+)\s+cacheable\s+tasks?(?:\s*\(\s*\d+%\s*\))?`)
@@ -60,7 +57,7 @@ type Metrics struct {
 	// identifier Xcode prints in the log body. Best-effort; absence does NOT
 	// demote OutcomeOK.
 	BuildDescriptionHash string
-	// Cancel does not need CompilationCacheMetrics: an Unparsed log can still carry it.
+	// Cancel does not need cacheable-task counts: an Unparsed log can still carry it.
 	Cancel CancelState
 }
 
