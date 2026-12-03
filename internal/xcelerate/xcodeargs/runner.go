@@ -295,13 +295,10 @@ func (runner *DefaultRunner) forwardSignals(ctx context.Context, process *os.Pro
 	}
 }
 
-// reraise ends the wrapper by s; Go's own SIGQUIT handler would dump goroutines and exit 2 instead.
+// reraise ends the wrapper by s, or with a shell's 128+s where it cannot die by s.
 func reraise(s syscall.Signal) {
-	if s == syscall.SIGQUIT {
-		os.Exit(128 + int(s))
-	}
-
-	_ = syscall.Kill(os.Getpid(), s)
+	execpkg.DieBy(s)
+	os.Exit(128 + int(s))
 }
 
 //nolint:gochecknoglobals
