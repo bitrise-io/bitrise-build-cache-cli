@@ -80,25 +80,15 @@ func (b *slfBuilder) doubleTok(f float64) *slfBuilder {
 
 func (b *slfBuilder) bytes() []byte { return b.buf.Bytes() }
 
-// buildSynthLog writes a gzipped SLF payload with one top-level section and
-// numTasks command invocation sections. tasks[i].started/stopped are in CF
-// absolute-time seconds.
+// buildSynthLog writes a gzipped SLF payload of one top-level section with
+// tasks as its subsections; times are CF absolute-time seconds.
 func buildSynthLog(t *testing.T, buildTitle string, buildStart, buildStop float64, tasks []synthTask) []byte {
 	t.Helper()
 
 	b := &slfBuilder{}
-	b.magic()
-	// logFormatVersion
-	b.intTok(13)
-
-	// Top-level IDEActivityLogSection — field layout mirrors the live Xcode
-	// log: sectionType, domainType, title, signature, timeStartedRecording,
-	// timeStoppedRecording. The reader only needs the first 6 fields.
+	b.magic().intTok(13)                    // logFormatVersion
 	b.classNameTok("IDEActivityLogSection") // pool[1]
-	b.section(1, buildTitle, buildStart, buildStop)
-
-	// Command invocation sections follow inside the top-level's subSections.
-	b.listHeader(int64(len(tasks)))
+	b.section(1, buildTitle, buildStart, buildStop).listHeader(int64(len(tasks)))
 	b.classNameTok("IDEActivityLogCommandInvocationSection") // pool[2]
 
 	for _, task := range tasks {
@@ -109,6 +99,7 @@ func buildSynthLog(t *testing.T, buildTitle string, buildStart, buildStop float6
 	return gzipBody(t, b.bytes())
 }
 
+// section writes the fields ahead of a section's subsections.
 func (b *slfBuilder) section(classRef int64, title string, started, stopped float64) *slfBuilder {
 	b.classRefTok(classRef)
 	b.intTok(0)
