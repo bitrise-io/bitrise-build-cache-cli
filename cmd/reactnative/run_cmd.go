@@ -36,10 +36,10 @@ the command to skip them for one run, or set ` + doctorpkg.EnvSkipDoctor + ` to 
 		// fired inside Runner.Run by this point, so it's safe to terminate
 		// the process. A non-zero child exit is not a wrapper error — the
 		// child already wrote its own output — so we skip cobra's error path
-		// and exit directly with the child's status.
+		// and end as the child ended.
 		var exitErr *exec.ExitError
 		if errors.As(err, &exitErr) {
-			os.Exit(exitCode)
+			exitAsChild(exitErr.ProcessState, exitCode)
 		}
 
 		if err != nil {
@@ -56,6 +56,12 @@ the command to skip them for one run, or set ` + doctorpkg.EnvSkipDoctor + ` to 
 
 func init() {
 	reactNativeCmd.AddCommand(runCmd)
+}
+
+// exitAsChild ends the wrapper as the child ended, so a signal that killed the child alone ends the wrapper by it too.
+func exitAsChild(state *os.ProcessState, code int) {
+	execpkg.DieBy(execpkg.TermSignal(state))
+	os.Exit(code)
 }
 
 func defaultExecFn(environ []string, name string, cmdArgs ...string) (int, error) {
