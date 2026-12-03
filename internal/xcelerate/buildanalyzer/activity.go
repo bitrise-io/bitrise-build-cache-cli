@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 
@@ -43,27 +42,25 @@ func ReadReport(path string) (Report, error) {
 }
 
 // MostRecentActivityLog walks DerivedData/Logs/Build/*.xcactivitylog under
-// derivedData and returns the newest by mtime. Empty string + no error when
-// the directory holds no such file (callers decide whether that's fatal).
+// derivedData and returns the newest by mtime, the first by name on a tie.
+// Empty string + no error when the directory holds no such file (callers
+// decide whether that's fatal).
 func MostRecentActivityLog(derivedData string) (string, error) {
 	dir := paths.XcodeBuildLogsDir(derivedData)
 
+	// ReadDir sorts by name, so keeping only a strictly newer entry breaks ties by name.
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return "", fmt.Errorf("read %s: %w", dir, err)
 	}
 
-	type candidate struct {
-		path  string
-		mtime time.Time
-	}
+	var (
+		newest      string
+		newestMtime time.Time
+	)
 
-	cands := make([]candidate, 0, len(entries))
 	for _, e := range entries {
-		if e.IsDir() {
-			continue
-		}
-		if !strings.HasSuffix(e.Name(), ".xcactivitylog") {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".xcactivitylog") {
 			continue
 		}
 
@@ -72,16 +69,12 @@ func MostRecentActivityLog(derivedData string) (string, error) {
 			continue
 		}
 
-		cands = append(cands, candidate{path: filepath.Join(dir, e.Name()), mtime: info.ModTime()})
+		if newest == "" || info.ModTime().After(newestMtime) {
+			newest, newestMtime = filepath.Join(dir, e.Name()), info.ModTime()
+		}
 	}
 
-	if len(cands) == 0 {
-		return "", nil
-	}
-
-	sort.Slice(cands, func(i, j int) bool { return cands[i].mtime.After(cands[j].mtime) })
-
-	return cands[0].path, nil
+	return newest, nil
 }
 
 // Private — SLF parse

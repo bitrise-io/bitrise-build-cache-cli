@@ -11,6 +11,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -581,22 +582,51 @@ func TestReadReport_TruncatedGzip(t *testing.T) {
 	require.ErrorContains(t, err, "read xcactivitylog body")
 }
 
-func TestMostRecentActivityLog_PicksNewest(t *testing.T) {
-	dir := t.TempDir()
+// writeLogsBuildEntry creates name under dir's Logs/Build with the given mtime;
+// a trailing slash makes a directory.
+func writeLogsBuildEntry(t *testing.T, dir, name string, mtime time.Time) string {
+	t.Helper()
+
 	logsBuild := filepath.Join(dir, "Logs", "Build")
 	require.NoError(t, os.MkdirAll(logsBuild, 0o755))
 
-	older := filepath.Join(logsBuild, "older.xcactivitylog")
-	newer := filepath.Join(logsBuild, "newer.xcactivitylog")
+	path := filepath.Join(logsBuild, name)
+	if strings.HasSuffix(name, "/") {
+		require.NoError(t, os.Mkdir(path, 0o755))
+	} else {
+		require.NoError(t, os.WriteFile(path, []byte("x"), 0o644))
+	}
+	require.NoError(t, os.Chtimes(path, mtime, mtime))
 
-	require.NoError(t, os.WriteFile(older, []byte("x"), 0o644))
-	// Second write uses time.Now, so we ensure strictly ascending mtime.
-	time.Sleep(10 * time.Millisecond)
-	require.NoError(t, os.WriteFile(newer, []byte("x"), 0o644))
+	return path
+}
+
+func TestMostRecentActivityLog_PicksNewest(t *testing.T) {
+	dir := t.TempDir()
+	base := time.Date(2026, 11, 27, 10, 0, 0, 0, time.UTC)
+
+	writeLogsBuildEntry(t, dir, "a-older.xcactivitylog", base)
+	newer := writeLogsBuildEntry(t, dir, "b-newer.xcactivitylog", base.Add(time.Minute))
+	writeLogsBuildEntry(t, dir, "c-oldest.xcactivitylog", base.Add(-time.Minute))
+	writeLogsBuildEntry(t, dir, "LogStoreManifest.plist", base.Add(2*time.Minute))
+	writeLogsBuildEntry(t, dir, "dir.xcactivitylog/", base.Add(3*time.Minute))
 
 	path, err := buildanalyzer.MostRecentActivityLog(dir)
 	require.NoError(t, err)
 	assert.Equal(t, newer, path)
+}
+
+func TestMostRecentActivityLog_TieKeepsFirstByName(t *testing.T) {
+	dir := t.TempDir()
+	mtime := time.Date(2026, 11, 27, 10, 0, 0, 0, time.UTC)
+
+	writeLogsBuildEntry(t, dir, "B.xcactivitylog", mtime)
+	first := writeLogsBuildEntry(t, dir, "A.xcactivitylog", mtime)
+	writeLogsBuildEntry(t, dir, "C.xcactivitylog", mtime)
+
+	path, err := buildanalyzer.MostRecentActivityLog(dir)
+	require.NoError(t, err)
+	assert.Equal(t, first, path)
 }
 
 func TestMostRecentActivityLog_NoMatch(t *testing.T) {
