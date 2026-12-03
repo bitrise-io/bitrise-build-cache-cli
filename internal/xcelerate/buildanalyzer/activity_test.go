@@ -278,7 +278,7 @@ func TestReadReport_Synthesized_Errors(t *testing.T) {
 		started:       base + 1,
 		stopped:       base + 2,
 		commandDetail: "swiftc -module-name Foo -Onone -enable-testing -target arm64-apple-macos14.0 -sdk /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk -I /DD/Build/Products/Debug Bad.swift",
-		text:          "Bad.swift:12:5: error: cannot find 'nope' in scope\r\nerror: compilation failed\rBad.swift:12:5: error: cannot find 'nope' in scope\r",
+		text:          "Bad.swift:12:5: error: cannot find 'nope' in scope\rBad.swift:13:1: warning: unused\nerror: compilation failed\nBad.swift:12:5: error: cannot find 'nope' in scope\n",
 		uuid:          "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE",
 	}})
 	path := writeSynthLog(t, "fail.xcactivitylog", body)
@@ -291,6 +291,40 @@ func TestReadReport_Synthesized_Errors(t *testing.T) {
 		"Bad.swift:12:5: error: cannot find 'nope' in scope",
 		"error: compilation failed",
 	}, report.Tasks[0].Errors, "the output's `error:` lines, deduped, even when the command line is longer")
+}
+
+func TestReadReport_Synthesized_Errors_ParentTextLandsInLastChild(t *testing.T) {
+	const base = 812533954.0
+
+	body := buildSynthLog(t, "Build Foo", base, base+5, []synthTask{{
+		title:         "Link Foo",
+		signature:     "Ld /Foo.app/Foo normal (in target 'Foo' from project 'Foo')",
+		started:       base + 1,
+		stopped:       base + 3,
+		commandDetail: "clang -o Foo",
+		text:          "clang: error: linker command failed with exit code 1\n",
+		uuid:          "11111111-1111-1111-1111-111111111111",
+		children: []synthTask{{
+			title:         "Write file list",
+			signature:     "WriteAuxiliaryFile /Foo.LinkFileList (in target 'Foo' from project 'Foo')",
+			started:       base + 1,
+			stopped:       base + 2,
+			commandDetail: "WriteAuxiliaryFile /Foo.LinkFileList",
+			text:          "error: cannot write /Foo.LinkFileList\n",
+			uuid:          "22222222-2222-2222-2222-222222222222",
+		}},
+	}})
+	path := writeSynthLog(t, "nested-fail.xcactivitylog", body)
+
+	report, err := buildanalyzer.ReadReport(path)
+	require.NoError(t, err)
+
+	require.Len(t, report.Tasks, 2)
+	assert.Empty(t, report.Tasks[0].Errors)
+	assert.Equal(t, []string{
+		"error: cannot write /Foo.LinkFileList",
+		"clang: error: linker command failed with exit code 1",
+	}, report.Tasks[1].Errors)
 }
 
 // buildSynthLogMultiSection writes a gzipped SLF payload of consecutive
