@@ -98,11 +98,13 @@ func buildSynthLog(t *testing.T, buildTitle string, buildStart, buildStop float6
 	b.section(1, buildTitle, buildStart, buildStop)
 
 	// Command invocation sections follow inside the top-level's subSections.
+	b.listHeader(int64(len(tasks)))
 	b.classNameTok("IDEActivityLogCommandInvocationSection") // pool[2]
 
 	for _, task := range tasks {
 		b.task(2, task)
 	}
+	b.sectionTail(synthTask{})
 
 	return gzipBody(t, b.bytes())
 }
@@ -135,11 +137,13 @@ func (b *slfBuilder) task(classRef int64, task synthTask) *slfBuilder {
 	} else {
 		b.nilTok()
 	}
-	if task.text != "" {
-		b.strTok(task.text)
-	} else {
-		b.nilTok()
-	}
+
+	return b.sectionTail(task)
+}
+
+// sectionTail writes the fields a section carries after its subsections.
+func (b *slfBuilder) sectionTail(task synthTask) *slfBuilder {
+	b.optStrTok(task.text)
 	b.nilTok()
 	b.intTok(0)
 	b.intTok(0)
@@ -147,18 +151,22 @@ func (b *slfBuilder) task(classRef int64, task synthTask) *slfBuilder {
 	b.intTok(0)
 	b.nilTok()
 	b.nilTok()
-	b.strTok(task.commandDetail)
-	b.strTok(task.uuid)
+	b.optStrTok(task.commandDetail)
+	b.optStrTok(task.uuid)
 	b.nilTok()
-	if task.xcbuildSignature != "" {
-		b.strTok(task.xcbuildSignature)
-	} else {
-		b.nilTok()
-	}
+	b.optStrTok(task.xcbuildSignature)
 	b.listHeader(0)
 	b.intTok(0)
 
 	return b
+}
+
+func (b *slfBuilder) optStrTok(s string) *slfBuilder {
+	if s == "" {
+		return b.nilTok()
+	}
+
+	return b.strTok(s)
 }
 
 func gzipBody(t *testing.T, body []byte) []byte {
@@ -294,10 +302,10 @@ func TestReadReport_Synthesized_Errors(t *testing.T) {
 	}, report.Tasks[0].Errors, "the output's `error:` lines, deduped, even when the command line is longer")
 }
 
-func TestReadReport_Synthesized_Errors_ParentTextLandsInLastChild(t *testing.T) {
+func TestReadReport_Synthesized_Errors_TrailingTextLandsInLastOpenedSection(t *testing.T) {
 	const base = 812533954.0
 
-	body := buildSynthLog(t, "Build Foo", base, base+5, []synthTask{{
+	link := synthTask{
 		title:         "Link Foo",
 		signature:     "Ld /Foo.app/Foo normal (in target 'Foo' from project 'Foo')",
 		started:       base + 1,
@@ -314,8 +322,15 @@ func TestReadReport_Synthesized_Errors_ParentTextLandsInLastChild(t *testing.T) 
 			text:          "error: cannot write /Foo.LinkFileList\n",
 			uuid:          "22222222-2222-2222-2222-222222222222",
 		}},
-	}})
-	path := writeSynthLog(t, "nested-fail.xcactivitylog", body)
+	}
+
+	b := &slfBuilder{}
+	b.magic().intTok(13)
+	b.classNameTok("IDEActivityLogSection") // pool[1]
+	b.section(1, "Build Foo", base, base+5).listHeader(1)
+	b.classNameTok("IDEActivityLogCommandInvocationSection") // pool[2]
+	b.task(2, link).sectionTail(synthTask{text: "error: build failed\r"})
+	path := writeSynthLog(t, "nested-fail.xcactivitylog", gzipBody(t, b.bytes()))
 
 	report, err := buildanalyzer.ReadReport(path)
 	require.NoError(t, err)
@@ -325,6 +340,7 @@ func TestReadReport_Synthesized_Errors_ParentTextLandsInLastChild(t *testing.T) 
 	assert.Equal(t, []string{
 		"error: cannot write /Foo.LinkFileList",
 		"clang: error: linker command failed with exit code 1",
+		"error: build failed",
 	}, report.Tasks[1].Errors)
 }
 

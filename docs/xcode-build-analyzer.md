@@ -174,9 +174,12 @@ is an `IDEActivityLogCommandInvocationSection` carrying:
 - `timeStartedRecording` / `timeStoppedRecording` — wall-clock.
 - `text` — the emitted output. `Task.Errors` holds the distinct `error:`
   lines (split on `\r` / `\n`) of every string in the section's buffered
-  fields, this text included. The walker is flat, so a parent section's
-  fields that follow its subsections (its text included) land in its last
-  child's buffer, and their errors go to that child.
+  fields, this text included. The walker is flat, so the fields a section
+  writes after its subsections (text and messages included) land in the
+  buffer of the last section opened before them, its deepest last
+  descendant. Every enclosing section's trailing fields go there too: the
+  top-level build's text and messages feed the `Errors` of the log's last
+  task, which in real logs is the last section opened.
 
 `internal/xcactivitylog/reader.go` reads CompilationCacheMetrics from the
 same format. The analyzer shares no code with it and walks every section
