@@ -44,6 +44,27 @@ func TestSLFReader_DoubleWithDecimalDigitsOnly_WrongLength(t *testing.T) {
 	}
 }
 
+func TestSLFReader_MalformedHeader(t *testing.T) {
+	tests := []struct {
+		header  string
+		wantErr string
+	}{
+		{header: "12-", wantErr: "digits before nil"},
+		{header: "12!", wantErr: "unknown sentinel"},
+		{header: "!", wantErr: "unknown sentinel"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.header, func(t *testing.T) {
+			r, err := newSLFReader([]byte(slfMagic + tc.header))
+			require.NoError(t, err)
+
+			_, err = r.next()
+			assert.ErrorContains(t, err, tc.wantErr)
+		})
+	}
+}
+
 func TestParseReport_BodyEndsMidToken(t *testing.T) {
 	_, err := parseReport([]byte(slfMagic + "13#12"))
 	assert.ErrorContains(t, err, "truncated token")

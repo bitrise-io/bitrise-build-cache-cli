@@ -68,6 +68,9 @@ func (r *slfReader) next() (token, error) {
 		case b >= '0' && b <= '9':
 			r.pos++
 		case b == '-':
+			if r.pos != start {
+				return token{}, fmt.Errorf("slf: digits before nil at %d", start)
+			}
 			r.pos++
 
 			return token{kind: tokenNil}, nil
