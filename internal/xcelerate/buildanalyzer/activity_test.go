@@ -510,6 +510,37 @@ func TestReadReport_CommandLineBuildLog(t *testing.T) {
 	assert.Len(t, report.Tasks, 2)
 }
 
+// An IDEActivityLogMajorGroupSection opens its own buffer, so its text stays out of the task before it.
+func TestReadReport_MajorGroupSection(t *testing.T) {
+	const base = 812533954.0
+
+	b := &slfBuilder{}
+	b.magic().intTok(13)
+	b.classNameTok("IDEActivityLogSection") // pool[1]
+	b.section(1, "Build Foo", base, base+5).listHeader(2)
+	b.classNameTok("IDEActivityLogCommandInvocationSection") // pool[2]
+	b.task(2, synthTask{
+		title:         "Compile A",
+		signature:     "SwiftCompile A (in target 'Foo' from project 'Foo')",
+		started:       base + 1,
+		stopped:       base + 2,
+		commandDetail: "swiftc A.swift",
+		uuid:          "11111111-1111-1111-1111-111111111111",
+	})
+	b.classNameTok("IDEActivityLogMajorGroupSection") // pool[3]
+	// Spans the whole build, so the top-level section only wins as the first opened.
+	b.task(3, synthTask{title: "Build target Bar", signature: "Build target Bar", started: base, stopped: base + 5, text: "error: target Bar failed\r"})
+	b.sectionTail(synthTask{})
+	path := writeSynthLog(t, "major-group.xcactivitylog", gzipBody(t, b.bytes()))
+
+	report, err := buildanalyzer.ReadReport(path)
+	require.NoError(t, err)
+
+	require.Len(t, report.Tasks, 1)
+	assert.Empty(t, report.Tasks[0].Errors)
+	assert.Equal(t, "Build Foo", report.Build.Title)
+}
+
 func TestReadReport_BuildDescriptionHash(t *testing.T) {
 	const (
 		base = 812533954.0

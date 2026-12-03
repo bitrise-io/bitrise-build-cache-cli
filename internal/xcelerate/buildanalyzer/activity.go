@@ -82,11 +82,13 @@ func MostRecentActivityLog(derivedData string) (string, error) {
 // commandInvocationClass is the one section class whose instances become Tasks.
 const commandInvocationClass = "IDEActivityLogCommandInvocationSection"
 
-// buildSectionClass and commandLineBuildLogClass carry a title and
-// start/stop timestamps; xcodebuild writes its top-level section as the latter.
+// Non-command section classes are BuildMeta candidates; xcodebuild writes
+// its top-level section as an IDECommandLineBuildLog.
 const (
 	buildSectionClass        = "IDEActivityLogSection"
 	commandLineBuildLogClass = "IDECommandLineBuildLog"
+	// majorGroupSectionClass is in no log seen yet; XCLogParser reads it with the same layout.
+	majorGroupSectionClass = "IDEActivityLogMajorGroupSection"
 )
 
 // createBuildDescriptionDetail is the commandDetailDesc of the section whose
@@ -96,8 +98,7 @@ const createBuildDescriptionDetail = "CreateBuildDescription"
 // parseReport walks the SLF token stream once. Section fields vary in count
 // (attachments and nested messages are variable-length lists), so instead of
 // consuming a fixed window per class, the walker buffers tokens between
-// consecutive section openers (classRef to IDEActivityLogSection,
-// IDECommandLineBuildLog or IDEActivityLogCommandInvocationSection).
+// consecutive section openers (classRefs to a section class).
 // Attachments and diagnostics are classRef to OTHER classes; those are not
 // section boundaries and get swallowed into the current buffer.
 func parseReport(body []byte) (Report, error) {
@@ -239,7 +240,7 @@ func (s *parseState) consumeClassRef(tok token) {
 		if s.haveOpen {
 			s.fields = append(s.fields, token{kind: tokenNil})
 		}
-	case s.pool[idx] == commandInvocationClass || s.pool[idx] == buildSectionClass || s.pool[idx] == commandLineBuildLogClass:
+	case isSectionClass(s.pool[idx]):
 		s.flush()
 		s.inBuildDescription = false
 		s.haveOpen = true
@@ -248,6 +249,15 @@ func (s *parseState) consumeClassRef(tok token) {
 		// Attachment or diagnostic — not a section boundary. The field
 		// tokens that follow still belong to the enclosing section; we skip
 		// the ref itself but keep collecting.
+	}
+}
+
+func isSectionClass(name string) bool {
+	switch name {
+	case commandInvocationClass, buildSectionClass, commandLineBuildLogClass, majorGroupSectionClass:
+		return true
+	default:
+		return false
 	}
 }
 
