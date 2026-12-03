@@ -52,9 +52,9 @@ const maxPathLen = 1024
 
 // personalData returns what follows each user, temp-dir or team prefix unless it is a whole allowed placeholder,
 // and what follows each signing-certificate prefix; prefixes are matched plain and hex-encoded, in the body
-// and its decoded eyJ base64 runs.
+// and its decoded eyJ base64 runs, with escaped slashes unescaped.
 func personalData(body []byte) []string {
-	scanned := withDecodedBase64(body)
+	scanned := escapedSlashes.ReplaceAll(withDecodedBase64(body), []byte("/"))
 
 	var found []string
 
@@ -188,6 +188,7 @@ func derivedDataHash(path string) string {
 	return string(out)
 }
 
+// TestFixtures_NoPersonalData is best-effort: base64 other than eyJ runs and team IDs under other keys go unscanned.
 func TestFixtures_NoPersonalData(t *testing.T) {
 	entries, err := os.ReadDir("testdata")
 	require.NoError(t, err)
@@ -276,6 +277,8 @@ func TestPersonalData(t *testing.T) {
 		{name: "leak at end of body", body: "/Users/", want: 1},
 		{name: "anonymised JSON-escaped", body: `"\/Users\/xcodeuser.anon\/dev"`, want: 0},
 		{name: "JSON-escaped leak", body: `"\/Users\/someone\/dev"`, want: 1},
+		{name: "anonymised double-escaped", body: `"\\\/Users\\\/xcodeuser.anon\\\/dev"`, want: 0},
+		{name: "double-escaped leak", body: `"\\\/Users\\\/someone\\\/dev"`, want: 1},
 		{name: "anonymised owner settings", body: `USER\=xcodeuser.anon INSTALL_OWNER\=runner ALTERNATE_OWNER\=vagrant VERSION_INFO_BUILDER\=xcodeuser.anon`, want: 0},
 		{name: "USER leak", body: `USER\=someone `, want: 1},
 		{name: "INSTALL_OWNER leak", body: `INSTALL_OWNER\=someone `, want: 1},
