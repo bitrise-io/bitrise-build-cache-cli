@@ -271,6 +271,7 @@ func (runner *DefaultRunner) forwardSignals(ctx context.Context, process *os.Pro
 
 		err := process.Signal(probe)
 		if errors.Is(err, os.ErrProcessDone) {
+			// A first signal lands here too if xcodebuild was reaped first, ending the wrapper before its post-run work.
 			signal.Stop(sig)
 			if s, ok := code.(syscall.Signal); ok {
 				reraise(s)
