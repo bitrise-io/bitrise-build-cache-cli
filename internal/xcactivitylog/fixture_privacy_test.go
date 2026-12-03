@@ -5,7 +5,9 @@ package xcactivitylog_test
 import (
 	"bytes"
 	"compress/gzip"
+	"crypto/md5" //nolint:gosec // reproduces Xcode's DerivedData naming, not a security use
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/hex"
 	"io"
 	"os"
@@ -39,18 +41,20 @@ var (
 		func(s string) string { return strings.ToUpper(hex.EncodeToString([]byte(s))) },
 		func(s string) string { return hex.EncodeToString([]byte(s)) },
 	}
+	allowedDerivedData = []string{strings.Repeat("x", 28)}
+	derivedDataNames   = regexp.MustCompile(`DerivedData\\*/[^/"\\\x00-\x1f]+-([a-z]{28})(?:[^a-z]|$)`)
+	projectExtensions  = regexp.MustCompile(`\.(?:xcodeproj|xcworkspace)`)
+	escapedSlashes     = regexp.MustCompile(`\\+/`)
+	hexRuns            = regexp.MustCompile(`[0-9A-Fa-f]{16,}`)
 )
+
+const maxPathLen = 1024
 
 // personalData returns what follows each user, temp-dir or team prefix unless it is a whole allowed placeholder,
 // and what follows each signing-certificate prefix; prefixes are matched plain and hex-encoded, in the body
 // and its decoded eyJ base64 runs.
 func personalData(body []byte) []string {
-	scanned := append([]byte{}, body...)
-	for _, run := range base64JSONRuns.FindAll(body, -1) {
-		decoded := make([]byte, base64.StdEncoding.DecodedLen(len(run)))
-		n, _ := base64.StdEncoding.Decode(decoded, run)
-		scanned = append(append(scanned, '\n'), decoded[:n]...)
-	}
+	scanned := withDecodedBase64(body)
 
 	var found []string
 
@@ -107,6 +111,83 @@ func isWhole(rest []byte, value, cont string, enc func(string) string) bool {
 	return !strings.ContainsFunc(cont, func(c rune) bool { return bytes.HasPrefix(tail, []byte(enc(string(c)))) })
 }
 
+func withDecodedBase64(body []byte) []byte {
+	scanned := append([]byte{}, body...)
+	for _, run := range base64JSONRuns.FindAll(body, -1) {
+		decoded := make([]byte, base64.StdEncoding.DecodedLen(len(run)))
+		n, _ := base64.StdEncoding.Decode(decoded, run)
+		scanned = append(append(scanned, '\n'), decoded[:n]...)
+	}
+
+	return scanned
+}
+
+// unknownDerivedData flags DerivedData folders no project path in the body hashes to: scrubbing a path keeps the real hash.
+func unknownDerivedData(body []byte) []string {
+	scanned := withDecodedBase64(body)
+
+	hexDecoded := []byte{}
+	for _, run := range hexRuns.FindAll(scanned, -1) {
+		for _, r := range [][]byte{run, run[1:]} {
+			decoded := make([]byte, len(r)/2)
+			n, _ := hex.Decode(decoded, r[:len(decoded)*2])
+			hexDecoded = append(append(hexDecoded, '\n'), decoded[:n]...)
+		}
+	}
+
+	views := [][]byte{scanned, hexDecoded}
+
+	known := slices.Clone(allowedDerivedData)
+	for _, v := range views {
+		for _, p := range projectPaths(v) {
+			known = append(known, derivedDataHash(p))
+		}
+	}
+
+	var found []string
+
+	for _, v := range views {
+		for _, m := range derivedDataNames.FindAllSubmatch(v, -1) {
+			if !slices.Contains(known, string(m[1])) {
+				found = append(found, string(m[0]))
+			}
+		}
+	}
+
+	return found
+}
+
+// projectPaths returns each /-rooted suffix ending at a project or workspace extension.
+func projectPaths(view []byte) []string {
+	var paths []string
+
+	for _, loc := range projectExtensions.FindAllIndex(view, -1) {
+		for i := loc[0] - 1; i >= max(0, loc[0]-maxPathLen) && view[i] >= ' ' && view[i] != '"'; i-- {
+			if view[i] == '/' {
+				paths = append(paths, escapedSlashes.ReplaceAllString(string(view[i:loc[1]]), "/"))
+			}
+		}
+	}
+
+	return paths
+}
+
+// derivedDataHash reproduces Xcode's DerivedData folder suffix for a project or workspace path.
+func derivedDataHash(path string) string {
+	sum := md5.Sum([]byte(path)) //nolint:gosec // reproduces Xcode's DerivedData naming, not a security use
+
+	out := make([]byte, 28)
+	for half := range 2 {
+		n := binary.BigEndian.Uint64(sum[half*8:])
+		for i := 13; i >= 0; i-- {
+			out[half*14+i] = 'a' + byte(n%26)
+			n /= 26
+		}
+	}
+
+	return string(out)
+}
+
 func TestFixtures_NoPersonalData(t *testing.T) {
 	entries, err := os.ReadDir("testdata")
 	require.NoError(t, err)
@@ -124,6 +205,52 @@ func TestFixtures_NoPersonalData(t *testing.T) {
 			}
 
 			assert.Empty(t, personalData(body))
+			assert.Empty(t, unknownDerivedData(body))
+		})
+	}
+}
+
+func TestDerivedDataHash(t *testing.T) {
+	assert.Equal(t, "fkvakophsgwfqphghcrsxoabqmwa", derivedDataHash("/tmp/cas-probe/CasProbe.xcodeproj"))
+	assert.Equal(t, "etqzxpvydznncjbzvuxatfmtyube", derivedDataHash("/Users/xcodeuser.anon/dev/Nuke/Nuke.xcodeproj"))
+}
+
+func TestUnknownDerivedData(t *testing.T) {
+	hexU := func(s string) string { return strings.ToUpper(hex.EncodeToString([]byte(s))) }
+	b64 := func(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) }
+
+	const (
+		project   = "/tmp/cas-probe/CasProbe.xcodeproj"
+		derived   = "DerivedData/CasProbe-fkvakophsgwfqphghcrsxoabqmwa/Build"
+		otherHash = "DerivedData/CasProbe-bmqyssppihzdhadqhtttidcfhlkb/Build"
+		workspace = "/tmp/w s/App.xcworkspace"
+	)
+
+	cases := []struct {
+		name string
+		body string
+		want int
+	}{
+		{name: "matches project", body: `33"` + project + ` ` + derived, want: 0},
+		{name: "matches workspace", body: `-workspace ` + workspace + ` DerivedData/App-` + derivedDataHash(workspace) + `/`, want: 0},
+		{name: "project inside a longer string", body: `cd /tmp && xcodebuild -project ` + project + "\n" + derived, want: 0},
+		{name: "JSON-escaped project and folder", body: `"\/tmp\/cas-probe\/CasProbe.xcodeproj" DerivedData\/CasProbe-fkvakophsgwfqphghcrsxoabqmwa\/`, want: 0},
+		{name: "project in base64 JSON", body: b64(`{"p":"\/tmp\/cas-probe\/CasProbe.xcodeproj"}`) + ` ` + derived, want: 0},
+		{name: "upper hex folder", body: project + ` 360"` + hexU("/Users/x/"+derived), want: 0},
+		{name: "placeholder", body: "DerivedData/App-" + strings.Repeat("x", 28) + "/", want: 0},
+		{name: "hash of another path", body: project + ` ` + otherHash, want: 1},
+		{name: "no project named", body: derived, want: 1},
+		{name: "hash at end of body", body: project + ` DerivedData/CasProbe-bmqyssppihzdhadqhtttidcfhlkb`, want: 1},
+		{name: "upper hex leak", body: project + ` ` + hexU(otherHash), want: 1},
+		{name: "lower hex leak", body: project + ` ` + hex.EncodeToString([]byte(otherHash)), want: 1},
+		{name: "odd-aligned hex leak", body: project + ` A` + hexU(otherHash), want: 1},
+		{name: "base64 JSON leak", body: project + ` ` + b64(`{"d":"\/`+otherHash+`"}`), want: 1},
+		{name: "double-escaped leak", body: project + ` DerivedData\\/CasProbe-bmqyssppihzdhadqhtttidcfhlkb\\/`, want: 1},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Len(t, unknownDerivedData([]byte(tc.body)), tc.want)
 		})
 	}
 }
