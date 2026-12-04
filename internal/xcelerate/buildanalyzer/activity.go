@@ -91,7 +91,9 @@ func MostRecentActivityLog(derivedData string) (string, error) {
 //
 // Commands with no description are orchestration artifacts (phony,
 // stale-file-removal, create-build-directory …) that never produce an
-// activity-log section; they're skipped entirely so the DAG stays readable.
+// activity-log section; they're skipped, so the edges are direct file
+// dependencies between described Commands, not the full build ordering,
+// which also runs through description-less Gate nodes.
 func JoinManifest(report *Report, manifest Manifest) {
 	entries := describedCommands(manifest)
 

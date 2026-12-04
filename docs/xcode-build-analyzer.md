@@ -24,7 +24,9 @@ available once its slice has merged.
   declared inputs and outputs, and the target it belongs to.
 - **Executed tasks + time**: for each planned task, did it run this
   build and if so, how long did it take.
-- **Dependencies**: full input/output graph joining tasks into a DAG.
+- **Dependencies**: direct input/output file edges between described
+  tasks; not the full build ordering, which also runs through
+  description-less Gate nodes.
 - **Execution reason**: when a task re-ran, which dependency key's
   signature changed vs the prior successful build.
 - **Failure reason**: the `error:` lines each task emitted.
@@ -165,7 +167,8 @@ Top-level shape:
 - Orchestration commands (`phony`, `stale-file-removal`,
   `create-build-directory`, target-dependency aggregation nodes) carry a
   bare `{tool, inputs?, outputs?}` subset with no description. v1 skips
-  them so the DAG surfaces real tasks only.
+  them, so its dependency edges are direct file edges between described
+  tasks.
 
 The manifest is the authoritative "what Xcode planned to do" input.
 

@@ -66,6 +66,7 @@ type BuildMeta struct {
 // manifest commands' input/output file paths: when Command A lists file F as
 // an output and Command B lists F as an input, B depends on A and the join
 // emits `Dependency{From, To}` holding the Task.Keys that represent A and B.
+// Ordering that runs through description-less Gate nodes is not in the graph.
 type Dependency struct {
 	From string `json:"from"`
 	To   string `json:"to"`
