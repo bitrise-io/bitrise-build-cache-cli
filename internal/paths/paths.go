@@ -174,6 +174,9 @@ const (
 	// XcodeBuildManifestFileName is the llbuild manifest in each `<hash>.xcbuilddata` dir.
 	XcodeBuildManifestFileName = "manifest.json"
 
+	// XcodeBuildDBFileName is llbuild's database, shared by every build request, directly under XcodeBuildDataDir.
+	XcodeBuildDBFileName = "build.db"
+
 	// xcodeBuildLogsRelative is the DerivedData-relative dir holding build .xcactivitylogs.
 	xcodeBuildLogsRelative = "Logs/Build"
 )

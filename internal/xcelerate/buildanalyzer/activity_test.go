@@ -1485,3 +1485,100 @@ func TestReadReport_RealSample(t *testing.T) {
 		assert.NotEmpty(t, task.Key, "every task carries a signature")
 	}
 }
+
+func TestJoinClassify_EndToEnd(t *testing.T) {
+	const (
+		ld      = "Ld /Foo"
+		compile = "CompileSwift Bar.swift"
+		pngKey  = "P0:::CopyPNGFile Icon.png"
+	)
+	ldKey, compileKey := targetKey(2, "Foo", ld), targetKey(0, "Foo", compile)
+	cachingQuery := logKey("SwiftCachingKeyQuery 1a2b", "Foo")
+	report := buildanalyzer.Report{
+		Build: buildanalyzer.BuildMeta{Title: "Build Foo"},
+		Tasks: []buildanalyzer.Task{
+			{Key: logKey(ld, "Foo"), Ran: true},
+			{Key: cachingQuery, Ran: true},
+		},
+	}
+	manifest := buildanalyzer.Manifest{Commands: map[string]buildanalyzer.ManifestCommand{
+		ldKey:      {Tool: "linker", Description: ld, Outputs: []string{"/Foo"}},
+		compileKey: {Tool: "swift-driver-compilation", Description: compile},
+		pngKey:     {Tool: "shell", Description: "CopyPNGFile Icon.png"},
+	}}
+	buildanalyzer.JoinManifest(&report, manifest)
+	snap := buildanalyzer.Snapshot{Iteration: 7, Rules: map[string]buildanalyzer.RuleResult{
+		"C" + ldKey:      {Key: "C" + ldKey, Iteration: 7, Signature: []byte{0x11, 0x22}},
+		"C" + compileKey: {Key: "C" + compileKey, Iteration: 2, Signature: []byte{0x33}},
+	}}
+
+	require.NoError(t, buildanalyzer.Classify(t.Context(), &report, snap))
+
+	reasons := map[string]buildanalyzer.ExecutionReason{}
+	for _, task := range report.Tasks {
+		key := task.ManifestKey
+		if key == "" {
+			key = task.Key
+		}
+		reasons[key] = task.ExecutionReason
+	}
+	assert.Equal(t, map[string]buildanalyzer.ExecutionReason{
+		ldKey:        buildanalyzer.ReasonRanThisBuild,
+		compileKey:   buildanalyzer.ReasonSkippedUpToDate,
+		pngKey:       buildanalyzer.ReasonCold,
+		cachingQuery: "",
+	}, reasons)
+}
+
+func TestJoinClassify_ARowTakesItsOwnTargetsRule(t *testing.T) {
+	const desc = "ExtractAppIntentsMetadata"
+	foo, bar := targetKey(0, "Foo", desc), targetKey(0, "Bar", desc)
+	report := buildanalyzer.Report{Tasks: []buildanalyzer.Task{{Key: logKey(desc, "Foo"), Ran: true}}}
+	manifest := buildanalyzer.Manifest{Commands: map[string]buildanalyzer.ManifestCommand{
+		foo: {Tool: "shell", Description: desc},
+		bar: {Tool: "shell", Description: desc},
+	}}
+	buildanalyzer.JoinManifest(&report, manifest)
+	snap := buildanalyzer.Snapshot{Iteration: 7, Rules: map[string]buildanalyzer.RuleResult{
+		"C" + foo: {Key: "C" + foo, Iteration: 7},
+		"C" + bar: {Key: "C" + bar, Iteration: 3},
+	}}
+
+	require.NoError(t, buildanalyzer.Classify(t.Context(), &report, snap))
+
+	reasons := map[string]buildanalyzer.ExecutionReason{}
+	for _, task := range report.Tasks {
+		reasons[task.ManifestKey] = task.ExecutionReason
+	}
+	assert.Equal(t, map[string]buildanalyzer.ExecutionReason{
+		foo: buildanalyzer.ReasonRanThisBuild,
+		bar: buildanalyzer.ReasonSkippedUpToDate,
+	}, reasons)
+}
+
+func TestJoinClassify_SwiftSubEventsCarryTheirDriversRule(t *testing.T) {
+	const desc = "SwiftDriver Compilation App normal arm64 com.apple.xcode.tools.swift.compiler"
+	driver := targetKey(0, "App", desc)
+	report := buildanalyzer.Report{
+		Tasks: []buildanalyzer.Task{
+			{Key: logKey(`SwiftCompile normal arm64 Compiling\ A.swift /tmp/A.swift`, "App"), Ran: true},
+			{Key: logKey(`SwiftCompile normal arm64 Compiling\ B.swift /tmp/B.swift`, "App"), Ran: true},
+		},
+	}
+	manifest := buildanalyzer.Manifest{Commands: map[string]buildanalyzer.ManifestCommand{
+		driver: {Tool: "swift-driver-compilation", Description: desc},
+	}}
+	buildanalyzer.JoinManifest(&report, manifest)
+	snap := buildanalyzer.Snapshot{Iteration: 4, Rules: map[string]buildanalyzer.RuleResult{
+		"C" + driver: {Key: "C" + driver, Iteration: 4, Signature: []byte{0x0c}},
+	}}
+
+	require.NoError(t, buildanalyzer.Classify(t.Context(), &report, snap))
+
+	for _, task := range report.Tasks {
+		assert.Equal(t, driver, task.ManifestKey, task.Key)
+		assert.Equal(t, buildanalyzer.ReasonRanThisBuild, task.ExecutionReason, task.Key)
+		assert.Equal(t, int64(4), task.Iteration, task.Key)
+		assert.Equal(t, "0c", task.Signature, task.Key)
+	}
+}
