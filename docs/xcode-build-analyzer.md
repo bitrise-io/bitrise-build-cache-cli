@@ -371,7 +371,8 @@ Command Values get the byte-level diff only.
   declares its `.o`, but the join attaches every compile row to
   `SwiftDriver Compilation`, so the rows carry its `ManifestKey` and
   `Priority` (P0). A SwiftPM package's Release build is whole-module by
-  default.
+  default, as is the Release config of a project made from Xcode's
+  templates.
 - **Same-named targets of two projects can join each other's commands**
   when their descriptions carry no path: the join reads no `from project`
   clause, and a manifest key carries the target's guid, not its project.
