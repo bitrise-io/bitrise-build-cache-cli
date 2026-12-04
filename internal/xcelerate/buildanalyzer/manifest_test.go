@@ -3,6 +3,7 @@
 package buildanalyzer_test
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -77,23 +78,53 @@ func TestReadManifest_BadJSON(t *testing.T) {
 	require.Error(t, err)
 }
 
+// writeBuildDataManifest writes `<hex>.xcbuilddata/manifest.json` with the given mtime.
+func writeBuildDataManifest(t *testing.T, derivedData, hex string, mtime time.Time) string {
+	t.Helper()
+
+	dir := filepath.Join(paths.XcodeBuildDataDir(derivedData), hex+paths.XcodeBuildDataDirSuffix)
+	require.NoError(t, os.MkdirAll(dir, 0o755))
+
+	path := filepath.Join(dir, paths.XcodeBuildManifestFileName)
+	require.NoError(t, os.WriteFile(path, []byte("{}"), 0o600))
+	require.NoError(t, os.Chtimes(path, mtime, mtime))
+
+	return path
+}
+
 func TestLocateManifest_PicksNewestXCBuildData(t *testing.T) {
 	dir := t.TempDir()
-	root := paths.XcodeBuildDataDir(dir)
-	older := filepath.Join(root, "aaa.xcbuilddata")
-	newer := filepath.Join(root, "bbb.xcbuilddata")
-	require.NoError(t, os.MkdirAll(older, 0o755))
-	require.NoError(t, os.MkdirAll(newer, 0o755))
+	base := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
 
-	olderManifest := filepath.Join(older, "manifest.json")
-	newerManifest := filepath.Join(newer, "manifest.json")
-	require.NoError(t, os.WriteFile(olderManifest, []byte("{}"), 0o644))
-	time.Sleep(10 * time.Millisecond)
-	require.NoError(t, os.WriteFile(newerManifest, []byte("{}"), 0o644))
+	newer := writeBuildDataManifest(t, dir, "aaa", base.Add(time.Minute))
+	writeBuildDataManifest(t, dir, "bbb", base)
 
 	path, err := buildanalyzer.LocateManifest(dir)
 	require.NoError(t, err)
-	assert.Equal(t, newerManifest, path)
+	assert.Equal(t, newer, path)
+}
+
+func TestLocateManifest_TieKeepsFirstByName(t *testing.T) {
+	dir := t.TempDir()
+	newest := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
+
+	// Over 12 dirs: below that sort.Slice is an insertion sort and keeps a tie's order.
+	var first string
+	for i := range 16 {
+		mtime := newest.Add(-time.Duration(i+1) * time.Minute)
+		if i%4 == 1 {
+			mtime = newest
+		}
+
+		path := writeBuildDataManifest(t, dir, fmt.Sprintf("%02d", i), mtime)
+		if i == 1 {
+			first = path
+		}
+	}
+
+	path, err := buildanalyzer.LocateManifest(dir)
+	require.NoError(t, err)
+	assert.Equal(t, first, path)
 }
 
 func TestLocateManifest_NoXCBuildDataDir(t *testing.T) {

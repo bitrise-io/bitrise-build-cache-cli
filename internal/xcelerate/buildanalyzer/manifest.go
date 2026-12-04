@@ -7,7 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"sort"
+	"time"
 
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/paths"
 )
@@ -59,14 +59,13 @@ func ReadManifest(path string) (Manifest, error) {
 	return m, nil
 }
 
-// LocateManifest finds the `manifest.json` under
-// `<derivedData>/Build/Intermediates.noindex/XCBuildData/<hex>.xcbuilddata/`.
-// Multiple xcbuilddata directories can co-exist (one per build configuration);
-// the newest by mtime wins — same policy MostRecentActivityLog follows.
-// Returns ("", nil) when the XCBuildData dir exists but holds no candidate.
+// LocateManifest returns the newest `manifest.json` by mtime across the
+// XCBuildData `<hex>.xcbuilddata` dirs, one per build request, the first by
+// name on a tie; "" when there is none.
 func LocateManifest(derivedData string) (string, error) {
 	root := paths.XcodeBuildDataDir(derivedData)
 
+	// ReadDir sorts by name, so keeping only a strictly newer entry breaks ties by name.
 	entries, err := os.ReadDir(root)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
@@ -76,17 +75,13 @@ func LocateManifest(derivedData string) (string, error) {
 		return "", fmt.Errorf("read %s: %w", root, err)
 	}
 
-	type candidate struct {
-		path  string
-		mtime int64
-	}
+	var (
+		newest      string
+		newestMtime time.Time
+	)
 
-	cands := make([]candidate, 0, len(entries))
 	for _, e := range entries {
-		if !e.IsDir() {
-			continue
-		}
-		if filepath.Ext(e.Name()) != paths.XcodeBuildDataDirSuffix {
+		if !e.IsDir() || filepath.Ext(e.Name()) != paths.XcodeBuildDataDirSuffix {
 			continue
 		}
 
@@ -96,14 +91,10 @@ func LocateManifest(derivedData string) (string, error) {
 			continue
 		}
 
-		cands = append(cands, candidate{path: manifestPath, mtime: info.ModTime().UnixNano()})
+		if newest == "" || info.ModTime().After(newestMtime) {
+			newest, newestMtime = manifestPath, info.ModTime()
+		}
 	}
 
-	if len(cands) == 0 {
-		return "", nil
-	}
-
-	sort.Slice(cands, func(i, j int) bool { return cands[i].mtime > cands[j].mtime })
-
-	return cands[0].path, nil
+	return newest, nil
 }
