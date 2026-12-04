@@ -1549,3 +1549,29 @@ func TestReadJoinClassify_EndToEnd(t *testing.T) {
 		`CopyPNGFile Icon.png`:                                           buildanalyzer.ReasonCold,
 	}, reasons)
 }
+
+func TestJoinClassify_SwiftSubEventsCarryTheirDriversRule(t *testing.T) {
+	const driver = "P0:target-X:Debug:SwiftDriver Compilation App normal arm64 com.apple.xcode.tools.swift.compiler"
+	report := buildanalyzer.Report{
+		Tasks: []buildanalyzer.Task{
+			{Key: `SwiftCompile normal arm64 Compiling\ A.swift /tmp/A.swift (in target 'App' from project 'App')`, Ran: true},
+			{Key: `SwiftCompile normal arm64 Compiling\ B.swift /tmp/B.swift (in target 'App' from project 'App')`, Ran: true},
+		},
+	}
+	manifest := buildanalyzer.Manifest{Commands: map[string]buildanalyzer.ManifestCommand{
+		driver: {Tool: "swift-driver-compilation", Description: "SwiftDriver Compilation App normal arm64 com.apple.xcode.tools.swift.compiler"},
+	}}
+	buildanalyzer.JoinManifest(&report, manifest)
+	snap := buildanalyzer.Snapshot{Iteration: 4, Rules: map[string]buildanalyzer.RuleResult{
+		"C" + driver: {Key: "C" + driver, Iteration: 4, Signature: []byte{0x0c}},
+	}}
+
+	require.NoError(t, buildanalyzer.Classify(t.Context(), &report, snap))
+
+	for _, task := range report.Tasks {
+		assert.Equal(t, driver, task.ManifestKey, task.Key)
+		assert.Equal(t, buildanalyzer.ReasonRanThisBuild, task.ExecutionReason, task.Key)
+		assert.Equal(t, int64(4), task.Iteration, task.Key)
+		assert.Equal(t, "0c", task.Signature, task.Key)
+	}
+}
