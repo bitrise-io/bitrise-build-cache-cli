@@ -326,46 +326,35 @@ func stripInTargetSuffix(key string) string {
 	return key
 }
 
-// normalizeMatchKey normalizes a string so activity-log signatures and
-// manifest descriptions compare equal regardless of Xcode's whitespace
-// encoding. Applied to BOTH sides of the join. Current fold-ins, observed on
-// Xcode 26.x MinimalApp:
-//   - `\ ` (backslash-space) -> ` `. Activity-log signatures escape embedded
-//     spaces in SwiftDriver / SwiftEmitModule entries; manifest descriptions
-//     don't.
-//   - runs of ASCII whitespace -> a single space. Keeps the match tolerant
-//     to future drift (e.g. tabs inserted by a tool version bump).
-//   - leading/trailing whitespace trimmed.
-//
-// The normalization is intentionally cheap — one pass, no regex compile —
-// because JoinManifest calls it per-command and per-task.
+// normalizeMatchKey drops the backslash of every `\X` escape, which log
+// signatures add and manifest descriptions lack, collapses whitespace runs to
+// one space and trims; both sides of the join go through it.
 func normalizeMatchKey(s string) string {
-	s = strings.ReplaceAll(s, `\ `, " ")
-
 	var b strings.Builder
 	b.Grow(len(s))
 
-	lastSpace := false
-	for i := range len(s) {
+	pendingSpace := false
+	for i := 0; i < len(s); i++ {
 		c := s[i]
+		if c == '\\' && i+1 < len(s) {
+			i++
+			c = s[i]
+		}
+
 		if c == ' ' || c == '\t' || c == '\n' || c == '\r' {
-			if !lastSpace && b.Len() > 0 {
-				b.WriteByte(' ')
-			}
-			lastSpace = true
+			pendingSpace = b.Len() > 0
 
 			continue
 		}
-		lastSpace = false
+
+		if pendingSpace {
+			b.WriteByte(' ')
+			pendingSpace = false
+		}
 		b.WriteByte(c)
 	}
 
-	out := b.String()
-	if len(out) > 0 && out[len(out)-1] == ' ' {
-		out = out[:len(out)-1]
-	}
-
-	return out
+	return b.String()
 }
 
 // plannedTaskKey is the description a manifest key ends in, else the whole key.

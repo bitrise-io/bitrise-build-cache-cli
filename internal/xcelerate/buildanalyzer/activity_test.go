@@ -858,6 +858,20 @@ func TestJoinManifest_UnescapesBackslashSpace(t *testing.T) {
 	assert.Equal(t, "swift-driver-compilation", report.Tasks[0].Tool)
 }
 
+func TestJoinManifest_UnescapesEveryBackslashEscape(t *testing.T) {
+	const desc = `PhaseScriptExecution Run "swiftlint" /dd/Script-1.sh`
+	report := buildanalyzer.Report{
+		Tasks: []buildanalyzer.Task{{Key: logKey(`PhaseScriptExecution Run\ \"swiftlint\" /dd/Script-1.sh`, "Nuke"), Ran: true}},
+	}
+	manifest := buildanalyzer.Manifest{Commands: map[string]buildanalyzer.ManifestCommand{
+		targetKey(2, "Nuke", desc): {Tool: "shell", Description: desc},
+	}}
+
+	buildanalyzer.JoinManifest(&report, manifest)
+
+	assert.True(t, report.Tasks[0].Planned)
+}
+
 func TestJoinManifest_NormalizesEscapedSpacesOnManifestSide(t *testing.T) {
 	// Defensive — if a future Xcode starts emitting `\ ` in the manifest
 	// description too, the join should still land. Both sides pass through
