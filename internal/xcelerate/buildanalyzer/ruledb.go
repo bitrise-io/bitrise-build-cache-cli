@@ -25,11 +25,11 @@ import (
 //     command name prefixed with a one-byte rule-kind tag — `C` for a
 //     Command rule, `N` for a Node (file / virtual node) rule. The reader
 //     keeps the tag so callers decide their own matching strategy.
-//   - Iteration is the rule's `built_at` iteration counter — a small integer
-//     that equals `info.iteration` on the build that computed the row and
-//     stays stuck at an older value for rules carried over unchanged. The
-//     classifier uses this for the ReasonSkippedUpToDate / ReasonRanThisBuild
-//     split.
+//   - Iteration is the rule's `built_at`, the iteration the rule last ran:
+//     llbuild writes a row only when it runs the task. The classifier uses
+//     this for the ReasonSkippedUpToDate / ReasonRanThisBuild split.
+//   - ComputedAt is the rule's `computed_at`, the iteration its value last
+//     changed; a run that reproduces the same value leaves it behind.
 //   - BuiltAtStart is the `start` REAL column (mach-absolute-time-based
 //     seconds since boot, NOT CF absolute time; not comparable to
 //     xcactivitylog timestamps). Kept as raw seconds for callers that need
@@ -42,6 +42,7 @@ import (
 type RuleResult struct {
 	Key          string
 	Iteration    int64
+	ComputedAt   int64
 	BuiltAtStart float64
 	Signature    []byte
 	Value        []byte
@@ -55,8 +56,9 @@ type RuleResult struct {
 // `rule_results.built_at` turned out to be an iteration counter, not a
 // timestamp (see the build.db section of docs/xcode-build-analyzer.md).
 //
-// Deps is the per-rule upstream adjacency — for each rule key, the rule keys
-// whose change makes llbuild rerun it, each once. Xcode 26 does NOT ship a
+// Deps is the per-rule upstream adjacency — for each rule key, each once, the
+// inputs whose value change (an input's computed_at past the rule's built_at)
+// makes llbuild rerun it. Xcode 26 does NOT ship a
 // separate `rule_dependencies` table despite what llbuild's public docs
 // suggest: the edges live inside a BLOB column (`rule_results.dependencies`),
 // see resolveDepBlob. Rules with no such edge have no Deps entry.
@@ -228,7 +230,7 @@ func readIteration(ctx context.Context, db queryer) (int64, error) {
 // A dependency whose key has no `rule_results` row is dropped.
 func readRules(ctx context.Context, db queryer) (map[string]RuleResult, map[string][]string, error) {
 	const q = `
-SELECT r.key_id, k.key, r.built_at, r.start, r.signature, r.value, r.dependencies
+SELECT r.key_id, k.key, r.built_at, r.computed_at, r.start, r.signature, r.value, r.dependencies
 FROM rule_results r
 JOIN key_names k ON k.id = r.key_id
 `
@@ -249,22 +251,24 @@ JOIN key_names k ON k.id = r.key_id
 
 	for rows.Next() {
 		var (
-			keyID     int64
-			key       string
-			builtAt   int64
-			start     sql.NullFloat64
-			signature sql.NullInt64
-			value     []byte
-			depsRaw   []byte
+			keyID      int64
+			key        string
+			builtAt    int64
+			computedAt int64
+			start      sql.NullFloat64
+			signature  sql.NullInt64
+			value      []byte
+			depsRaw    []byte
 		)
 
-		if err := rows.Scan(&keyID, &key, &builtAt, &start, &signature, &value, &depsRaw); err != nil {
+		if err := rows.Scan(&keyID, &key, &builtAt, &computedAt, &start, &signature, &value, &depsRaw); err != nil {
 			return nil, nil, fmt.Errorf("scan rule_results row: %w", err)
 		}
 
 		rules[key] = RuleResult{
 			Key:          key,
 			Iteration:    builtAt,
+			ComputedAt:   computedAt,
 			BuiltAtStart: start.Float64,
 			Signature:    signatureBytes(signature),
 			Value:        value,

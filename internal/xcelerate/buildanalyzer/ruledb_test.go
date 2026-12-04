@@ -27,7 +27,7 @@ import (
 func TestReadBuildDB_InMemoryJoin(t *testing.T) {
 	path := prepareTempDB(t, []insertRow{
 		{keyID: 1, key: "CP0:::Compile Foo.swift", builtAt: 5, start: 100.5, signature: 7750609086073513320},
-		{keyID: 2, key: "CP0:::Link Foo", builtAt: 4, start: 102.0, signature: 4762648219942629023},
+		{keyID: 2, key: "CP0:::Link Foo", builtAt: 4, computedAt: 2, start: 102.0, signature: 4762648219942629023},
 		{keyID: 3, key: "N/tmp/Foo.swift", builtAt: 5, start: 100.1, signature: 1},
 	}, 5)
 
@@ -45,6 +45,7 @@ func TestReadBuildDB_InMemoryJoin(t *testing.T) {
 	link, ok := snap.Rules["CP0:::Link Foo"]
 	require.True(t, ok)
 	require.Equal(t, int64(4), link.Iteration)
+	require.Equal(t, int64(2), link.ComputedAt, "a rerun that reproduced its value keeps the older computed_at")
 	require.NotEqual(t, swift.Signature, link.Signature)
 
 	node, ok := snap.Rules["N/tmp/Foo.swift"]
@@ -283,16 +284,17 @@ func TestWhileUnchanged_ReportsAStoppedReadAsStopped(t *testing.T) {
 // Private — test helpers.
 
 // insertRow mirrors a rule_results+key_names pair; signature is the raw int64
-// SQLite will treat as an INTEGER column. The dependency BLOB holds depIDs as
-// untagged slots, then depSlots as given.
+// SQLite will treat as an INTEGER column, and a zero computedAt is builtAt.
+// The dependency BLOB holds depIDs as untagged slots, then depSlots as given.
 type insertRow struct {
-	keyID     int64
-	key       string
-	builtAt   int64
-	start     float64
-	signature int64
-	depIDs    []int64
-	depSlots  []uint64
+	keyID      int64
+	key        string
+	builtAt    int64
+	computedAt int64
+	start      float64
+	signature  int64
+	depIDs     []int64
+	depSlots   []uint64
 }
 
 // srcRow is a rule row built at the fixture's iteration, with no deps.
@@ -360,9 +362,14 @@ CREATE TABLE rule_results (key_id INTEGER PRIMARY KEY, value BLOB, signature INT
 			deps = raw
 		}
 
+		computedAt := r.computedAt
+		if computedAt == 0 {
+			computedAt = r.builtAt
+		}
+
 		_, err = db.ExecContext(t.Context(),
 			"INSERT INTO rule_results(key_id, value, signature, built_at, computed_at, start, end, dependencies) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-			r.keyID, []byte{0}, r.signature, r.builtAt, r.builtAt, r.start, r.start+0.01, deps)
+			r.keyID, []byte{0}, r.signature, r.builtAt, computedAt, r.start, r.start+0.01, deps)
 		require.NoError(t, err)
 	}
 }
