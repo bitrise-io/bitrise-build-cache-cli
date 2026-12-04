@@ -304,6 +304,23 @@ func TestWhileUnchanged_RejectsAWriteDuringTheRead(t *testing.T) {
 	}
 }
 
+func TestWhileUnchanged_ReportsAStoppedReadAsStopped(t *testing.T) {
+	path := prepareTempDB(t, []insertRow{{keyID: 1, key: "CA", builtAt: 1}}, 1)
+
+	for _, ctxErr := range []error{context.Canceled, context.DeadlineExceeded} {
+		t.Run(ctxErr.Error(), func(t *testing.T) {
+			_, err := whileUnchanged(path, func() (int, error) {
+				later := time.Now().Add(time.Hour)
+
+				return 0, errors.Join(fmt.Errorf("scan: %w", ctxErr), os.Chtimes(path, later, later))
+			})
+
+			require.ErrorIs(t, err, ctxErr)
+			assert.NotErrorIs(t, err, ErrBuildDBInFlux)
+		})
+	}
+}
+
 func openSeedDB(dsn string) (*sql.DB, error) {
 	return sql.Open("sqlite", dsn)
 }

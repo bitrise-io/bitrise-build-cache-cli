@@ -168,7 +168,8 @@ func statBuildDB(path string) (buildDBState, error) {
 	return buildDBState{modTime: info.ModTime(), size: info.Size(), writing: err == nil && journal.Size() > 0}, nil
 }
 
-// whileUnchanged runs read and fails with ErrBuildDBInFlux unless path was idle and unchanged throughout.
+// whileUnchanged runs read and fails with ErrBuildDBInFlux unless path was idle and unchanged throughout;
+// a context error from read is returned as is.
 func whileUnchanged[T any](path string, read func() (T, error)) (T, error) {
 	var zero T
 
@@ -185,6 +186,9 @@ func whileUnchanged[T any](path string, read func() (T, error)) (T, error) {
 
 	after, err := statBuildDB(path)
 	switch {
+	case errors.Is(readErr, context.Canceled), errors.Is(readErr, context.DeadlineExceeded):
+		// A stopped read says nothing about the DB.
+		return zero, readErr
 	case err != nil:
 		return zero, err
 	case after.writing || after.size != before.size || !after.modTime.Equal(before.modTime):
