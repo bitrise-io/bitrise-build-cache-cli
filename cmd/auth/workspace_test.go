@@ -140,3 +140,22 @@ func serviceJWT(t *testing.T, workspaceID string) string {
 
 	return "hdr." + base64.RawURLEncoding.EncodeToString(payload) + ".sig"
 }
+
+// The VM token is not a login: there is no workspace to print until it is exchanged.
+func TestWorkspaceCmd_onAVMTokenOnlyMachineSaysSo(t *testing.T) {
+	keyring.MockInit()
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv(authpkg.EnvAuthToken, "")
+	t.Setenv(authpkg.EnvWorkspaceID, "")
+	t.Setenv(authpkg.EnvJWT, "")
+
+	_, err := runWorkspaceCmd(t)
+	require.Error(t, err)
+	require.NotErrorIs(t, err, errVMTokenOnly)
+
+	t.Setenv(authpkg.EnvVMToken, "vm-token")
+	t.Setenv(authpkg.EnvVMTokenURL, "https://instance-manager.services.bitrise.io/vm/tokens")
+
+	_, err = runWorkspaceCmd(t)
+	require.ErrorIs(t, err, errVMTokenOnly)
+}

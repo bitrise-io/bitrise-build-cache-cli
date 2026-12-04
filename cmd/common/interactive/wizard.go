@@ -10,6 +10,7 @@ import (
 
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/cmd/common"
 	authpkg "github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/auth"
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/auth/live"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/auth/store"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/authprompt"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/tui"
@@ -95,7 +96,7 @@ func (*huhWizard) Run(ctx context.Context) error {
 		groups = append(groups, authprompt.Group(&workspaceID, &authToken))
 	}
 
-	if usernamePersistable(origin) {
+	if usernamePersistable(origin) && !auth.StandsIn {
 		groups = append(groups,
 			huh.NewGroup(
 				huh.NewInput().
@@ -143,8 +144,7 @@ func (*huhWizard) Run(ctx context.Context) error {
 		StoredUsername: storedUsername,
 	})
 
-	envs[authpkg.EnvWorkspaceID] = workspaceID
-	envs[authpkg.EnvAuthToken] = authToken
+	exportWizardCredential(envs, origin, workspaceID, authToken)
 
 	if err := runSelectedTools(ctx, logger, selectedTools, envs, pushEnabled, compressXcode); err != nil {
 		return err
@@ -153,6 +153,18 @@ func (*huhWizard) Run(ctx context.Context) error {
 	warnRestartStale(ctx, logger, selectedTools)
 
 	return nil
+}
+
+// exportWizardCredential hands the form's credential to the activations. A short-lived one,
+// or one standing in for the VM token, is left for them to resolve again: as an env token
+// they would pin it into the store.
+func exportWizardCredential(envs map[string]string, origin authpkg.Origin, workspaceID, authToken string) {
+	if origin.ShortLived() || live.StandsInForVMToken(origin, envs) {
+		return
+	}
+
+	envs[authpkg.EnvWorkspaceID] = workspaceID
+	envs[authpkg.EnvAuthToken] = authToken
 }
 
 // wizardCredentials are the credential values the form ended up with.
@@ -176,6 +188,12 @@ func persistWizardCredentialsTo(
 	auth wizardAuth,
 	creds wizardCredentials,
 ) {
+	if auth.Origin.ShortLived() || auth.StandsIn {
+		logger.TInfof("Using credentials resolved by the CLI.")
+
+		return
+	}
+
 	merged := auth.Stored
 	merged.AuthToken = creds.AuthToken
 	merged.WorkspaceID = creds.WorkspaceID
@@ -226,8 +244,6 @@ func persistWizardCredentialsTo(
 		logUsername()
 		logger.Infof("You can now remove them from your shell rc files.")
 	case authpkg.BackendJWT:
-		// Per-build, don't persist.
-		logger.TInfof("Using credentials resolved by the CLI.")
 	case authpkg.BackendFile:
 		result, err := saveFn(target, merged, true)
 		if err != nil {
@@ -256,10 +272,10 @@ func persistWizardCredentialsTo(
 }
 
 // usernamePersistable reports whether a display name can be stored for this
-// credential. Everything except a CI JWT qualifies: the JWT is minted per build,
-// so there is nothing durable to attach a name to.
+// credential. A short-lived one never reaches a store, so there is nothing durable
+// to attach a name to.
 func usernamePersistable(origin authpkg.Origin) bool {
-	return origin.Backend != authpkg.BackendJWT
+	return !origin.ShortLived()
 }
 
 func persistCredentials(kc store.Store, existing authpkg.TokenSet, workspaceID, authToken, username string) error {

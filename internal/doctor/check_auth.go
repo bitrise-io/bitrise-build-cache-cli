@@ -16,9 +16,11 @@ func (d *Doctor) authCheck() Check {
 			// Read-only: report the credential that is on the machine, not the one a
 			// refresh would produce.
 			cred, origin, err := d.storedFirstResolver().ResolveNoRefresh(d.Envs)
+			// Non-empty means builds exchange the VM token, whatever resolved offline.
+			brokering := d.resolver().BrokeringEnv(d.Envs)
 			// A workspace-less login is still unusable auth, so it fails the check —
 			// but the fix is picking one, not signing in again.
-			if errors.Is(err, auth.ErrWorkspaceNotSelected) {
+			if errors.Is(err, auth.ErrWorkspaceNotSelected) && brokering == "" {
 				return Result{
 					State:   StateError,
 					Detail:  "signed in, but no workspace is selected",
@@ -27,8 +29,11 @@ func (d *Doctor) authCheck() Check {
 				}
 			}
 			resolved := err == nil && origin.Resolved()
-			if res, ok := oidcResult(d.Envs, resolved); ok {
+			if res, ok := oidcResult(d.Envs, resolved, brokering); ok {
 				return res
+			}
+			if brokering != "" {
+				return Result{State: StateOK, Detail: live.DescribePendingBroker()}
 			}
 			if !resolved {
 				return Result{
@@ -46,8 +51,9 @@ func (d *Doctor) authCheck() Check {
 
 // oidcResult covers a configured OIDC exchange, which this offline check never
 // performs, so nothing on the machine yet is not "no credentials". A policy the job
-// can't use is reported even when another credential resolved.
-func oidcResult(envs map[string]string, resolved bool) (Result, bool) {
+// can't use is reported even when another credential resolved, or when builds will
+// exchange the VM token named by brokering instead.
+func oidcResult(envs map[string]string, resolved bool, brokering string) (Result, bool) {
 	if !auth.OIDCPolicyConfigured(envs) {
 		return Result{}, false
 	}
@@ -61,6 +67,8 @@ func oidcResult(envs map[string]string, resolved bool) (Result, bool) {
 	}
 
 	switch {
+	case misconfigured != nil && brokering != "":
+		return Result{State: StateWarn, Detail: misconfigured.Error() + "; builds exchange the VM token (" + brokering + ") instead"}, true
 	case misconfigured != nil && resolved:
 		return Result{State: StateWarn, Detail: misconfigured.Error()}, true
 	case misconfigured != nil:
@@ -98,6 +106,7 @@ func (d *Doctor) resolver() *live.Resolver {
 			return auth.Credential{}, auth.Origin{}, false
 		}
 	}
+	r.Broker = d.AuthBroker
 
 	return r
 }

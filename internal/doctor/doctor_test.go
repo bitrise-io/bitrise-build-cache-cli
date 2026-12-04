@@ -5,6 +5,7 @@ package doctor
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"os"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	keyring "github.com/zalando/go-keyring"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
@@ -22,7 +24,9 @@ import (
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/auth/keychain"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/auth/store"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/build_cache/kv"
+	multiplatformconfig "github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/config/multiplatform"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/toolconfig"
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/utils"
 )
 
 // ──────────────────────────── fakes ────────────────────────────
@@ -967,4 +971,231 @@ func TestAuthCheck_OIDCMisconfiguredBesideAWorkingCredentialWarns(t *testing.T) 
 
 	assert.Equal(t, StateWarn, res.State)
 	assert.Contains(t, res.Detail, authpkg.EnvWorkspaceID)
+}
+
+// Like OIDC, a VM token the check never exchanges is not "no credentials".
+func TestAuthCheck_VMTokenBeforeTheFirstExchangeIsNotMissing(t *testing.T) {
+	r := newMinimalDoctor(t)
+	r.AuthBackends = []store.Store{fakeAuthStore{err: keychain.ErrNotFound}}
+	r.Envs = map[string]string{
+		authpkg.EnvVMToken:    "vm-token",
+		authpkg.EnvVMTokenURL: "https://instance-manager.services.bitrise.io/vm/tokens",
+	}
+
+	res := r.authCheck().Diagnose(context.Background())
+
+	assert.Equal(t, StateOK, res.State)
+	assert.Contains(t, res.Detail, "VM token (brokered)")
+}
+
+// Builds still get a credential from the VM token, just not the way the user set up.
+func TestAuthCheck_OIDCMisconfiguredBesideAVMTokenWarns(t *testing.T) {
+	r := newMinimalDoctor(t)
+	r.AuthBackends = []store.Store{fakeAuthStore{err: keychain.ErrNotFound}}
+	envs := oidcDoctorEnvs()
+	delete(envs, authpkg.EnvGitHubOIDCRequestURL)
+	delete(envs, authpkg.EnvGitHubOIDCRequestToken)
+	envs[authpkg.EnvVMToken] = "vm-token"
+	envs[authpkg.EnvVMTokenURL] = "https://instance-manager.services.bitrise.io/vm/tokens"
+	r.Envs = envs
+
+	res := r.authCheck().Diagnose(context.Background())
+
+	assert.Equal(t, StateWarn, res.State)
+	assert.Contains(t, res.Detail, "id-token: write")
+	assert.Contains(t, res.Detail, "builds exchange the VM token ("+authpkg.EnvVMToken+") instead")
+}
+
+func vmTokenEnvs() map[string]string {
+	return map[string]string{
+		authpkg.EnvVMToken:    "vm-token",
+		authpkg.EnvVMTokenURL: "https://instance-manager.services.bitrise.io/vm/tokens",
+	}
+}
+
+// Builds exchange the VM token ahead of a PAT left only in the authConfig block.
+func TestAuthCheck_VMTokenBeatsABlockOnlyPAT(t *testing.T) {
+	keyring.MockInit()
+	t.Setenv("HOME", t.TempDir())
+	require.NoError(t, multiplatformconfig.Update(
+		utils.DefaultOsProxy{}, utils.DefaultEncoderFactory{}, utils.DefaultDecoderFactory{},
+		func(cfg *multiplatformconfig.Config) {
+			cfg.AuthConfig = multiplatformconfig.NewAnalyticsAuthConfig(
+				authpkg.Credential{Token: "block-pat", WorkspaceID: "block-ws"},
+				authpkg.Origin{Backend: authpkg.BackendFile, Provenance: authpkg.ProvenanceStatic},
+			)
+		},
+	))
+	r := newMinimalDoctor(t)
+	r.AuthBackends = nil
+
+	res := r.authCheck().Diagnose(context.Background())
+	require.Equal(t, StateOK, res.State)
+	require.Contains(t, res.Detail, "block-ws", "without a VM token the block's PAT is the credential")
+
+	r.Envs = vmTokenEnvs()
+	res = r.authCheck().Diagnose(context.Background())
+
+	assert.Equal(t, StateOK, res.State)
+	assert.Contains(t, res.Detail, "VM token (brokered)")
+	assert.NotContains(t, res.Detail, "block-ws")
+}
+
+// A login with no workspace is skipped by builds, which exchange the VM token instead.
+func TestAuthCheck_VMTokenBeatsAWorkspacelessLogin(t *testing.T) {
+	r := newMinimalDoctor(t)
+	r.AuthBackends = []store.Store{fakeAuthStore{creds: authpkg.TokenSet{AuthToken: "pat", RefreshToken: "refresh"}}}
+	r.Envs = vmTokenEnvs()
+
+	res := r.authCheck().Diagnose(context.Background())
+
+	assert.Equal(t, StateOK, res.State)
+	assert.Contains(t, res.Detail, "VM token (brokered)")
+}
+
+// Builds send the exchanged token, so that is what the probe must test.
+func TestAuthBackendCheck_probesWithTheExchangedVMToken(t *testing.T) {
+	r := newMinimalDoctor(t)
+	r.AuthBackends = []store.Store{fakeAuthStore{err: keychain.ErrNotFound}}
+	r.Envs = vmTokenEnvs()
+	var exchanged time.Time
+	var exchangeHasDeadline bool
+	r.AuthBroker = func(ctx context.Context, _ map[string]string) (authpkg.Credential, error) {
+		_, exchangeHasDeadline = ctx.Deadline()
+		time.Sleep(time.Millisecond)
+		exchanged = time.Now()
+
+		return authpkg.Credential{Token: "brokered-jwt", WorkspaceID: "brokered-ws"}, nil
+	}
+	var probed authpkg.Credential
+	var probeDeadline time.Time
+	r.BackendProbe = func(ctx context.Context, cred authpkg.Credential, _ map[string]string) (time.Duration, error) {
+		probed = cred
+		probeDeadline, _ = ctx.Deadline()
+
+		return time.Millisecond, nil
+	}
+
+	res := r.authBackendCheck().Diagnose(context.Background())
+
+	assert.Equal(t, StateOK, res.State)
+	assert.Equal(t, "brokered-jwt", probed.Token)
+	assert.False(t, probeDeadline.Before(exchanged.Add(backendProbeTimeout)), "the exchange must not spend the probe's budget")
+	assert.False(t, exchangeHasDeadline, "the exchange runs on the client's own timeout")
+	assert.Contains(t, res.Detail, "workspace=brokered-ws")
+	assert.NotContains(t, res.Detail, "brokered-jwt")
+}
+
+func TestAuthBackendCheck_failedVMTokenExchangeIsAnError(t *testing.T) {
+	r := newMinimalDoctor(t)
+	r.AuthBackends = []store.Store{fakeAuthStore{err: keychain.ErrNotFound}}
+	r.Envs = vmTokenEnvs()
+	r.Envs[authpkg.EnvVMToken] = "s3cret"
+	r.AuthBroker = func(context.Context, map[string]string) (authpkg.Credential, error) {
+		return authpkg.Credential{}, errors.New("broker a Build Cache token: status 401: revoked")
+	}
+	r.BackendProbe = func(context.Context, authpkg.Credential, map[string]string) (time.Duration, error) {
+		t.Error("nothing to probe with")
+
+		return 0, nil
+	}
+
+	res := r.authBackendCheck().Diagnose(context.Background())
+
+	assert.Equal(t, StateError, res.State)
+	assert.Contains(t, res.Detail, "vm-token-exchange-failed")
+	assert.Contains(t, res.Detail, "status 401: revoked")
+	assert.NotContains(t, res.Detail, "s3cret")
+}
+
+// Resolve falls through a failed exchange to the workspace error, which hides the cause.
+func TestAuthBackendCheck_failedVMTokenExchangeBesideAWorkspacelessLogin(t *testing.T) {
+	r := newMinimalDoctor(t)
+	r.AuthBackends = []store.Store{fakeAuthStore{creds: authpkg.TokenSet{AuthToken: "pat", RefreshToken: "refresh"}}}
+	r.Envs = vmTokenEnvs()
+	r.AuthBroker = func(context.Context, map[string]string) (authpkg.Credential, error) {
+		return authpkg.Credential{}, errors.New("broker a Build Cache token: status 401: revoked")
+	}
+
+	res := r.authBackendCheck().Diagnose(context.Background())
+
+	assert.Equal(t, StateError, res.State)
+	assert.Contains(t, res.Detail, "vm-token-exchange-failed: broker a Build Cache token: status 401: revoked")
+	assert.NotContains(t, res.Detail, authpkg.ErrWorkspaceNotSelected.Error())
+}
+
+// Builds would fall through to the block's token; the check is about the exchange.
+func TestAuthBackendCheck_failedVMTokenExchangeDoesNotProbeTheBlockToken(t *testing.T) {
+	keyring.MockInit()
+	t.Setenv("HOME", t.TempDir())
+	require.NoError(t, multiplatformconfig.Update(
+		utils.DefaultOsProxy{}, utils.DefaultEncoderFactory{}, utils.DefaultDecoderFactory{},
+		func(cfg *multiplatformconfig.Config) {
+			cfg.AuthConfig = multiplatformconfig.NewAnalyticsAuthConfig(
+				authpkg.Credential{Token: "block-pat", WorkspaceID: "block-ws"},
+				authpkg.Origin{Backend: authpkg.BackendFile, Provenance: authpkg.ProvenanceStatic},
+			)
+		},
+	))
+	r := newMinimalDoctor(t)
+	r.AuthBackends = nil
+	r.Envs = vmTokenEnvs()
+	r.AuthBroker = func(context.Context, map[string]string) (authpkg.Credential, error) {
+		return authpkg.Credential{}, errors.New("broker a Build Cache token: status 401: revoked")
+	}
+	r.BackendProbe = func(context.Context, authpkg.Credential, map[string]string) (time.Duration, error) {
+		t.Error("the block's token is not what the check tests")
+
+		return 0, nil
+	}
+
+	res := r.authBackendCheck().Diagnose(context.Background())
+
+	assert.Equal(t, StateError, res.State)
+	assert.Contains(t, res.Detail, "vm-token-exchange-failed")
+	assert.Contains(t, res.Detail, "status 401: revoked")
+}
+
+func TestAuthBackendCheck_slowVMTokenExchangeIsAWarning(t *testing.T) {
+	r := newMinimalDoctor(t)
+	r.AuthBackends = []store.Store{fakeAuthStore{err: keychain.ErrNotFound}}
+	r.Envs = vmTokenEnvs()
+	r.AuthBroker = func(context.Context, map[string]string) (authpkg.Credential, error) {
+		return authpkg.Credential{}, fmt.Errorf("broker a Build Cache token: %w", context.DeadlineExceeded)
+	}
+
+	res := r.authBackendCheck().Diagnose(context.Background())
+
+	assert.Equal(t, StateWarn, res.State)
+	assert.Contains(t, res.Detail, "vm-token-exchange-failed")
+}
+
+// A stored login wins over the VM token, so it is what the check names.
+func TestAuthCheck_StoredLoginBeatsTheVMToken(t *testing.T) {
+	r := newMinimalDoctor(t)
+	r.AuthBackends = []store.Store{fakeAuthStore{creds: authpkg.TokenSet{AuthToken: "t", WorkspaceID: "w"}}}
+	r.Envs = map[string]string{
+		authpkg.EnvVMToken:    "vm-token",
+		authpkg.EnvVMTokenURL: "https://instance-manager.services.bitrise.io/vm/tokens",
+	}
+
+	res := r.authCheck().Diagnose(context.Background())
+
+	assert.Equal(t, StateOK, res.State)
+	assert.NotContains(t, res.Detail, "VM token")
+}
+
+// The pending exchange must not hide a stored token the CLI cannot send.
+func TestAuthCheck_VMTokenDoesNotMaskABrokenStoredToken(t *testing.T) {
+	r := newMinimalDoctor(t)
+	r.AuthBackends = []store.Store{fakeAuthStore{creds: authpkg.TokenSet{AuthToken: "bad\x01tok", WorkspaceID: "w"}}}
+	r.Envs = map[string]string{
+		authpkg.EnvVMToken:    "vm-token",
+		authpkg.EnvVMTokenURL: "https://instance-manager.services.bitrise.io/vm/tokens",
+	}
+
+	res := r.authCheck().Diagnose(context.Background())
+
+	assert.NotEqual(t, StateOK, res.State)
+	assert.NotContains(t, res.Detail, "VM token")
 }

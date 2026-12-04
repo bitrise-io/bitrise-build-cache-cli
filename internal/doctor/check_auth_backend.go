@@ -30,13 +30,16 @@ func (d *Doctor) authBackendCheck() Check {
 	return Check{
 		Name: "auth-backend",
 		Diagnose: func(ctx context.Context) Result {
-			cfg, origin, err := d.resolver().ResolveNoRefresh(d.Envs)
+			cfg, origin, err := d.probeCredential(ctx)
 			srcLabel := origin.ShortLabel()
 			if errors.Is(err, auth.ErrTokenNonPrintable) {
 				return Result{
 					State:  StateError,
 					Detail: "token-malformed: " + auth.ErrTokenNonPrintable.Error(),
 				}
+			}
+			if errors.Is(err, errVMTokenExchange) {
+				return Result{State: backendErrorState(err), Detail: err.Error()}
 			}
 			if err != nil {
 				return Result{State: StateOK, Detail: "skipped (source=none, no credentials resolvable: " + err.Error() + ")"}
@@ -70,6 +73,24 @@ func (d *Doctor) authBackendCheck() Check {
 			}
 		},
 	}
+}
+
+var errVMTokenExchange = errors.New("vm-token-exchange-failed")
+
+// probeCredential performs the VM token exchange where BrokeringEnv says builds will,
+// unlike elsewhere in the doctor.
+func (d *Doctor) probeCredential(ctx context.Context) (auth.Credential, auth.Origin, error) {
+	resolver := d.resolver()
+	if resolver.BrokeringEnv(d.Envs) == "" {
+		return resolver.ResolveNoRefresh(d.Envs) //nolint:wrapcheck // sentinel; the check errors.Is on it
+	}
+
+	cred, origin, err := resolver.Brokered(ctx, d.Envs)
+	if err != nil {
+		return cred, origin, fmt.Errorf("%w: %w", errVMTokenExchange, err)
+	}
+
+	return cred, origin, nil
 }
 
 func backendErrorFixable(err error) bool {

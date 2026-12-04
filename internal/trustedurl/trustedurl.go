@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"unicode/utf8"
 )
 
 //nolint:gochecknoglobals
@@ -29,6 +30,11 @@ func Allowed(raw string, schemes ...string) bool {
 		return false
 	}
 
+	// Lower-casing folds some non-ASCII letters onto ASCII ones, while the HTTP client
+	// would dial the punycode name.
+	if !isASCII(parsed.Hostname()) {
+		return false
+	}
 	host := strings.ToLower(parsed.Hostname())
 	if allowLoopback && isLoopback(host) {
 		return true
@@ -53,6 +59,16 @@ func FromEnv(envs map[string]string, key string, schemes ...string) string {
 	}
 
 	return value
+}
+
+func isASCII(s string) bool {
+	for i := range len(s) {
+		if s[i] >= utf8.RuneSelf {
+			return false
+		}
+	}
+
+	return true
 }
 
 func isLoopback(host string) bool {

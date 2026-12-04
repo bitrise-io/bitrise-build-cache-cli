@@ -5,6 +5,7 @@ import (
 
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/auth"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/auth/store"
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/auth/vmtoken"
 )
 
 // Writes an env- or JWT-sourced credential to disk so the processes activation
@@ -17,14 +18,19 @@ func (r *Resolver) ResolvePinned(ctx context.Context, envs map[string]string, is
 		return cred, origin, err
 	}
 
-	// A JWT or an OIDC-exchanged token lives for one build at most, so it goes only to
-	// the authConfig block the analytics readers expect: the credentials block would
-	// serve it, expired, to a later job.
-	if origin.Backend == auth.BackendJWT || origin.Provenance == auth.ProvenanceOIDC {
+	// A JWT or an OIDC-exchanged token is short-lived, so it goes only to the authConfig
+	// block the analytics readers expect: the credentials block would serve it, expired,
+	// to a later job. A brokered token is pinned off CI too, for the readers that never
+	// broker; the block outlives it, so the read-back skips it once expired.
+	if origin.ShortLived() {
 		if legacyErr := writeAnalyticsCredential(cred, origin); legacyErr != nil {
 			r.debugf("could not mirror the credential to the analytics config: %s", legacyErr)
 		}
 
+		return cred, origin, nil
+	}
+
+	if StandsInForVMToken(origin, envs) {
 		return cred, origin, nil
 	}
 
@@ -50,6 +56,12 @@ func (r *Resolver) ResolvePinned(ctx context.Context, envs map[string]string, is
 	result.WarnFallback(r.Logger)
 
 	return cred, origin, nil
+}
+
+// StandsInForVMToken reports the legacy block's token resolved beside a VM token. It must
+// not be stored or exported: there it would outrank the VM token it only stood in for.
+func StandsInForVMToken(origin auth.Origin, envs map[string]string) bool {
+	return origin.Provenance == auth.ProvenanceStatic && vmtoken.TokenEnv(envs) != ""
 }
 
 func (r *Resolver) pinTarget(isCI bool) store.Store {

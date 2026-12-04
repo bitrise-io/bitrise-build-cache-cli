@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"time"
 
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/auth"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/auth/keychain"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/auth/store"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/config/common"
@@ -87,8 +88,10 @@ type Doctor struct {
 	// AuthBackends overrides the credential stores the checks read; nil means the
 	// real keychain and config file.
 	AuthBackends []store.Store
-	Keyring      keychain.Backend
-	LookPath     func(string) (string, error)
+	// AuthBroker overrides the VM token exchange; nil means the real client.
+	AuthBroker func(ctx context.Context, envs map[string]string) (auth.Credential, error)
+	Keyring    keychain.Backend
+	LookPath   func(string) (string, error)
 	// StateDirCandidates are the log dirs to check; nil derives them from the
 	// activated tools, so an Xcode-only setup isn't asked about ccache's.
 	StateDirCandidates []string

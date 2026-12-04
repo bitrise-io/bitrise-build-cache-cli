@@ -29,6 +29,8 @@ func TestAllowed(t *testing.T) {
 		{"https://evil.example", []string{"https"}, false},
 		{"https://evilbitrise.io", []string{"https"}, false},
 		{"https://bitrise.io.evil.example", []string{"https"}, false},
+		{"https://bitr\u0130se.io/x", []string{"https"}, false},
+		{"https://\u0130nstance.bitrise.io", []string{"https"}, false},
 		{"https://app.bitrise.io@evil.example", []string{"https"}, false},
 		{"https://evil.example@app.bitrise.io", []string{"https"}, false},
 		{"https://evil.example/?u=app.bitrise.io", []string{"https"}, false},
