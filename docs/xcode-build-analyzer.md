@@ -169,9 +169,10 @@ It is JSON (not the YAML `manifest-*.xcbuild` older write-ups describe):
   `P2:target-<name>-<guid>-SDKROOT:<sdk>:SDK_VARIANT:<variant>:Debug:`)
   followed by the description.
 - `tool` is llbuild's tool label: `shell`, `swift-driver-compilation`,
-  `linker`, `file-copy`, `phony`, `auxiliary-file`, … It calls most actions
+  `linker`, `file-copy`, `phony`, `auxiliary-file`, … It is often a generic
   `shell` (Ld, CreateUniversalBinary, ExtractAppIntentsMetadata, …), so a
-  Task's tool is its action instead: the first word of its key.
+  Task's tool is its action instead: the first word of its signature, or of
+  its description on a planned-only task.
 - `description` is the activity-log section signature without the
   `(in target 'X' from project 'Y')` suffix the log appends. It is the
   **join key**.

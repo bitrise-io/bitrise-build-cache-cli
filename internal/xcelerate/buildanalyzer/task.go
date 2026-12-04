@@ -13,13 +13,14 @@ type Task struct {
 	// ` (in target 'Foo')` when it has one, or the full manifest key where
 	// another row has that key too.
 	Key string `json:"key"`
-	// Target is a best-effort extraction of the target name from the section
-	// signature; empty when the signature doesn't include a `in target 'X'`
-	// clause (preparation / compute-graph sections).
+	// Target is the name in the signature's `in target 'X'` clause, or in the
+	// manifest key on a planned-only Task; empty when there is none
+	// (preparation / compute-graph sections).
 	Target string `json:"target,omitempty"`
-	// Tool is the action, the first word of Key (`Ld`, `SwiftCompile`,
-	// `CompileC`, …); llbuild's tool label would call most of them `shell`.
-	Tool      string        `json:"tool,omitempty"`
+	// Tool is the action, the first word of the signature, or of the
+	// description on a planned-only Task (`Ld`, `SwiftCompile`, …);
+	// llbuild's own tool label is often a generic `shell`.
+	Tool string `json:"tool,omitempty"`
 	// StartedAt and Duration are zero, and left out of the JSON, on a planned-only Task.
 	StartedAt time.Time     `json:"startedAt,omitzero"`
 	Duration  time.Duration `json:"duration,omitzero"`
