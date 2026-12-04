@@ -15,12 +15,14 @@ import (
 func ranBuild(n int) (Report, Snapshot) {
 	const iteration = 2
 
+	// A full 8-byte signature, so each task pays the hex encoding a real row does.
+	signature := []byte{0x9f, 0xc2, 0xe7, 0x15, 0x83, 0xcb, 0xe7, 0xbe}
 	snap := Snapshot{Iteration: iteration, Rules: make(map[string]RuleResult, n)}
 	report := Report{Tasks: make([]Task, 0, n)}
 
 	for i := range n {
 		manifestKey := fmt.Sprintf("P0:target-T%d:Compile %d", i/100, i)
-		snap.Rules["C"+manifestKey] = RuleResult{Key: "C" + manifestKey, Iteration: iteration}
+		snap.Rules["C"+manifestKey] = RuleResult{Key: "C" + manifestKey, Iteration: iteration, Signature: signature}
 		report.Tasks = append(report.Tasks, Task{Key: manifestKey, ManifestKey: manifestKey, Ran: true})
 	}
 
