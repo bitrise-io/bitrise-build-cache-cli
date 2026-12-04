@@ -791,15 +791,18 @@ func TestJoinManifest_MatchesByDescription_KeepsTool_FillsIO(t *testing.T) {
 func TestJoinManifest_AppendsPlannedNotRanTasks(t *testing.T) {
 	const (
 		ld     = "Ld /dd/Nuke normal"
-		notRun = "ProcessInfoPlistFile /dd/Nuke.framework/Versions/A/Resources/Info.plist /src/Info.plist"
+		notRun = "PhaseScriptExecution Lint /dd/Script-1.sh"
 	)
 	report := buildanalyzer.Report{
 		Tasks: []buildanalyzer.Task{{Key: logKey(ld, "Nuke"), Ran: true}},
 	}
 	manifest := buildanalyzer.Manifest{
 		Commands: map[string]buildanalyzer.ManifestCommand{
-			targetKey(2, "Nuke", ld):                      {Tool: "linker", Description: ld},
-			targetKey(0, "Nuke", notRun):                  {Tool: "info-plist-processor", Description: notRun},
+			targetKey(2, "Nuke", ld): {Tool: "linker", Description: ld},
+			targetKey(2, "Nuke", notRun): {
+				Tool: "shell", Description: notRun, Args: []string{"/bin/sh", "-c", "/dd/Script-1.sh"},
+				Inputs: []string{"/dd/Script-1.sh"}, Outputs: []string{"<execute-shell-script-Nuke>"},
+			},
 			"P0:::Gate WorkspaceHeaderMapVFSFilesWritten": {Tool: "phony"},
 		},
 	}
@@ -811,7 +814,11 @@ func TestJoinManifest_AppendsPlannedNotRanTasks(t *testing.T) {
 	assert.False(t, planned.Ran)
 	assert.True(t, planned.Planned)
 	assert.Equal(t, plannedKey(notRun, "Nuke"), planned.Key)
-	assert.Equal(t, "ProcessInfoPlistFile", planned.Tool, "the description's first word, not llbuild's tool label")
+	assert.Equal(t, "PhaseScriptExecution", planned.Tool, "the description's first word, not llbuild's tool label")
+	assert.Equal(t, 2, planned.Priority)
+	assert.Equal(t, []string{"/dd/Script-1.sh"}, planned.Inputs)
+	assert.Equal(t, []string{"<execute-shell-script-Nuke>"}, planned.Outputs)
+	assert.Equal(t, []string{"/bin/sh", "-c", "/dd/Script-1.sh"}, planned.Args)
 
 	encoded, err := json.Marshal(planned)
 	require.NoError(t, err)
