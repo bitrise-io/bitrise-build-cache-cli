@@ -9,7 +9,9 @@ import "time"
 type Task struct {
 	// Key is the section signature, e.g.
 	// `Ld /path/Foo.app/Foo normal (in target 'Foo' from project 'Foo')`;
-	// on a planned-only Task, its Command's description.
+	// on a planned-only Task, its Command's description, followed by
+	// ` (in target 'Foo')` when it has one, or the full manifest key where
+	// another row has that key too.
 	Key string `json:"key"`
 	// Target is a best-effort extraction of the target name from the section
 	// signature; empty when the signature doesn't include a `in target 'X'`

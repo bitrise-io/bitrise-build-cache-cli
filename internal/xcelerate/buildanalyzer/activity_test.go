@@ -754,6 +754,11 @@ func logKey(description, target string) string {
 	return fmt.Sprintf("%s (in target '%s' from project 'Nuke')", description, target)
 }
 
+// plannedKey is the Task.Key of a target's planned-only task.
+func plannedKey(description, target string) string {
+	return fmt.Sprintf("%s (in target '%s')", description, target)
+}
+
 func TestJoinManifest_MatchesByDescription_KeepsTool_FillsIO(t *testing.T) {
 	const ld = "Ld /dd/Build/Products/Debug/Nuke.framework/Versions/A/Nuke normal"
 	report := buildanalyzer.Report{
@@ -804,7 +809,7 @@ func TestJoinManifest_AppendsPlannedNotRanTasks(t *testing.T) {
 	planned := report.Tasks[1]
 	assert.False(t, planned.Ran)
 	assert.True(t, planned.Planned)
-	assert.Equal(t, notRun, planned.Key)
+	assert.Equal(t, plannedKey(notRun, "Nuke"), planned.Key)
 	assert.Equal(t, "ProcessInfoPlistFile", planned.Tool, "the description's first word, not llbuild's tool label")
 }
 
@@ -829,7 +834,10 @@ func TestJoinManifest_DerivesDependencyEdgesFromFilePaths(t *testing.T) {
 	buildanalyzer.JoinManifest(&report, manifest)
 
 	// Sorted on From.
-	assert.Equal(t, []buildanalyzer.Dependency{{From: writeA, To: ld}, {From: writeB, To: ld}}, report.Dependencies)
+	assert.Equal(t, []buildanalyzer.Dependency{
+		{From: plannedKey(writeA, "Nuke"), To: plannedKey(ld, "Nuke")},
+		{From: plannedKey(writeB, "Nuke"), To: plannedKey(ld, "Nuke")},
+	}, report.Dependencies)
 }
 
 func TestJoinManifest_UnescapesBackslashSpace(t *testing.T) {
@@ -1091,7 +1099,7 @@ func TestJoinManifest_KeepsPriorityAndDescriptionOffTheManifestKey(t *testing.T)
 		assert.False(t, task.Ran)
 		plannedOnly[task.ManifestKey] = task
 	}
-	assert.Equal(t, cpResource, plannedOnly[targetKey(0, "Nuke", cpResource)].Key, "the SDKROOT specialization stays off the key")
+	assert.Equal(t, plannedKey(cpResource, "Nuke"), plannedOnly[targetKey(0, "Nuke", cpResource)].Key, "the SDKROOT specialization stays off the key")
 	assert.Equal(t, createDir, plannedOnly["P0:::"+createDir].Key)
 	assert.Equal(t, "unprefixed", plannedOnly["unprefixed"].Key, "a key that does not end in its description stays whole")
 	for _, task := range plannedOnly {
@@ -1196,6 +1204,56 @@ func TestJoinManifest_SameTargetTwiceTakesTheNextUnmatchedCommand(t *testing.T) 
 	assert.ElementsMatch(t, []string{macos, simulator}, []string{report.Tasks[0].ManifestKey, report.Tasks[1].ManifestKey})
 }
 
+func TestJoinManifest_PlannedOnlyKeyFallsBackToTheManifestKeyOnACollision(t *testing.T) {
+	const (
+		desc     = "ExtractAppIntentsMetadata"
+		createBD = "CreateBuildDirectory /dd/Build/Products"
+	)
+	sdkKey := func(target, sdk string) string {
+		return fmt.Sprintf("P0:target-%s-%s-SDKROOT:%s:SDK_VARIANT:%s:Debug:%s", target, nukeGUID, sdk, sdk, desc)
+	}
+	pkgKey := func(kind string) string {
+		return "P0:target-cmark-PACKAGE-" + kind + ":cmark-SDKROOT:macosx:SDK_VARIANT:macos:Debug:" + desc
+	}
+	otherProject := "P0:target-Core-" + strings.Repeat("ab", 32) + "-SDKROOT:macosx:SDK_VARIANT:macos:Debug:" + desc
+	report := buildanalyzer.Report{
+		// No project clause, so the planned-only twin of the command it matches would share its key.
+		Tasks: []buildanalyzer.Task{{Key: plannedKey(desc, "Solo"), Ran: true}},
+	}
+	manifest := buildanalyzer.Manifest{Commands: map[string]buildanalyzer.ManifestCommand{
+		targetKey(0, "App", desc):             {Description: desc, Outputs: []string{"/dd/App.appintents"}},
+		"P0:::" + createBD:                    {Description: createBD},
+		sdkKey("Nuke", "iphonesimulator27.2"): {Description: desc, Inputs: []string{"/dd/App.appintents"}},
+		sdkKey("Nuke", "macosx27.2"):          {Description: desc},
+		targetKey(0, "Core", desc):            {Description: desc},
+		otherProject:                          {Description: desc},
+		pkgKey("PRODUCT"):                     {Description: desc},
+		pkgKey("TARGET"):                      {Description: desc},
+		sdkKey("Solo", "iphonesimulator27.2"): {Description: desc},
+		sdkKey("Solo", "macosx27.2"):          {Description: desc},
+	}}
+
+	buildanalyzer.JoinManifest(&report, manifest)
+
+	require.Equal(t, sdkKey("Solo", "iphonesimulator27.2"), report.Tasks[0].ManifestKey)
+	keys := map[string]string{}
+	for _, task := range report.Tasks[1:] {
+		keys[task.ManifestKey] = task.Key
+	}
+	assert.Equal(t, map[string]string{
+		targetKey(0, "App", desc):             plannedKey(desc, "App"),
+		"P0:::" + createBD:                    createBD,
+		sdkKey("Nuke", "iphonesimulator27.2"): sdkKey("Nuke", "iphonesimulator27.2"),
+		sdkKey("Nuke", "macosx27.2"):          sdkKey("Nuke", "macosx27.2"),
+		targetKey(0, "Core", desc):            targetKey(0, "Core", desc),
+		otherProject:                          otherProject,
+		pkgKey("PRODUCT"):                     pkgKey("PRODUCT"),
+		pkgKey("TARGET"):                      pkgKey("TARGET"),
+		sdkKey("Solo", "macosx27.2"):          sdkKey("Solo", "macosx27.2"),
+	}, keys)
+	assert.Equal(t, []buildanalyzer.Dependency{{From: plannedKey(desc, "App"), To: sdkKey("Nuke", "iphonesimulator27.2")}}, report.Dependencies)
+}
+
 func TestJoinManifest_DependencyEndpointsAreTaskKeys(t *testing.T) {
 	const (
 		compile = "SwiftDriver Compilation Nuke normal arm64 com.apple.xcode.tools.swift.compiler"
@@ -1225,7 +1283,7 @@ func TestJoinManifest_DependencyEndpointsAreTaskKeys(t *testing.T) {
 	}
 	assert.ElementsMatch(t, []buildanalyzer.Dependency{
 		{From: subEvent, To: logKey(ld, "Nuke")},
-		{From: logKey(ld, "Nuke"), To: sign},
+		{From: logKey(ld, "Nuke"), To: plannedKey(sign, "Nuke")},
 	}, report.Dependencies)
 }
 

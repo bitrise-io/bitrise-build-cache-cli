@@ -160,12 +160,15 @@ func JoinManifest(report *Report, manifest Manifest) {
 		task.Inputs, task.Outputs, task.Args = cmd.Inputs, cmd.Outputs, cmd.Args
 	}
 
+	var plannedOnly []commandEntry
 	for _, entry := range entries {
-		if _, done := taskKeys[entry.manifestKey]; done {
-			continue
+		if _, done := taskKeys[entry.manifestKey]; !done {
+			plannedOnly = append(plannedOnly, entry)
 		}
+	}
 
-		key := plannedTaskKey(entry.manifestKey, entry.cmd.Description)
+	for i, key := range plannedTaskKeys(plannedOnly, report.Tasks) {
+		entry := plannedOnly[i]
 		taskKeys[entry.manifestKey] = key
 		report.Tasks = append(report.Tasks, Task{
 			Key:         key,
@@ -350,13 +353,42 @@ func normalizeMatchKey(s string) string {
 	return b.String()
 }
 
-// plannedTaskKey is the description a manifest key ends in, else the whole key.
-func plannedTaskKey(key, description string) string {
-	if strings.HasSuffix(key, ":"+description) {
-		return description
+// plannedTaskKeys names each planned-only Command by plannedTaskKey, or by its
+// full manifest key where another row takes that name too: one target built
+// for several SDKs, same-named targets of two projects, a package's product
+// and target of one name.
+func plannedTaskKeys(plannedOnly []commandEntry, ran []Task) []string {
+	taken := make(map[string]int, len(ran)+len(plannedOnly))
+	for _, task := range ran {
+		taken[task.Key] = 1
 	}
 
-	return key
+	keys := make([]string, len(plannedOnly))
+	for i, entry := range plannedOnly {
+		keys[i] = plannedTaskKey(entry)
+		taken[keys[i]]++
+	}
+
+	for i, entry := range plannedOnly {
+		if taken[keys[i]] > 1 {
+			keys[i] = entry.manifestKey
+		}
+	}
+
+	return keys
+}
+
+// plannedTaskKey is the description a manifest key ends in, followed by
+// ` (in target '<name>')` when the key is target-scoped; else the whole key.
+func plannedTaskKey(entry commandEntry) string {
+	switch {
+	case !strings.HasSuffix(entry.manifestKey, ":"+entry.cmd.Description):
+		return entry.manifestKey
+	case entry.target == "":
+		return entry.cmd.Description
+	default:
+		return entry.cmd.Description + " (in target '" + entry.target + "')"
+	}
 }
 
 // manifestKeyRegexp reads the priority and, when target-scoped, the target
