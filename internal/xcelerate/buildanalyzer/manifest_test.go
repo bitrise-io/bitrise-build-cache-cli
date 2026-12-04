@@ -80,8 +80,7 @@ func TestReadManifest_BadJSON(t *testing.T) {
 // planHash is the i-th 32-hex build plan name, ordered by name as i is.
 func planHash(i int) string { return fmt.Sprintf("%032x", i) }
 
-// writeBuildDataManifest writes `<name>.xcbuilddata/manifest.json` and dates
-// the dir dirMtime; Xcode bumps a plan dir's mtime when a build reuses it.
+// writeBuildDataManifest writes `<name>.xcbuilddata/manifest.json` and dates the dir dirMtime.
 func writeBuildDataManifest(t *testing.T, derivedData, name string, dirMtime time.Time) string {
 	t.Helper()
 

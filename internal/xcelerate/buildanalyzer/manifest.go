@@ -24,8 +24,7 @@ type Manifest struct {
 	Commands map[string]ManifestCommand `json:"commands"`
 }
 
-// ManifestCommand is one planned task inside `commands`; the join only
-// consumes the ones that carry a description.
+// ManifestCommand is one planned task inside `commands`.
 type ManifestCommand struct {
 	Tool        string   `json:"tool"`
 	Description string   `json:"description,omitempty"`

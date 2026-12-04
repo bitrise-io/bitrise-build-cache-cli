@@ -79,20 +79,13 @@ func MostRecentActivityLog(derivedData string) (string, error) {
 	return newest, nil
 }
 
-// JoinManifest extends report in place with manifest-sourced data:
-//   - matches each ran Task to the planned Command of its normalized
-//     description and target, and stamps Planned=true + fills
-//     Inputs/Outputs/Args.
-//   - appends a synthetic Task (Ran=false, Planned=true) for every Command
-//     that had no activity-log section.
-//   - derives Dependency edges from the manifest's input/output file-path
-//     join: when Command A outputs file F and Command B inputs F, emit an
-//     edge between the Task.Keys that represent A and B in the report.
-//
-// Commands with no description (phony, Gate included, and
-// stale-file-removal) are skipped, so the edges are direct file dependencies
-// between described Commands, not the full build ordering, which also runs
-// through description-less Gate nodes.
+// JoinManifest extends report in place: it matches each ran Task to the
+// Command of its normalized description and target, sets Planned=true and
+// fills Inputs/Outputs/Args; appends a synthetic Task (Ran=false,
+// Planned=true) for every Command that had no activity-log section; and
+// derives Dependency edges from the Commands' input/output file paths.
+// Commands with no description (phony, Gate included, and stale-file-removal)
+// are skipped.
 //
 // report.Tasks must be in ReadReport's order: a file-less SwiftCompile row's
 // driver is read off the row before it.
@@ -100,8 +93,7 @@ func JoinManifest(report *Report, manifest Manifest) {
 	entries := describedCommands(manifest)
 
 	byDescription := make(map[string][]commandEntry, len(entries))
-	// Swift sub-event rows have no command of their own and attach to their
-	// target's driver command.
+	// Swift sub-event rows have no command of their own and attach to their target's driver.
 	swiftDrivers := make(map[swiftDriver]commandEntry)
 
 	for _, entry := range entries {
@@ -391,8 +383,6 @@ func plannedTaskKeys(plannedOnly []commandEntry, ran []Task) []string {
 	return keys
 }
 
-// plannedTaskKey is the description a manifest key ends in, followed by
-// ` (in target '<name>')` when the key is target-scoped; else the whole key.
 func plannedTaskKey(entry commandEntry) string {
 	switch {
 	case !strings.HasSuffix(entry.manifestKey, ":"+entry.cmd.Description):

@@ -30,8 +30,7 @@ type Task struct {
 	// description and target, or, for a swift-driver sub-event row, to its
 	// target's driver.
 	Planned bool `json:"planned,omitempty"`
-	// Ran is true when the Task appears in the activity log; the planned-only
-	// Tasks JoinManifest appends carry Ran=false.
+	// Ran is true when the Task appears in the activity log.
 	Ran bool `json:"ran,omitempty"`
 	// Inputs / Outputs are the matched Command's llbuild-declared file
 	// paths. A driver's go on one row only, its own or else its first

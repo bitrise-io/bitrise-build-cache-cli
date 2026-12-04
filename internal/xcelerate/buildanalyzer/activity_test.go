@@ -915,9 +915,6 @@ func TestJoinManifest_NormalizesEscapedSpacesOnManifestSide(t *testing.T) {
 }
 
 func TestJoinManifest_AttachesSwiftSubEventsToParentDriver(t *testing.T) {
-	// Activity-log SwiftCompile / SwiftDriverJobDiscovery rows are sub-events
-	// of the swift driver with no separate manifest entry; they attach to
-	// their target's driver command.
 	const desc = "SwiftDriver Compilation MinimalApp normal arm64 com.apple.xcode.tools.swift.compiler"
 	report := buildanalyzer.Report{
 		Tasks: []buildanalyzer.Task{
