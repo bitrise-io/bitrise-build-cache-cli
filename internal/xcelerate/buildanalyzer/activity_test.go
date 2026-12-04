@@ -868,7 +868,7 @@ func TestJoinManifest_UnescapesBackslashSpace(t *testing.T) {
 			targetKey(0, "MinimalApp", desc): {
 				Tool:        "swift-driver-compilation",
 				Description: desc,
-				Outputs:     []string{"MinimalApp.swiftmodule"},
+				Outputs:     []string{"/dd/App.o"},
 			},
 		},
 	}
@@ -876,7 +876,7 @@ func TestJoinManifest_UnescapesBackslashSpace(t *testing.T) {
 	buildanalyzer.JoinManifest(&report, manifest)
 
 	assert.True(t, report.Tasks[0].Planned, "backslash-space normalization should still match")
-	assert.Equal(t, []string{"MinimalApp.swiftmodule"}, report.Tasks[0].Outputs, "the driver's own row, not a sub-event")
+	assert.Equal(t, []string{"/dd/App.o"}, report.Tasks[0].Outputs, "the driver's own row, not a sub-event")
 }
 
 func TestJoinManifest_UnescapesEveryBackslashEscape(t *testing.T) {
@@ -931,7 +931,7 @@ func TestJoinManifest_AttachesSwiftSubEventsToParentDriver(t *testing.T) {
 			targetKey(0, "MinimalApp", desc): {
 				Tool:        "swift-driver-compilation",
 				Description: desc,
-				Outputs:     []string{"MinimalApp.swiftmodule"},
+				Outputs:     []string{"/dd/App.o"},
 			},
 		},
 	}
@@ -942,7 +942,7 @@ func TestJoinManifest_AttachesSwiftSubEventsToParentDriver(t *testing.T) {
 		assert.True(t, task.Planned, "swift sub-event %d should attach to parent driver", i)
 		assert.Equal(t, strings.Fields(task.Key)[0], task.Tool, "sub-event %d keeps its own action", i)
 	}
-	assert.Equal(t, []string{"MinimalApp.swiftmodule"}, report.Tasks[0].Outputs, "without a driver row, its first sub-event carries the lists")
+	assert.Equal(t, []string{"/dd/App.o"}, report.Tasks[0].Outputs, "without a driver row, its first sub-event carries the lists")
 	assert.Empty(t, report.Tasks[1].Outputs)
 	assert.Empty(t, report.Tasks[2].Outputs)
 }
