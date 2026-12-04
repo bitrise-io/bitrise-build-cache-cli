@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/url"
 	"os"
 	"path/filepath"
 	"time"
@@ -128,10 +129,13 @@ func readBuildDB(ctx context.Context, path string) (Snapshot, error) {
 // EXCLUSIVE lock for a whole build with a 5 s busy timeout, so a locking reader could fail it.
 // whileUnchanged makes up for the missing lock.
 func openBuildDB(path string) (*sql.DB, error) {
-	dsn := "file:" + path + "?mode=ro&immutable=1"
+	query := "mode=ro&immutable=1"
 	if info, err := os.Stat(path + "-wal"); err == nil && info.Size() > 0 {
-		dsn = "file:" + path + "?mode=ro"
+		query = "mode=ro"
 	}
+
+	// Escaped, or a `#` / `?` in path cuts off mode=ro and SQLite creates the truncated path.
+	dsn := (&url.URL{Scheme: "file", OmitHost: true, Path: path, RawQuery: query}).String()
 
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {

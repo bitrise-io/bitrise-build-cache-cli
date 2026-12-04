@@ -7,6 +7,8 @@ import (
 	"database/sql"
 	"encoding/binary"
 	"errors"
+	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
@@ -117,6 +119,34 @@ func TestLocateBuildDB_PresentAndAbsent(t *testing.T) {
 	path, err = LocateBuildDB(dir)
 	require.NoError(t, err)
 	require.Equal(t, target, path)
+}
+
+func TestReadBuildDB_PathsThatAreNotURISafe(t *testing.T) {
+	src := prepareTempDB(t, []insertRow{{keyID: 1, key: "CA", builtAt: 1}}, 1)
+
+	// Labels, not the names: a subtest's TempDir keeps `#` and `%` from its name.
+	for label, name := range map[string]string{"hash": "App#2-abc", "question": "App?q-abc", "percent": "App%41-abc", "space": "My App-abc"} {
+		for _, relative := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s relative=%v", label, relative), func(t *testing.T) {
+				root := t.TempDir()
+				path := filepath.Join(name, "build.db")
+				require.NoError(t, os.Mkdir(filepath.Join(root, name), 0o755))
+				copyFile(t, src, filepath.Join(root, path))
+				if relative {
+					t.Chdir(root)
+				} else {
+					path = filepath.Join(root, path)
+				}
+				before := listTree(t, root)
+
+				snap, err := ReadBuildDB(t.Context(), path)
+
+				assert.Equal(t, before, listTree(t, root), "the read creates no file")
+				require.NoError(t, err)
+				assert.Contains(t, snap.Rules, "CA")
+			})
+		}
+	}
 }
 
 // Private — test helpers.
@@ -283,4 +313,27 @@ CREATE TABLE rule_results (key_id INTEGER PRIMARY KEY, value BLOB, signature INT
 			r.keyID, []byte{0}, int64(42), iteration, iteration, 0.0, 0.01, nil)
 		require.NoError(t, err)
 	}
+}
+
+func copyFile(t *testing.T, src, dst string) {
+	t.Helper()
+
+	data, err := os.ReadFile(src)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(dst, data, 0o600))
+}
+
+// listTree returns every path under root, relative to it.
+func listTree(t *testing.T, root string) []string {
+	t.Helper()
+
+	var paths []string
+	require.NoError(t, filepath.WalkDir(root, func(path string, _ fs.DirEntry, err error) error {
+		rel, relErr := filepath.Rel(root, path)
+		paths = append(paths, rel)
+
+		return errors.Join(err, relErr)
+	}))
+
+	return paths
 }
