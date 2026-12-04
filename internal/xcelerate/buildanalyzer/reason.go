@@ -34,6 +34,7 @@ const (
 // a ManifestKey, from its Command rule `snap.Rules["C" + task.ManifestKey]`.
 // Tasks without one (compilation-cache queries, build-service setup, …) have
 // no manifest command to look up and keep an empty ExecutionReason.
+// snap must be read from the build.db the report's own build left, before any later build.
 //
 // Classification compares rule.Iteration against snap.Iteration:
 //   - no row                                       → ReasonCold
