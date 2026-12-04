@@ -83,6 +83,7 @@ func TestReadBuildDB_RefusesASchemaItDoesNotDecode(t *testing.T) {
 	for name, tc := range map[string]struct{ stmt, values string }{
 		"barrier slots": {"UPDATE info SET version = 15", "version 15, client_version 9"},
 		"no info row":   {"DELETE FROM info", "version 0, client_version 0"},
+		"no info table": {"DROP TABLE info", "version 0, client_version 0"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			path := prepareTempDB(t, []insertRow{{keyID: 1, key: "CA", builtAt: 1}}, 1)
@@ -94,6 +95,27 @@ func TestReadBuildDB_RefusesASchemaItDoesNotDecode(t *testing.T) {
 			assert.ErrorContains(t, err, tc.values)
 		})
 	}
+}
+
+func TestReadBuildDB_RefusesAnEmptyFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "build.db")
+	require.NoError(t, os.WriteFile(path, nil, 0o600))
+
+	_, err := ReadBuildDB(t.Context(), path)
+
+	require.ErrorIs(t, err, ErrBuildDBUnsupportedSchema)
+}
+
+// TestReadBuildDB_ReadsTheIDZeroInfoRow: llbuild writes the iteration to the id-0 row only.
+func TestReadBuildDB_ReadsTheIDZeroInfoRow(t *testing.T) {
+	path := prepareTempDB(t, []insertRow{{keyID: 1, key: "CA", builtAt: 5}}, 5)
+	execOn(t, path, "INSERT INTO info(id, version, client_version, iteration) VALUES (1, 16, 8, 99)")
+
+	snap, err := ReadBuildDB(t.Context(), path)
+
+	require.NoError(t, err)
+	assert.Equal(t, int64(5), snap.Iteration)
+	assert.Equal(t, int64(9), snap.ClientVersion)
 }
 
 // TestReadBuildDB_ParsesDependenciesBLOB decodes the little-endian, flag-tagged

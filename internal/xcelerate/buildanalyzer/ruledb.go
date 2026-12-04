@@ -210,17 +210,23 @@ type queryer interface {
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }
 
-// readInfo returns a Snapshot holding the `info` row's iteration and client version.
+// readInfo returns a Snapshot holding the id-0 `info` row's iteration and client version.
 func readInfo(ctx context.Context, db queryer) (Snapshot, error) {
-	row := db.QueryRowContext(ctx, "SELECT version, client_version, iteration FROM info ORDER BY id DESC LIMIT 1")
+	var hasInfo bool
+	if err := db.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'info')").Scan(&hasInfo); err != nil {
+		return Snapshot{}, fmt.Errorf("read info: %w", err)
+	}
 
 	var (
 		version int64
 		snap    Snapshot
 	)
-	// No row is version 0: llbuild itself recreates such a DB.
-	if err := row.Scan(&version, &snap.ClientVersion, &snap.Iteration); err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return Snapshot{}, fmt.Errorf("read info: %w", err)
+	// No info table or row is version 0: llbuild itself recreates such a DB.
+	if hasInfo {
+		row := db.QueryRowContext(ctx, "SELECT version, client_version, iteration FROM info WHERE id = 0")
+		if err := row.Scan(&version, &snap.ClientVersion, &snap.Iteration); err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return Snapshot{}, fmt.Errorf("read info: %w", err)
+		}
 	}
 
 	if version != buildDBSchemaVersion {
