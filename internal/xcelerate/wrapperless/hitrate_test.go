@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/bitrise-io/go-utils/v2/log"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -120,7 +121,7 @@ func TestComputeHitStats(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := computeHitStats(tc.bucket, readBucketLog(tc.bucket))
+			got := computeHitStats(tc.bucket, readBucketLog(tc.bucket, nil))
 			assert.InDelta(t, tc.want.Rate, got.Rate, 0.001)
 			assert.Equal(t, tc.want.Hits, got.Hits)
 			assert.Equal(t, tc.want.Total, got.Total)
@@ -129,5 +130,15 @@ func TestComputeHitStats(t *testing.T) {
 }
 
 func TestReadBucketLog_NoPathIsFileMissing(t *testing.T) {
-	assert.Equal(t, xcactivitylog.OutcomeFileMissing, readBucketLog(Bucket{}).Outcome) //nolint:exhaustruct
+	assert.Equal(t, xcactivitylog.OutcomeFileMissing, readBucketLog(Bucket{}, nil).Outcome) //nolint:exhaustruct
+}
+
+func TestReadBucketLog_ForwardsLogger(t *testing.T) {
+	buf := &bytes.Buffer{}
+	logger := log.NewLogger(log.WithOutput(buf), log.WithDebugLog(true))
+	path := writeXCActivityLog(t, t.TempDir(), "note: 3 hits / 4 cacheable tasks (75%)\n")
+
+	m := readBucketLog(Bucket{XCActivityLogPath: path}, logger)
+	assert.Equal(t, 4, m.Total)
+	assert.Contains(t, buf.String(), "diagnostic note fallback")
 }

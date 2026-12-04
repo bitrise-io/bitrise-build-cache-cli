@@ -1,6 +1,8 @@
 package wrapperless
 
 import (
+	"github.com/bitrise-io/go-utils/v2/log"
+
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcactivitylog"
 )
 
@@ -19,13 +21,13 @@ type HitStats struct {
 //  2. KV   — proxy KV GETs (overlays blob; KV is cache-key decisions, not blob
 //     fetches those decisions cause, so it reflects the user signal more
 //     faithfully)
-//  3. xcactivitylog's CompilationCacheMetrics — Xcode's own log-parsed number,
+//  3. xcactivitylog's cacheable-task counts — Xcode's own log-parsed number,
 //     the only signal that survives when the proxy observes zero CAS traffic
 //     (warm local cache). Overlays KV because Xcode counts cacheable tasks,
 //     not cache requests.
 //
 // Mirrors the wrapper's precedence; see cmd/xcode/xcodebuild.go:getHitRateFromSessionAndRunStats.
-// Keep in lockstep.
+// Keep in lockstep. Multi-operation logs: attachment sums all, note fallback takes the first, wrapper stdout the last.
 //
 // DirectionSnapshot.OpCount counts successful transfers (hits), not total
 // attempts — RecordMiss() bumps MissCount only, leaving OpCount at zero. So
@@ -54,12 +56,12 @@ func computeHitStats(bucket Bucket, logMetrics xcactivitylog.Metrics) HitStats {
 	return hs
 }
 
-func readBucketLog(bucket Bucket) xcactivitylog.Metrics {
+func readBucketLog(bucket Bucket, logger log.Logger) xcactivitylog.Metrics {
 	if bucket.XCActivityLogPath == "" {
 		return xcactivitylog.Metrics{Outcome: xcactivitylog.OutcomeFileMissing}
 	}
 
-	m, _ := xcactivitylog.ReadCompilationCacheMetrics(bucket.XCActivityLogPath)
+	m, _ := xcactivitylog.ReadCompilationCacheMetricsWithLogger(bucket.XCActivityLogPath, logger)
 
 	return m
 }
