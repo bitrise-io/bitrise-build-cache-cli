@@ -19,8 +19,6 @@ import (
 
 // RuleResult is one joined row from `key_names` × `rule_results`.
 //
-// Field semantics discovered by inspecting a real Xcode 26 build.db on disk
-// (see the build.db section of docs/xcode-build-analyzer.md):
 //   - Key is the raw llbuild rule-key, which for commands is the manifest
 //     command name prefixed with a one-byte rule-kind tag — `C` for a
 //     Command rule, `N` for a Node (file / virtual node) rule. The reader
@@ -51,10 +49,8 @@ type RuleResult struct {
 //
 // Deps is the per-rule upstream adjacency — for each rule key, each once, the
 // inputs whose value change (an input's computed_at past the rule's built_at)
-// makes llbuild rerun it. Xcode 26 does NOT ship a
-// separate `rule_dependencies` table despite what llbuild's public docs
-// suggest: the edges live inside a BLOB column (`rule_results.dependencies`),
-// see resolveDepBlob. Rules with no such edge have no Deps entry.
+// makes llbuild rerun it, decoded from `rule_results.dependencies` by
+// resolveDepBlob. Rules with no such edge have no Deps entry.
 type Snapshot struct {
 	Rules     map[string]RuleResult
 	Deps      map[string][]string
@@ -64,9 +60,7 @@ type Snapshot struct {
 }
 
 // LocateBuildDB returns `<derivedData>/Build/Intermediates.noindex/XCBuildData/build.db`:
-// Xcode 26 keeps one DB there for every `.xcbuilddata` sibling.
-// Empty + nil error signals "no DB to read against" (clean project or wrong
-// DerivedData path) so the CLI can fall back to a report without execution reasons.
+// Xcode 26 keeps one DB there for every `.xcbuilddata` sibling; "" when there is none.
 func LocateBuildDB(derivedData string) (string, error) {
 	path := filepath.Join(paths.XcodeBuildDataDir(derivedData), paths.XcodeBuildDBFileName)
 
@@ -111,7 +105,7 @@ func readBuildDB(ctx context.Context, path string) (Snapshot, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 
-	// One transaction, so both reads see the same commit of a WAL-mode DB.
+	// One transaction, so all reads see the same commit of a WAL-mode DB.
 	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return Snapshot{}, fmt.Errorf("begin read of %s: %w", path, err)

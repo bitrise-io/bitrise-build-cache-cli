@@ -12,11 +12,11 @@ import (
 type ExecutionReason string
 
 const (
-	// ReasonCold — the task's command has no build.db row: llbuild never finished it in this DerivedData.
+	// ReasonCold — the task's command has no build.db row: llbuild never finished it since build.db was created.
 	ReasonCold ExecutionReason = "cold"
 	// ReasonRanThisBuild — the task's rule row carries the current build's
 	// iteration counter AND the activity log confirmed the command actually
-	// executed. Set only when both signals line up.
+	// executed.
 	ReasonRanThisBuild ExecutionReason = "ran-this-build"
 	// ReasonRanUnlogged — llbuild ran the task this build, but no activity-log section joined it: Xcode
 	// logs none for some tasks (e.g. `LinkAssetCatalogSignature`), or the join missed.
