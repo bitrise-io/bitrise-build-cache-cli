@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -49,6 +50,21 @@ func TestReadBuildDB_InMemoryJoin(t *testing.T) {
 	node, ok := snap.Rules["N/tmp/Foo.swift"]
 	require.True(t, ok)
 	require.Equal(t, int64(1), int64(node.Signature[0]))
+}
+
+func TestReadBuildDB_SignatureIsTheBigEndianBitPattern(t *testing.T) {
+	path := prepareTempDB(t, []insertRow{
+		{keyID: 1, key: "CA", builtAt: 1, signature: 7750609086073513320},
+		{keyID: 2, key: "CB", builtAt: 1, signature: -6934726396605634626},
+		{keyID: 3, key: "CC", builtAt: 1, signature: 0x0102},
+	}, 1)
+
+	snap, err := ReadBuildDB(t.Context(), path)
+
+	require.NoError(t, err)
+	assert.Equal(t, "6b8fb1e63853a568", hex.EncodeToString(snap.Rules["CA"].Signature))
+	assert.Equal(t, "9fc2e71583cbe7be", hex.EncodeToString(snap.Rules["CB"].Signature), "two's complement, as llbuild stored it")
+	assert.Equal(t, "0102", hex.EncodeToString(snap.Rules["CC"].Signature), "leading zero bytes dropped")
 }
 
 // TestReadBuildDB_MissingInfoRow verifies the Iteration=0 fallback path:
@@ -279,11 +295,25 @@ func TestReadBuildDB_ReadsUncheckpointedWAL(t *testing.T) {
 	assert.Contains(t, snap.Rules, "CB")
 }
 
+// TestReadBuildDB_RefusesABuildInProgress: llbuild runs a whole build in one
+// BEGIN EXCLUSIVE transaction of a rollback-journal DB.
 func TestReadBuildDB_RefusesABuildInProgress(t *testing.T) {
 	path := prepareTempDB(t, []insertRow{{keyID: 1, key: "CA", builtAt: 1}}, 1)
-	require.NoError(t, os.WriteFile(path+"-journal", []byte("x"), 0o600))
 
-	_, err := ReadBuildDB(t.Context(), path)
+	writer, err := sql.Open("sqlite", "file:"+path)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = writer.Close() })
+	conn, err := writer.Conn(t.Context())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = conn.Close() })
+
+	for _, stmt := range []string{"BEGIN EXCLUSIVE", "UPDATE rule_results SET built_at = 2", "UPDATE info SET iteration = 2"} {
+		_, err := conn.ExecContext(t.Context(), stmt)
+		require.NoError(t, err, stmt)
+	}
+	require.FileExists(t, path+"-journal")
+
+	_, err = ReadBuildDB(t.Context(), path)
 
 	require.ErrorIs(t, err, ErrBuildDBInFlux)
 }

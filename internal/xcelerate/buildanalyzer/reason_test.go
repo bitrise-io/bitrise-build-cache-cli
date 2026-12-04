@@ -35,6 +35,9 @@ func TestClassify_FourBuckets(t *testing.T) {
 				Key:       "CP0:::stale-rule",
 				Iteration: 3,
 			},
+			"CP0:::no-iteration-rule": {
+				Key: "CP0:::no-iteration-rule",
+			},
 		},
 	}
 
@@ -45,6 +48,7 @@ func TestClassify_FourBuckets(t *testing.T) {
 			{Key: "future-rule", ManifestKey: "P0:::future-rule", Ran: true},
 			{Key: "no-such-rule", ManifestKey: "P0:::no-such-rule", Ran: true},
 			{Key: "stale-rule", ManifestKey: "P0:::stale-rule", Ran: true},
+			{Key: "no-iteration-rule", ManifestKey: "P0:::no-iteration-rule", Ran: false},
 		},
 	}
 
@@ -65,6 +69,7 @@ func TestClassify_FourBuckets(t *testing.T) {
 	require.Empty(t, report.Tasks[3].Signature)
 
 	require.Equal(t, ReasonUnclassified, report.Tasks[4].ExecutionReason, "the log says it ran, the row says llbuild did not rerun it")
+	require.Equal(t, ReasonUnclassified, report.Tasks[5].ExecutionReason, "a row with no iteration is not a reused one")
 }
 
 // TestClassify_IterationZeroFallback verifies the "snap.Iteration == 0" path
