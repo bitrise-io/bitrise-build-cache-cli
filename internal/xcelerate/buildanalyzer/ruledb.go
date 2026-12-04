@@ -139,8 +139,9 @@ func openBuildDB(path string) (*sql.DB, error) {
 		query = "mode=ro"
 	}
 
-	// Escaped, or a `#` / `?` in path cuts off mode=ro and SQLite creates the truncated path.
-	dsn := (&url.URL{Scheme: "file", OmitHost: true, Path: path, RawQuery: query}).String()
+	// Escaped, or a `#` / `?` in path cuts off mode=ro and SQLite creates the truncated path;
+	// cleaned, or a leading `//` reads as a URI authority.
+	dsn := (&url.URL{Scheme: "file", OmitHost: true, Path: filepath.Clean(path), RawQuery: query}).String()
 
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {

@@ -173,15 +173,18 @@ func TestReadBuildDB_PathsThatAreNotURISafe(t *testing.T) {
 
 	// Labels, not the names: a subtest's TempDir keeps `#` and `%` from its name.
 	for label, name := range map[string]string{"hash": "App#2-abc", "question": "App?q-abc", "percent": "App%41-abc", "space": "My App-abc"} {
-		for _, relative := range []bool{false, true} {
-			t.Run(fmt.Sprintf("%s relative=%v", label, relative), func(t *testing.T) {
+		for _, form := range []string{"absolute", "relative", "double-slash"} {
+			t.Run(label+" "+form, func(t *testing.T) {
 				root := t.TempDir()
 				path := filepath.Join(name, "build.db")
 				require.NoError(t, os.Mkdir(filepath.Join(root, name), 0o755))
 				copyFile(t, src, filepath.Join(root, path))
-				if relative {
+				switch form {
+				case "relative":
 					t.Chdir(root)
-				} else {
+				case "double-slash":
+					path = "/" + filepath.Join(root, path)
+				default:
 					path = filepath.Join(root, path)
 				}
 				before := listTree(t, root)
