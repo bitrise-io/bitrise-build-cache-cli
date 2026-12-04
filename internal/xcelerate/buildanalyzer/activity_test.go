@@ -1050,6 +1050,50 @@ func TestJoinManifest_PlannedOnlyTaskTargetComesFromTheKeyScope(t *testing.T) {
 	}, targets)
 }
 
+func TestJoinManifest_RepeatedDescriptionJoinsEachTargetsCommand(t *testing.T) {
+	const desc = "ExtractAppIntentsMetadata"
+	report := buildanalyzer.Report{
+		Tasks: []buildanalyzer.Task{
+			{Key: logKey(desc, "NukeTests"), Ran: true},
+			{Key: logKey(desc, "Nuke"), Ran: true},
+			{Key: logKey(desc, "NukeUI"), Ran: true},
+		},
+	}
+	manifest := buildanalyzer.Manifest{Commands: map[string]buildanalyzer.ManifestCommand{
+		targetKey(0, "Nuke", desc):      {Tool: "shell", Description: desc, Outputs: []string{"/dd/Nuke.appintents"}},
+		targetKey(0, "NukeTests", desc): {Tool: "shell", Description: desc, Outputs: []string{"/dd/NukeTests.appintents"}},
+	}}
+
+	buildanalyzer.JoinManifest(&report, manifest)
+
+	require.Len(t, report.Tasks, 3, "both commands ran, so none is appended as planned-only")
+	assert.Equal(t, targetKey(0, "NukeTests", desc), report.Tasks[0].ManifestKey)
+	assert.Equal(t, []string{"/dd/NukeTests.appintents"}, report.Tasks[0].Outputs)
+	assert.Equal(t, targetKey(0, "Nuke", desc), report.Tasks[1].ManifestKey)
+	assert.Equal(t, []string{"/dd/Nuke.appintents"}, report.Tasks[1].Outputs)
+	assert.False(t, report.Tasks[2].Planned, "another target's command is not this row's")
+}
+
+func TestJoinManifest_SameTargetTwiceTakesTheNextUnmatchedCommand(t *testing.T) {
+	const desc = "SwiftDriver Compilation CasePathsMacros normal arm64 com.apple.xcode.tools.swift.compiler"
+	scope := "P0:target-CasePathsMacros-PACKAGE-TARGET:CasePathsMacros-SDKROOT:"
+	macos := scope + "macosx:SDK_VARIANT:macos:Debug:" + desc
+	simulator := scope + "iphonesimulator27.2:SDK_VARIANT:iphonesimulator:Debug:" + desc
+	row := `SwiftDriver\ Compilation CasePathsMacros normal arm64 com.apple.xcode.tools.swift.compiler (in target 'CasePathsMacros' from project 'swift-case-paths')`
+	report := buildanalyzer.Report{
+		Tasks: []buildanalyzer.Task{{Key: row, Ran: true}, {Key: row, Ran: true}},
+	}
+	manifest := buildanalyzer.Manifest{Commands: map[string]buildanalyzer.ManifestCommand{
+		macos:     {Tool: "swift-driver-compilation", Description: desc},
+		simulator: {Tool: "swift-driver-compilation", Description: desc},
+	}}
+
+	buildanalyzer.JoinManifest(&report, manifest)
+
+	require.Len(t, report.Tasks, 2, "both commands ran, so none is appended as planned-only")
+	assert.ElementsMatch(t, []string{macos, simulator}, []string{report.Tasks[0].ManifestKey, report.Tasks[1].ManifestKey})
+}
+
 func TestJoinManifest_DependencyEdgesUseStrippedKeys(t *testing.T) {
 	// Two manifest commands with prefix; the derived dependency's endpoints
 	// must carry the stripped key form so a reader can grep the Dot output

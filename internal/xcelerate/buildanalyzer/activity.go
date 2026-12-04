@@ -80,8 +80,9 @@ func MostRecentActivityLog(derivedData string) (string, error) {
 }
 
 // JoinManifest extends report in place with manifest-sourced data:
-//   - matches each ran Task to a planned Command by normalized description and
-//     stamps Planned=true + overrides Tool + fills Inputs/Outputs/Args.
+//   - matches each ran Task to the planned Command of its normalized
+//     description and target, and stamps Planned=true + overrides Tool +
+//     fills Inputs/Outputs/Args.
 //   - appends a synthetic Task (Ran=false, Planned=true) for every Command
 //     that had no activity-log section.
 //   - derives Dependency edges from the manifest's input/output file-path
@@ -99,7 +100,9 @@ func JoinManifest(report *Report, manifest Manifest) {
 	// re-run on the same report stays idempotent and dependency emission
 	// uses the clean string.
 
-	byDescription := make(map[string]commandEntry, len(manifest.Commands))
+	entries := describedCommands(manifest)
+
+	byDescription := make(map[string][]commandEntry, len(entries))
 	// swiftDriverCompilations: target name -> entry for the top-level
 	// `SwiftDriver Compilation <target> normal <arch>` command. Activity-log
 	// sub-events emitted by the swift driver (SwiftCompile per-file,
@@ -108,23 +111,13 @@ func JoinManifest(report *Report, manifest Manifest) {
 	// slowest list isn't dominated by unjoined "ran but not planned" rows.
 	swiftDriverCompilations := make(map[string]commandEntry)
 
-	for key, cmd := range manifest.Commands {
-		if cmd.Description == "" {
-			continue
-		}
+	for _, entry := range entries {
+		desc := normalizeMatchKey(entry.cmd.Description)
+		byDescription[desc] = append(byDescription[desc], entry)
 
-		priority, _ := parseManifestKey(key)
-		entry := commandEntry{
-			strippedKey: plannedTaskKey(key, cmd.Description),
-			manifestKey: key,
-			priority:    priority,
-			cmd:         cmd,
-		}
-		putFirst(byDescription, normalizeMatchKey(cmd.Description), entry)
-
-		if target := extractSwiftDriverCompilationTarget(cmd.Description); target != "" {
+		if target := extractSwiftDriverCompilationTarget(entry.cmd.Description); target != "" {
 			putFirst(swiftDriverCompilations, target, entry)
-			if variantArch := swiftVariantArch(strings.TrimPrefix(cmd.Description, "SwiftDriver Compilation "+target)); variantArch != "" {
+			if variantArch := swiftVariantArch(strings.TrimPrefix(entry.cmd.Description, "SwiftDriver Compilation "+target)); variantArch != "" {
 				putFirst(swiftDriverCompilations, target+" "+variantArch, entry)
 			}
 		}
@@ -137,7 +130,7 @@ func JoinManifest(report *Report, manifest Manifest) {
 	for i := range report.Tasks {
 		task := &report.Tasks[i]
 
-		hit, own := byDescription[normalizeMatchKey(stripInTargetSuffix(task.Key))]
+		hit, own := pickCommand(byDescription[normalizeMatchKey(stripInTargetSuffix(task.Key))], extractTarget(task.Key), matched)
 		if !own {
 			var ok bool
 			if hit, ok = matchSwiftDriver(task.Key, swiftDriverCompilations); !ok {
@@ -173,38 +166,76 @@ func JoinManifest(report *Report, manifest Manifest) {
 		task.Inputs, task.Outputs, task.Args = cmd.Inputs, cmd.Outputs, cmd.Args
 	}
 
-	// Sorted, as map order would shuffle the planned-only Tasks between runs.
-	unmatchedKeys := make([]string, 0, len(manifest.Commands))
-	for key, cmd := range manifest.Commands {
-		if cmd.Description == "" {
-			continue
-		}
-		if _, hit := matched[key]; hit {
+	for _, entry := range entries {
+		if _, done := matched[entry.manifestKey]; done {
 			continue
 		}
 
-		unmatchedKeys = append(unmatchedKeys, key)
-	}
-	sort.Strings(unmatchedKeys)
-
-	for _, key := range unmatchedKeys {
-		cmd := manifest.Commands[key]
-		priority, target := parseManifestKey(key)
 		report.Tasks = append(report.Tasks, Task{
-			Key:         plannedTaskKey(key, cmd.Description),
-			ManifestKey: key,
-			Priority:    priority,
-			Tool:        cmd.Tool,
-			Target:      target,
+			Key:         entry.strippedKey,
+			ManifestKey: entry.manifestKey,
+			Priority:    entry.priority,
+			Tool:        entry.cmd.Tool,
+			Target:      entry.target,
 			Planned:     true,
 			Ran:         false,
-			Inputs:      cmd.Inputs,
-			Outputs:     cmd.Outputs,
-			Args:        cmd.Args,
+			Inputs:      entry.cmd.Inputs,
+			Outputs:     entry.cmd.Outputs,
+			Args:        entry.cmd.Args,
 		})
 	}
 
 	report.Dependencies = deriveDependencies(manifest)
+}
+
+// describedCommands lists the Commands that carry a description, sorted by
+// key since map order would shuffle the planned-only Tasks between runs.
+func describedCommands(manifest Manifest) []commandEntry {
+	entries := make([]commandEntry, 0, len(manifest.Commands))
+	for key, cmd := range manifest.Commands {
+		if cmd.Description == "" {
+			continue
+		}
+
+		priority, target := parseManifestKey(key)
+		entries = append(entries, commandEntry{
+			strippedKey: plannedTaskKey(key, cmd.Description),
+			manifestKey: key,
+			target:      target,
+			priority:    priority,
+			cmd:         cmd,
+		})
+	}
+
+	slices.SortFunc(entries, func(a, b commandEntry) int { return strings.Compare(a.manifestKey, b.manifestKey) })
+
+	return entries
+}
+
+// pickCommand picks a row's Command among those sharing its description:
+// never another target's, its own target's over a target-less one, and one
+// no earlier row matched over one a repeated row matches again.
+func pickCommand(cands []commandEntry, target string, matched map[string]struct{}) (commandEntry, bool) {
+	best, bestRank := commandEntry{}, -1
+	for _, c := range cands {
+		if c.target != target && c.target != "" && target != "" {
+			continue
+		}
+
+		rank := 0
+		if _, done := matched[c.manifestKey]; done {
+			rank += 2
+		}
+		if c.target != target {
+			rank++
+		}
+
+		if bestRank < 0 || rank < bestRank {
+			best, bestRank = c, rank
+		}
+	}
+
+	return best, bestRank >= 0
 }
 
 // matchSwiftDriver attributes a swift-driver sub-event row to its target's `SwiftDriver Compilation`, preferring its own arch's.
@@ -248,6 +279,7 @@ func swiftVariantArch(s string) string {
 type commandEntry struct {
 	strippedKey string
 	manifestKey string
+	target      string
 	priority    int
 	cmd         ManifestCommand
 }
