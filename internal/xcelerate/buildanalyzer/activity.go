@@ -688,15 +688,22 @@ func bufferedStrings(fields []token) []string {
 	return strs
 }
 
-// targetFromSignatureRegexp pulls the target name out of signatures shaped
-// like `Ld /path/Foo.app/Foo normal (in target 'Foo' from project 'Foo')`.
+// targetFromSignatureRegexps pull the target name out of signatures shaped
+// like `Ld /path/Foo.app/Foo normal (in target 'Foo' from project 'Foo')`;
+// the first lets a name hold an apostrophe, the second reads a clause with no
+// project.
 //
 //nolint:gochecknoglobals // compiled once, read-only
-var targetFromSignatureRegexp = regexp.MustCompile(`in target '([^']+)'`)
+var targetFromSignatureRegexps = []*regexp.Regexp{
+	regexp.MustCompile(`in target '(.+?)' from project '`),
+	regexp.MustCompile(`in target '([^']+)'`),
+}
 
 func extractTarget(signature string) string {
-	if m := targetFromSignatureRegexp.FindStringSubmatch(signature); m != nil {
-		return m[1]
+	for _, re := range targetFromSignatureRegexps {
+		if m := re.FindStringSubmatch(signature); m != nil {
+			return m[1]
+		}
 	}
 
 	return ""

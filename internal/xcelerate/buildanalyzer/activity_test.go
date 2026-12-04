@@ -996,6 +996,53 @@ func TestJoinManifest_AttachesSwiftSubEventsOfASpacedTargetName(t *testing.T) {
 	assert.Equal(t, key, report.Tasks[0].ManifestKey)
 }
 
+func TestJoinManifest_JoinsTheRowsOfATargetNameWithAnApostrophe(t *testing.T) {
+	const (
+		target  = "Lowe's"
+		extract = "ExtractAppIntentsMetadata"
+		driver  = "SwiftDriver Compilation " + target + " normal arm64 com.apple.xcode.tools.swift.compiler"
+	)
+	report := buildanalyzer.Report{
+		Tasks: []buildanalyzer.Task{
+			{Key: logKey(extract, target), Ran: true},
+			{Key: logKey(`SwiftCompile normal arm64 /src/Store.swift`, target), Ran: true},
+		},
+	}
+	manifest := buildanalyzer.Manifest{Commands: map[string]buildanalyzer.ManifestCommand{
+		targetKey(0, target, extract): {Tool: "shell", Description: extract},
+		targetKey(0, "Lowe", extract): {Tool: "shell", Description: extract},
+		targetKey(0, target, driver):  {Tool: "swift-driver-compilation", Description: driver},
+	}}
+
+	buildanalyzer.JoinManifest(&report, manifest)
+
+	assert.Equal(t, targetKey(0, target, extract), report.Tasks[0].ManifestKey)
+	assert.Equal(t, targetKey(0, target, driver), report.Tasks[1].ManifestKey)
+}
+
+func TestReadReport_TargetOfTheSignature(t *testing.T) {
+	const base = 812533954.0
+	signatures := map[string]string{
+		"ExtractAppIntentsMetadata (in target 'Lowe's' from project 'Store')": "Lowe's",
+		"ExtractAppIntentsMetadata (in target 'Store')":                       "Store",
+		"CreateBuildDirectory /dd/Build/Products":                             "",
+	}
+
+	tasks := make([]synthTask, 0, len(signatures))
+	for signature := range signatures {
+		tasks = append(tasks, synthTask{title: signature, signature: signature, started: base, stopped: base + 1, uuid: "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE"})
+	}
+	path := writeSynthLog(t, "targets.xcactivitylog", buildSynthLog(t, "Build Store", base, base+2, tasks))
+
+	report, err := buildanalyzer.ReadReport(path)
+	require.NoError(t, err)
+
+	require.Len(t, report.Tasks, len(signatures))
+	for _, task := range report.Tasks {
+		assert.Equal(t, signatures[task.Key], task.Target, task.Key)
+	}
+}
+
 func TestJoinManifest_PopulatesArgs(t *testing.T) {
 	const ld = "Ld /dd/Nuke normal"
 	report := buildanalyzer.Report{
