@@ -45,7 +45,7 @@ const synthManifest = `{
 func TestReadManifest_DecodesCommands(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "manifest.json")
-	require.NoError(t, os.WriteFile(path, []byte(synthManifest), 0o644))
+	require.NoError(t, os.WriteFile(path, []byte(synthManifest), 0o600))
 
 	m, err := buildanalyzer.ReadManifest(path)
 	require.NoError(t, err)
@@ -71,7 +71,7 @@ func TestReadManifest_MissingFile(t *testing.T) {
 func TestReadManifest_BadJSON(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "manifest.json")
-	require.NoError(t, os.WriteFile(path, []byte("{not json"), 0o644))
+	require.NoError(t, os.WriteFile(path, []byte("{not json"), 0o600))
 
 	_, err := buildanalyzer.ReadManifest(path)
 	require.Error(t, err)
