@@ -93,6 +93,9 @@ func MostRecentActivityLog(derivedData string) (string, error) {
 // stale-file-removal) are skipped, so the edges are direct file dependencies
 // between described Commands, not the full build ordering, which also runs
 // through description-less Gate nodes.
+//
+// report.Tasks must be in ReadReport's order: a file-less SwiftCompile row's
+// driver is read off the row before it.
 func JoinManifest(report *Report, manifest Manifest) {
 	entries := describedCommands(manifest)
 
