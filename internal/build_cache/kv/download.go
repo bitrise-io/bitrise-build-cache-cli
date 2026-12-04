@@ -124,7 +124,7 @@ func (c *Client) downloadCompressed(ctx context.Context, destination io.Writer, 
 	var compressed bytes.Buffer
 	expectedHash := ""
 
-	downloadErr := retry.Times(c.downloadRetry).Wait(c.downloadRetryWait).TryWithAbort(func(attempt uint) (error, bool) {
+	downloadErr := retry.Times(c.downloadRetry).Wait(c.downloadRetryWait).WithSleeper(ctxSleeper{done: ctx.Done()}).TryWithAbort(func(attempt uint) (error, bool) {
 		if ctx.Err() != nil {
 			return ctx.Err(), true
 		}
@@ -145,7 +145,7 @@ func (c *Client) downloadCompressed(ctx context.Context, destination io.Writer, 
 
 		kvReader, err := c.initiateGet(idleCtx, c.logger, name, 0)
 		if err != nil {
-			c.attemptFailureLogf(ctx)("Failed to download stream: attempt %d: initiate get: %s", attempt+1, err)
+			c.attemptFailureLogf(ctx.Err() != nil)("Failed to download stream: attempt %d: initiate get: %s", attempt+1, err)
 
 			return fmt.Errorf("create kv get client (with key %s): %w", name, err), true
 		}
@@ -192,7 +192,7 @@ func (c *Client) downloadStream(ctx context.Context, destination io.Writer, key 
 	multiWriter := io.MultiWriter(hasher, destination)
 	expectedHash := ""
 
-	downloadErr := retry.Times(c.downloadRetry).Wait(c.downloadRetryWait).TryWithAbort(func(attempt uint) (error, bool) {
+	downloadErr := retry.Times(c.downloadRetry).Wait(c.downloadRetryWait).WithSleeper(ctxSleeper{done: ctx.Done()}).TryWithAbort(func(attempt uint) (error, bool) {
 		if ctx.Err() != nil {
 			return ctx.Err(), true
 		}
@@ -209,7 +209,7 @@ func (c *Client) downloadStream(ctx context.Context, destination io.Writer, key 
 
 		kvReader, err := c.initiateGet(timeoutCtx, c.logger, key, offset)
 		if err != nil {
-			c.attemptFailureLogf(ctx)("Failed to download stream: attempt %d: initiate get: %s", attempt+1, err)
+			c.attemptFailureLogf(ctx.Err() != nil)("Failed to download stream: attempt %d: initiate get: %s", attempt+1, err)
 
 			return fmt.Errorf("create kv get client (with key %s): %w", key, err), true
 		}
@@ -250,31 +250,41 @@ func (c *Client) downloadStream(ctx context.Context, destination io.Writer, key 
 	return nil
 }
 
-func (c *Client) classifyCopyErr(ctx context.Context, copyErr error, sentAuth string, attempt uint) (error, bool) {
-	st, ok := status.FromError(copyErr)
-	switch {
-	case ok && st.Code() == codes.NotFound:
+func (c *Client) classifyCopyErr(parent context.Context, copyErr error, sentAuth string, attempt uint) (error, bool) {
+	if st, ok := status.FromError(copyErr); ok && st.Code() == codes.NotFound {
 		return ErrCacheNotFound, true
-	case c.tripAuth(ctx, copyErr, sentAuth):
+	}
+	if c.tripAuth(parent, copyErr, sentAuth) {
 		return ErrCacheUnauthenticated, true
-	// The caller's ctx, not the attempt's: an idle stall or attempt timeout also ends the attempt and must retry.
-	case ctx.Err() != nil:
-		c.logger.Debugf("Failed to download stream: attempt %d: %s", attempt+1, copyErr)
-
-		return fmt.Errorf("download archive: %w", copyErr), true
 	}
 
-	c.logger.Warnf("Failed to download stream: attempt %d: %s", attempt+1, copyErr)
+	parentDone := parent.Err() != nil
+	c.attemptFailureLogf(parentDone)("Failed to download stream: attempt %d: %s", attempt+1, copyErr)
 
-	return fmt.Errorf("download archive: %w", copyErr), false
+	// An idle stall or attempt timeout also ends the attempt and must retry; only a done parent aborts.
+	return fmt.Errorf("download archive: %w", copyErr), parentDone
 }
 
-func (c *Client) attemptFailureLogf(ctx context.Context) func(format string, args ...any) {
-	if ctx.Err() != nil {
+func (c *Client) attemptFailureLogf(parentDone bool) func(format string, args ...any) {
+	if parentDone {
 		return c.logger.Debugf
 	}
 
 	return c.logger.Warnf
+}
+
+type ctxSleeper struct {
+	done <-chan struct{}
+}
+
+func (s ctxSleeper) Sleep(d time.Duration) {
+	t := time.NewTimer(d)
+	defer t.Stop()
+
+	select {
+	case <-t.C:
+	case <-s.done:
+	}
 }
 
 func (c *Client) logFilePathDebugInfo(filePath string) {
