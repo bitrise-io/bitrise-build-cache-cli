@@ -96,8 +96,8 @@ func LocateBuildDB(derivedData string) (string, error) {
 // ErrBuildDBUnsupportedSchema means build.db's schema version is not one the reader decodes.
 var ErrBuildDBUnsupportedSchema = errors.New("unsupported build.db schema")
 
-// ErrBuildDBInFlux means build.db was mid-write around a read, so the read may be torn or a later build's.
-var ErrBuildDBInFlux = errors.New("build.db is being written")
+// ErrBuildDBInFlux means build.db changed during a read or holds a hot journal, so the read may be torn or a later build's.
+var ErrBuildDBInFlux = errors.New("build.db is being written, or left mid-write by a build that did not finish")
 
 // ReadBuildDB opens path read-only and returns a Snapshot joining every
 // `rule_results` row to its `key_names.key`. We hold no handles after return.
@@ -158,9 +158,9 @@ func openBuildDB(path string) (*sql.DB, error) {
 // buildDBState is what a lock-free read is checked against: llbuild runs a build in one EXCLUSIVE
 // transaction, so its `-journal` exists from the first write to the build's end.
 type buildDBState struct {
-	modTime time.Time
-	size    int64
-	writing bool
+	modTime  time.Time
+	size     int64
+	midWrite bool
 }
 
 func statBuildDB(path string) (buildDBState, error) {
@@ -171,7 +171,7 @@ func statBuildDB(path string) (buildDBState, error) {
 
 	journal, err := os.Stat(path + "-journal")
 
-	return buildDBState{modTime: info.ModTime(), size: info.Size(), writing: err == nil && journal.Size() > 0}, nil
+	return buildDBState{modTime: info.ModTime(), size: info.Size(), midWrite: err == nil && journal.Size() > 0}, nil
 }
 
 // whileUnchanged runs read and fails with ErrBuildDBInFlux unless path was idle and unchanged throughout;
@@ -184,7 +184,7 @@ func whileUnchanged[T any](path string, read func() (T, error)) (T, error) {
 		return zero, err
 	}
 
-	if before.writing {
+	if before.midWrite {
 		return zero, ErrBuildDBInFlux
 	}
 
@@ -197,7 +197,7 @@ func whileUnchanged[T any](path string, read func() (T, error)) (T, error) {
 		return zero, readErr
 	case err != nil:
 		return zero, err
-	case after.writing || after.size != before.size || !after.modTime.Equal(before.modTime):
+	case after.midWrite || after.size != before.size || !after.modTime.Equal(before.modTime):
 		return zero, ErrBuildDBInFlux
 	case readErr != nil:
 		return zero, readErr
