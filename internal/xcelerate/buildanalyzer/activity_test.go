@@ -940,7 +940,7 @@ func TestJoinManifest_DriverFileListsAreNotCopiedToEachSubEvent(t *testing.T) {
 	manifest := buildanalyzer.Manifest{Commands: map[string]buildanalyzer.ManifestCommand{
 		targetKey(0, "App", desc): {
 			Tool: "swift-driver-compilation", Description: desc,
-			Inputs: []string{"/tmp/A.swift", "/tmp/B.swift"}, Outputs: []string{"/dd/A.o", "/dd/B.o"}, Args: []string{"swiftc"},
+			Inputs: []string{"/tmp/A.swift", "/tmp/B.swift"}, Outputs: []string{"/dd/A.o", "/dd/B.o"},
 		},
 	}}
 
@@ -953,7 +953,6 @@ func TestJoinManifest_DriverFileListsAreNotCopiedToEachSubEvent(t *testing.T) {
 		assert.Equal(t, report.Tasks[1].ManifestKey, report.Tasks[i].ManifestKey)
 		assert.Empty(t, report.Tasks[i].Inputs)
 		assert.Empty(t, report.Tasks[i].Outputs)
-		assert.Empty(t, report.Tasks[i].Args)
 	}
 }
 
@@ -1045,22 +1044,19 @@ func TestReadReport_TargetOfTheSignature(t *testing.T) {
 
 func TestJoinManifest_PopulatesArgs(t *testing.T) {
 	const ld = "Ld /dd/Nuke normal"
+	args := []string{"/usr/bin/clang", "-Xlinker", "-reproducible", "-o", "/dd/Nuke"}
 	report := buildanalyzer.Report{
 		Tasks: []buildanalyzer.Task{{Key: logKey(ld, "Nuke"), Ran: true}},
 	}
 	manifest := buildanalyzer.Manifest{
 		Commands: map[string]buildanalyzer.ManifestCommand{
-			targetKey(2, "Nuke", ld): {
-				Tool:        "linker",
-				Description: ld,
-				Args:        []string{"/usr/bin/clang", "-Xlinker", "-no_deduplicate"},
-			},
+			targetKey(2, "Nuke", ld): {Tool: "shell", Description: ld, Args: args},
 		},
 	}
 
 	buildanalyzer.JoinManifest(&report, manifest)
 
-	assert.Equal(t, []string{"/usr/bin/clang", "-Xlinker", "-no_deduplicate"}, report.Tasks[0].Args)
+	assert.Equal(t, args, report.Tasks[0].Args)
 }
 
 func TestJoinManifest_KeepsPriorityAndDescriptionOffTheManifestKey(t *testing.T) {

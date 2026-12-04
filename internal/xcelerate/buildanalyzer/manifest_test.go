@@ -37,8 +37,7 @@ const synthManifest = `{
       "tool":"linker",
       "description":"Ld /dd/Nuke normal",
       "inputs":["/dd/Nuke.LinkFileList"],
-      "outputs":["/dd/Nuke"],
-      "args":["/usr/bin/clang","-o","/dd/Nuke"]
+      "outputs":["/dd/Nuke"]
     }
   }
 }`
