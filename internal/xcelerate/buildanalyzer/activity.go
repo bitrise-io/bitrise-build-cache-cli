@@ -79,8 +79,7 @@ func MostRecentActivityLog(derivedData string) (string, error) {
 }
 
 // JoinManifest extends report in place with manifest-sourced data:
-//   - matches each ran Task to a planned Command (by signature when both
-//     carry one, else by description string normalized the same way) and
+//   - matches each ran Task to a planned Command by normalized description and
 //     stamps Planned=true + overrides Tool + fills Inputs/Outputs/Args.
 //   - appends a synthetic Task (Ran=false, Planned=true) for every Command
 //     that had no activity-log section.
@@ -93,13 +92,12 @@ func MostRecentActivityLog(derivedData string) (string, error) {
 // stale-file-removal, create-build-directory …) that never produce an
 // activity-log section; they're skipped entirely so the DAG stays readable.
 func JoinManifest(report *Report, manifest Manifest) {
-	// Index Commands by description + signature. Each commandEntry carries
+	// Index Commands by description. Each commandEntry carries
 	// BOTH the stripped key (used for Report-side identity + edges) and the
 	// original manifestKey (used for the matched-set bookkeeping), so a
 	// re-run on the same report stays idempotent and dependency emission
 	// uses the clean string.
 
-	bySignature := make(map[string]commandEntry, len(manifest.Commands))
 	byDescription := make(map[string]commandEntry, len(manifest.Commands))
 	// swiftDriverCompilations: target name -> entry for the top-level
 	// `SwiftDriver Compilation <target> normal <arch>` command. Activity-log
@@ -121,9 +119,6 @@ func JoinManifest(report *Report, manifest Manifest) {
 			priority:    priority,
 			cmd:         cmd,
 		}
-		if cmd.Signature != "" {
-			putFirst(bySignature, cmd.Signature, entry)
-		}
 		putFirst(byDescription, normalizeMatchKey(cmd.Description), entry)
 
 		if target := extractSwiftDriverCompilationTarget(cmd.Description); target != "" {
@@ -141,7 +136,7 @@ func JoinManifest(report *Report, manifest Manifest) {
 	for i := range report.Tasks {
 		task := &report.Tasks[i]
 
-		hit, own := matchCommand(task.Key, bySignature, byDescription)
+		hit, own := byDescription[normalizeMatchKey(stripInTargetSuffix(task.Key))]
 		if !own {
 			var ok bool
 			if hit, ok = matchSwiftDriver(task.Key, swiftDriverCompilations); !ok {
@@ -211,17 +206,6 @@ func JoinManifest(report *Report, manifest Manifest) {
 	report.Dependencies = deriveDependencies(manifest)
 }
 
-// matchCommand finds the Command a Task.Key is the row of: by signature, else by normalized description.
-func matchCommand(taskKey string, bySignature, byDescription map[string]commandEntry) (commandEntry, bool) {
-	if entry, found := bySignature[taskKey]; found {
-		return entry, true
-	}
-
-	entry, found := byDescription[normalizeMatchKey(stripInTargetSuffix(taskKey))]
-
-	return entry, found
-}
-
 // matchSwiftDriver attributes a swift-driver sub-event row to its target's `SwiftDriver Compilation`, preferring its own arch's.
 func matchSwiftDriver(taskKey string, swiftDrivers map[string]commandEntry) (commandEntry, bool) {
 	target := extractSwiftSubEventTarget(taskKey)
@@ -259,7 +243,7 @@ func swiftVariantArch(s string) string {
 }
 
 // commandEntry mirrors JoinManifest's inner type; exported at package scope
-// so matchCommand can take it as a parameter.
+// so the helpers can take it as a parameter.
 type commandEntry struct {
 	strippedKey string
 	manifestKey string

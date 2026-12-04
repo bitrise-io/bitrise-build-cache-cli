@@ -30,12 +30,11 @@ type Manifest struct {
 }
 
 // ManifestCommand is one planned task inside `commands`. Fields that
-// orchestration entries omit (description, args, signature) stay empty on
-// those entries; the join only consumes entries that carry a description.
+// orchestration entries omit (description, args) stay empty on those
+// entries; the join only consumes entries that carry a description.
 type ManifestCommand struct {
 	Tool        string   `json:"tool"`
 	Description string   `json:"description,omitempty"`
-	Signature   string   `json:"signature,omitempty"`
 	Inputs      []string `json:"inputs,omitempty"`
 	Outputs     []string `json:"outputs,omitempty"`
 	Args        []string `json:"args,omitempty"`

@@ -158,10 +158,10 @@ Top-level shape:
   this to **override v0's first-word tool heuristic**.
 - `description` is the human-readable label that also surfaces as the
   activity-log section signature (modulo the `(in target 'X' from project
-  'Y')` suffix that the activity log appends). This is the **primary join
-  key** — the design doc's "signature preferred" is backward in practice:
-  only a handful of `shell` commands (ClangStatCache, …) carry a `signature`
-  field; the rest rely on description matching.
+  'Y')` suffix that the activity log appends). This is the **join key** —
+  the design doc's "signature preferred" is backward in practice: only a
+  handful of `shell` commands (ClangStatCache, …) carry a `signature`, a
+  32-hex hash that equals no activity-log section signature.
 - Orchestration commands (`phony`, `stale-file-removal`,
   `create-build-directory`, target-dependency aggregation nodes) carry a
   bare `{tool, inputs?, outputs?}` subset with no description. v1 skips

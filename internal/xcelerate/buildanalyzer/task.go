@@ -25,7 +25,7 @@ type Task struct {
 	Errors    []string      `json:"errors,omitempty"`
 
 	// Planned is true when JoinManifest found a Command matching this Task's
-	// Key (via signature or description).
+	// Key.
 	Planned bool `json:"planned,omitempty"`
 	// Ran is true when the Task appears in the activity log — i.e. every Task
 	// in Report.Tasks starts with Ran=true. The field exists so the renderer

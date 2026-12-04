@@ -778,32 +778,6 @@ func TestJoinManifest_MatchesByDescription_OverridesTool_FillsIO(t *testing.T) {
 	assert.Equal(t, []string{"/Foo"}, report.Tasks[0].Outputs)
 }
 
-func TestJoinManifest_PrefersSignatureOverDescription(t *testing.T) {
-	// Two manifest commands sharing the same description; the task's Key
-	// equals the signature of command B. Signature match beats description.
-	report := buildanalyzer.Report{
-		Tasks: []buildanalyzer.Task{{Key: "sig-B", Ran: true}},
-	}
-	manifest := buildanalyzer.Manifest{
-		Commands: map[string]buildanalyzer.ManifestCommand{
-			"CmdA": {Tool: "linker", Description: "shared", Signature: "sig-A"},
-			"CmdB": {Tool: "shell", Description: "shared", Signature: "sig-B", Outputs: []string{"out-B"}},
-		},
-	}
-
-	buildanalyzer.JoinManifest(&report, manifest)
-
-	// The signature-matched Task picks up CmdB's tool + outputs.
-	var matched buildanalyzer.Task
-	for _, task := range report.Tasks {
-		if task.Ran {
-			matched = task
-		}
-	}
-	assert.Equal(t, "shell", matched.Tool)
-	assert.Equal(t, []string{"out-B"}, matched.Outputs)
-}
-
 func TestJoinManifest_AppendsPlannedNotRanTasks(t *testing.T) {
 	report := buildanalyzer.Report{
 		Tasks: []buildanalyzer.Task{{Key: "Ld /A (in target 'A' from project 'A')", Ran: true}},

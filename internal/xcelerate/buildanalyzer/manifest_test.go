@@ -16,8 +16,8 @@ import (
 
 // synthManifest returns a minimal well-formed manifest.json body. The cases
 // use Compile Foo.swift / Ld Foo as the smallest-possible shell+linker pair
-// — enough to exercise description match, signature match, and the
-// input/output file-path join that derives dependency edges.
+// — enough to exercise description match and the input/output file-path
+// join that derives dependency edges.
 const synthManifest = `{
   "client": {"name":"basic","version":0},
   "targets": {"": ["<all>"]},
@@ -54,7 +54,6 @@ func TestReadManifest_DecodesCommands(t *testing.T) {
 	cs := m.Commands["P0:::CompileSwift"]
 	assert.Equal(t, "swift-driver-compilation", cs.Tool)
 	assert.Equal(t, "CompileSwift Foo.swift", cs.Description)
-	assert.Equal(t, "abc123", cs.Signature)
 	assert.Equal(t, []string{"Foo.swift"}, cs.Inputs)
 	assert.Equal(t, []string{"Foo.o"}, cs.Outputs)
 
