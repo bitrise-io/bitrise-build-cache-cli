@@ -46,9 +46,9 @@ type RuleResult struct {
 }
 
 // Snapshot is the fully-joined build.db contents. Rules is keyed by raw
-// rule-key (Lookup is via the `C` + ManifestKey convention for Command rules,
-// with a fallback to the raw Task.Key). Iteration carries `info.iteration` —
-// the current build's monotonically-growing counter, used by Classify to split
+// rule-key; Classify looks a task's command up as `C` + ManifestKey.
+// Iteration carries `info.iteration` — the current build's
+// monotonically-growing counter, used by Classify to split
 // ReasonRanThisBuild vs. ReasonSkippedUpToDate on the Xcode 26 schema where
 // `rule_results.built_at` turned out to be an iteration counter, not a
 // timestamp (see the build.db section of docs/xcode-build-analyzer.md).
@@ -64,11 +64,8 @@ type Snapshot struct {
 	Iteration int64
 }
 
-// LocateBuildDB picks the `build.db` that goes with the most recent manifest.
-//
-// Xcode 26 lays the DB at the XCBuildData directory root — one DB covers every
-// `.xcbuilddata` sibling inside it — so we return
-// `<derivedData>/Build/Intermediates.noindex/XCBuildData/build.db` directly.
+// LocateBuildDB returns `<derivedData>/Build/Intermediates.noindex/XCBuildData/build.db`:
+// Xcode 26 keeps one DB there for every `.xcbuilddata` sibling.
 // Empty + nil error signals "no DB to read against" (clean project or wrong
 // DerivedData path) so the CLI can fall back to a report without execution reasons.
 func LocateBuildDB(derivedData string) (string, error) {
@@ -149,8 +146,8 @@ func openBuildDB(path string) (*sql.DB, error) {
 	return db, nil
 }
 
-// buildDBState is what a lock-free read is checked against: llbuild keeps a `-journal` for the
-// whole build and changes the main file whenever it writes.
+// buildDBState is what a lock-free read is checked against: llbuild runs a build in one EXCLUSIVE
+// transaction, so its `-journal` exists from the first write to the build's end.
 type buildDBState struct {
 	modTime time.Time
 	size    int64
@@ -206,12 +203,8 @@ type queryer interface {
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }
 
-// readIteration returns the current/latest build iteration counter from the
-// `info` row. The classifier compares this against each rule's `built_at` to
-// tell ReasonRanThisBuild from ReasonSkippedUpToDate. On the empty-table case
-// (no `info` row — not expected but survivable) we fall back to 0; a cold
-// snapshot where every rule's built_at < iteration is still correctly classed
-// as ReasonSkippedUpToDate downstream.
+// readIteration returns the latest build iteration counter from the `info`
+// row, or 0 when there is none.
 func readIteration(ctx context.Context, db queryer) (int64, error) {
 	row := db.QueryRowContext(ctx, "SELECT iteration FROM info ORDER BY id DESC LIMIT 1")
 
@@ -228,15 +221,9 @@ func readIteration(ctx context.Context, db queryer) (int64, error) {
 
 // readRules returns (rules by key, adjacency by key).
 //
-// Two-pass: first pass loads every row into a slice keyed by `key_id` so the
-// second pass can resolve each `dependencies` BLOB's int64 key_ids back into
-// string keys. The BLOB is a packed little-endian int64 array — no header,
-// length = len(blob)/8.
-//
-// If a BLOB references a key_id that wasn't in `key_names` (shouldn't happen
-// on a sane Xcode write) that entry is silently dropped: the attribution walk
-// deals in Command rules, and a missing node in the adjacency is already how
-// "no upstream" reads.
+// Two-pass: the first pass loads every row so the second can resolve each
+// `dependencies` BLOB's key_ids (see resolveDepBlob) back into string keys.
+// A dependency whose key has no `rule_results` row is dropped.
 func readRules(ctx context.Context, db queryer) (map[string]RuleResult, map[string][]string, error) {
 	const q = `
 SELECT r.key_id, k.key, r.built_at, r.start, r.signature, r.value, r.dependencies

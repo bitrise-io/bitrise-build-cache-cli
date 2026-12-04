@@ -56,12 +56,8 @@ type Task struct {
 	// when its result was reused from an earlier build. Zero when no row was
 	// matched.
 	Iteration int64 `json:"iteration,omitempty"`
-	// Signature is the llbuild rule signature hex-encoded. This is the
-	// key-identity hash, stable per rule key — it does NOT change when the
-	// rule's output/inputs change (that signal lives in the rule's Value
-	// BLOB, surfaced as CurrentValueHex when a prior snapshot is available).
-	// Empty when the task had no build.db row (cold rule, or no snapshot
-	// joined).
+	// Signature is the rule's llbuild signature, hex-encoded; llbuild reruns
+	// a rule whose signature changed. Empty when no build.db row matched.
 	Signature string `json:"signature,omitempty"`
 }
 

@@ -20,7 +20,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-// TestReadBuildDB_InMemoryJoin builds the llbuild table layout in :memory:,
+// TestReadBuildDB_InMemoryJoin builds the llbuild table layout in a temp file,
 // inserts three key_names / rule_results rows and asserts ReadBuildDB joins
 // them cleanly. The reader pulls `start` (REAL) and `signature` (INTEGER)
 // alongside `built_at` (INTEGER iteration counter).

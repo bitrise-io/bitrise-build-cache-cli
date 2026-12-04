@@ -8,8 +8,7 @@ import (
 )
 
 // ExecutionReason is the bucket a task falls into once joined against the
-// build.db Snapshot. `re-evaluated-cached` tells "llbuild re-checked this rule" from "llbuild actually invoked the
-// command".
+// build.db Snapshot.
 type ExecutionReason string
 
 const (
@@ -20,11 +19,7 @@ const (
 	// executed. Set only when both signals line up.
 	ReasonRanThisBuild ExecutionReason = "ran-this-build"
 	// ReasonReEvaluatedCached — the task's rule row carries the current
-	// build's iteration (llbuild re-checked inputs, saw they were valid) but
-	// the activity log has no section for it (no process was spawned, the
-	// prior result was reused). Separates "we looked at this rule" from "we
-	// ran its command" — important on warm builds where llbuild touches
-	// hundreds of rules but only a handful produce work.
+	// build's iteration but the activity log has no section for the task.
 	ReasonReEvaluatedCached ExecutionReason = "re-evaluated-cached"
 	// ReasonSkippedUpToDate — the task's rule row exists but carries an older
 	// iteration, meaning llbuild reused the prior result. These are the
