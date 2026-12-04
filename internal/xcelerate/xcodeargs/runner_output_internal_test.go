@@ -217,20 +217,45 @@ func TestLineWriter_EmitsAnUnterminatedLineOnceItReachesMaxLineSize(t *testing.T
 	assert.Equal(t, []int{maxLineSize, 1}, lengths)
 }
 
-func TestLineWriter_EndsAMaxLineSizeLineAtTheNewlineStartingTheNextWrite(t *testing.T) {
-	for _, next := range []string{"\n\nb\n", "\r\n\r\nb\r\n"} {
-		t.Run(strconv.Quote(next), func(t *testing.T) {
-			var lengths []int
-			w := &lineWriter{terminal: io.Discard, capture: func(line string) { lengths = append(lengths, len(line)) }, mu: &sync.Mutex{}}
+func TestLineWriter_EndsAMaxLineSizeLineAtItsOwnNewlineHoweverTheWritesSplitIt(t *testing.T) {
+	for _, tc := range []struct {
+		writes []string
+		want   []int
+	}{
+		{writes: []string{"\n\nb\n"}, want: []int{maxLineSize, 0, 1}},
+		{writes: []string{"\r\n\r\nb\r\n"}, want: []int{maxLineSize, 0, 1}},
+		{writes: []string{"\r", "\nb\n"}, want: []int{maxLineSize, 1}},
+		{writes: []string{"\r\n", "b\n"}, want: []int{maxLineSize, 1}},
+		{writes: []string{"\r", "x\n"}, want: []int{maxLineSize, 2}},
+		{writes: []string{"\r", "\r\nb\n"}, want: []int{maxLineSize, 1, 1}},
+		{writes: []string{"\r"}, want: []int{maxLineSize}},
+	} {
+		t.Run(fmt.Sprintf("%q", tc.writes), func(t *testing.T) {
+			split := lengthsAfterAMaxLineSizeLine(t, tc.writes...)
 
-			_, err := w.Write(bytes.Repeat([]byte{'a'}, maxLineSize))
-			require.NoError(t, err)
-			n, err := w.Write([]byte(next))
-			require.NoError(t, err)
-			assert.Equal(t, len(next), n)
-			assert.Equal(t, []int{maxLineSize, 0, 1}, lengths, "only the second line break is a blank line")
+			assert.Equal(t, tc.want, split)
+			assert.Equal(t, lengthsAfterAMaxLineSizeLine(t, strings.Join(tc.writes, "")), split, "the write boundaries changed the lines")
 		})
 	}
+}
+
+// lengthsAfterAMaxLineSizeLine flushes after the writes, so a '\r' still held is counted too.
+func lengthsAfterAMaxLineSizeLine(t *testing.T, writes ...string) []int {
+	t.Helper()
+
+	var lengths []int
+	w := &lineWriter{terminal: io.Discard, capture: func(line string) { lengths = append(lengths, len(line)) }, mu: &sync.Mutex{}}
+
+	_, err := w.Write(bytes.Repeat([]byte{'a'}, maxLineSize))
+	require.NoError(t, err)
+	for _, p := range writes {
+		n, err := w.Write([]byte(p))
+		require.NoError(t, err)
+		assert.Equal(t, len(p), n)
+	}
+	w.flush()
+
+	return lengths
 }
 
 const heldOutputDrainTimeout = 500 * time.Millisecond

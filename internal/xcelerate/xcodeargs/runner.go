@@ -402,13 +402,19 @@ func (w *lineWriter) ReadFrom(r io.Reader) (int64, error) {
 func (w *lineWriter) Write(p []byte) (int, error) {
 	w.lastWrite = time.Now()
 	n := len(p)
-	if w.forcedBreak && n > 0 {
-		if rest, ok := bytes.CutPrefix(p, []byte("\r\n")); ok {
-			p = rest
-		} else {
-			p = bytes.TrimPrefix(p, []byte{'\n'})
+	if w.forcedBreak {
+		// buf holds a '\r' that may start the forced line's CRLF until the next byte shows whether it does.
+		if len(w.buf) == 0 && len(p) > 0 && p[0] == '\r' {
+			w.buf = append(w.buf, '\r')
+			p = p[1:]
 		}
-		w.forcedBreak = false
+		if len(p) > 0 {
+			if p[0] == '\n' {
+				w.buf = w.buf[:0]
+				p = p[1:]
+			}
+			w.forcedBreak = false
+		}
 	}
 	w.buf = append(w.buf, p...)
 
@@ -434,9 +440,9 @@ func (w *lineWriter) Write(p []byte) (int, error) {
 	return n, nil
 }
 
-// flush emits an unterminated last line.
+// flush emits an unterminated last line; a '\r' held after a forced break ends that line, as a trailing '\r' does any line.
 func (w *lineWriter) flush() {
-	if len(w.buf) > 0 {
+	if len(w.buf) > 0 && !w.forcedBreak {
 		w.emit(w.buf)
 		w.buf = w.buf[:0]
 	}
