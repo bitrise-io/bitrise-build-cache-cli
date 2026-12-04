@@ -1011,6 +1011,40 @@ func TestJoinManifest_AttachesTheEmitModuleJobsRowsToTheRequirementsDriver(t *te
 	}
 }
 
+func TestJoinManifest_OnlyTheFileLessRowAfterItsOwnEmitRowJoinsTheRequirementsDriver(t *testing.T) {
+	manifest := buildanalyzer.Manifest{Commands: map[string]buildanalyzer.ManifestCommand{}}
+	driver := func(requirements bool, target, arch string) string {
+		desc, tool, priority := "SwiftDriver Compilation ", "swift-driver-compilation", 0
+		if requirements {
+			desc, tool, priority = desc+"Requirements ", "swift-driver-compilation-requirement", 2
+		}
+		desc += target + " normal " + arch + " com.apple.xcode.tools.swift.compiler"
+		key := targetKey(priority, target, desc)
+		manifest.Commands[key] = buildanalyzer.ManifestCommand{Tool: tool, Description: desc}
+
+		return key
+	}
+	appCompilation, appRequirements := driver(false, "App", "arm64"), driver(true, "App", "arm64")
+	appX86Requirements, widgetRequirements := driver(true, "App", "x86_64"), driver(true, "Widget", "arm64")
+	report := buildanalyzer.Report{
+		Tasks: []buildanalyzer.Task{
+			{Key: logKey(`SwiftEmitModule normal arm64 Emitting\ module\ for\ Widget`, "Widget"), Ran: true},
+			{Key: logKey(`SwiftCompile normal arm64`, "App"), Ran: true},
+			{Key: logKey(`SwiftEmitModule normal x86_64 Emitting\ module\ for\ App`, "App"), Ran: true},
+			{Key: logKey(`SwiftCompile normal arm64`, "App"), Ran: true},
+			{Key: logKey(`SwiftEmitModule normal arm64 Emitting\ module\ for\ App`, "App"), Ran: true},
+			{Key: logKey(`SwiftCompile normal arm64 /src/A.swift`, "App"), Ran: true},
+		},
+	}
+
+	buildanalyzer.JoinManifest(&report, manifest)
+
+	assert.Len(t, report.Tasks, 6, "every driver is represented by a sub-event")
+	for i, want := range []string{widgetRequirements, appCompilation, appX86Requirements, appCompilation, appRequirements, appCompilation} {
+		assert.Equal(t, want, report.Tasks[i].ManifestKey, "row %d", i)
+	}
+}
+
 func TestJoinManifest_TellsTheRequirementsDriverApartByItsToolLabel(t *testing.T) {
 	const suffix = " normal arm64 com.apple.xcode.tools.swift.compiler"
 	compilation := func(target string) string { return "SwiftDriver Compilation " + target + suffix }
