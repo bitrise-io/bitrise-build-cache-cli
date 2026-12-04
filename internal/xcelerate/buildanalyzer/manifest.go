@@ -13,17 +13,10 @@ import (
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/paths"
 )
 
-// Manifest is the decoded `manifest.json` written by Xcode's build system
-// alongside build.db in `<build-hex>.xcbuilddata/`.
-//
-// Deviations from docs/xcode-build-analyzer.md (written before a real sample
-// was inspected): the file is **JSON, not YAML**, and the filename is
-// `manifest.json`, not `manifest-*.xcbuild`. The structural shape under
-// `commands` still matches llbuild's model — each entry carries tool, inputs,
-// outputs, description, args, signature — but only shell/linker/compiler
-// commands populate every field. Orchestration commands (phony, Gate nodes
-// included, and stale-file-removal) carry a bare `{tool, inputs?, outputs?}`
-// subset.
+// Manifest is the decoded llbuild `manifest.json` Xcode writes in each
+// `<build-hex>.xcbuilddata/`. Only `shell` commands carry args and a
+// signature; orchestration commands (phony, Gate nodes included, and
+// stale-file-removal) carry no description either.
 type Manifest struct {
 	// Commands is keyed by the llbuild command name,
 	// `P<priority>:<configured target>:<configuration>:` then, on a described
@@ -31,9 +24,8 @@ type Manifest struct {
 	Commands map[string]ManifestCommand `json:"commands"`
 }
 
-// ManifestCommand is one planned task inside `commands`. Fields that
-// orchestration entries omit (description, args) stay empty on those
-// entries; the join only consumes entries that carry a description.
+// ManifestCommand is one planned task inside `commands`; the join only
+// consumes the ones that carry a description.
 type ManifestCommand struct {
 	Tool        string   `json:"tool"`
 	Description string   `json:"description,omitempty"`

@@ -32,15 +32,12 @@ type Task struct {
 	// Ran is true when the Task appears in the activity log; the planned-only
 	// Tasks JoinManifest appends carry Ran=false.
 	Ran bool `json:"ran,omitempty"`
-	// Inputs / Outputs are llbuild-declared file paths from the matched
-	// Command. Empty when no manifest match is available.
+	// Inputs / Outputs are the matched Command's llbuild-declared file
+	// paths. A driver's go on one row only, its own or else its first
+	// sub-event's, so the other sub-event rows leave them empty.
 	Inputs  []string `json:"inputs,omitempty"`
 	Outputs []string `json:"outputs,omitempty"`
-	// Args is the matched llbuild Command's argv (first entry is the tool
-	// binary; rest are its flags). Only a small subset of manifest Commands
-	// carry args — orchestration / phony / Gate entries omit the field, and
-	// the SwiftDriver compilation entry delegates its argv to the driver —
-	// so most joined Tasks come out with Args empty.
+	// Args is the matched Command's argv, which only `shell` Commands carry.
 	Args []string `json:"args,omitempty"`
 
 	// Priority is the manifest key's `P<N>:`, swift-build's TaskPriority: a
