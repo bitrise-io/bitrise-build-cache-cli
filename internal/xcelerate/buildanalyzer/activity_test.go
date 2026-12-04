@@ -915,14 +915,14 @@ func TestJoinManifest_NormalizesEscapedSpacesOnManifestSide(t *testing.T) {
 }
 
 func TestJoinManifest_AttachesSwiftSubEventsToParentDriver(t *testing.T) {
-	// Activity-log SwiftCompile / SwiftEmitModule / SwiftDriverJobDiscovery
-	// rows are sub-events of the swift driver with no separate manifest
-	// entry; they attach to their target's driver command.
+	// Activity-log SwiftCompile / SwiftDriverJobDiscovery rows are sub-events
+	// of the swift driver with no separate manifest entry; they attach to
+	// their target's driver command.
 	const desc = "SwiftDriver Compilation MinimalApp normal arm64 com.apple.xcode.tools.swift.compiler"
 	report := buildanalyzer.Report{
 		Tasks: []buildanalyzer.Task{
 			{Key: logKey(`SwiftCompile normal arm64 Compiling\ App.swift /tmp/App.swift`, "MinimalApp"), Tool: "SwiftCompile", Ran: true},
-			{Key: logKey(`SwiftEmitModule normal arm64 Emitting\ module\ for\ MinimalApp`, "MinimalApp"), Tool: "SwiftEmitModule", Ran: true},
+			{Key: logKey(`SwiftCompile normal arm64 /tmp/App.swift`, "MinimalApp"), Tool: "SwiftCompile", Ran: true},
 			{Key: logKey(`SwiftDriverJobDiscovery normal arm64 Compiling App.swift`, "MinimalApp"), Tool: "SwiftDriverJobDiscovery", Ran: true},
 		},
 	}
@@ -972,6 +972,42 @@ func TestJoinManifest_DriverFileListsAreNotCopiedToEachSubEvent(t *testing.T) {
 		assert.Equal(t, report.Tasks[1].ManifestKey, report.Tasks[i].ManifestKey)
 		assert.Empty(t, report.Tasks[i].Inputs)
 		assert.Empty(t, report.Tasks[i].Outputs)
+	}
+}
+
+func TestJoinManifest_AttachesTheEmitModuleJobsRowsToTheRequirementsDriver(t *testing.T) {
+	const (
+		compilation  = "SwiftDriver Compilation App normal arm64 com.apple.xcode.tools.swift.compiler"
+		requirements = "SwiftDriver Compilation Requirements App normal arm64 com.apple.xcode.tools.swift.compiler"
+	)
+	compilationKey, requirementsKey := targetKey(0, "App", compilation), targetKey(2, "App", requirements)
+	// A file-less SwiftCompile row is a section nested in the job row the log writes before it.
+	report := buildanalyzer.Report{
+		Tasks: []buildanalyzer.Task{
+			{Key: logKey(`SwiftCompile normal arm64 Compiling\ A.swift,\ B.swift /tmp/A.swift /tmp/B.swift`, "App"), Ran: true},
+			{Key: logKey(`SwiftCompile normal arm64`, "App"), Ran: true},
+			{Key: logKey(`SwiftEmitModule normal arm64 Emitting\ module\ for\ App`, "App"), Ran: true},
+			{Key: logKey(`SwiftCompile normal arm64`, "App"), Ran: true},
+			{Key: logKey(`SwiftDriverJobDiscovery normal arm64 Emitting module for App`, "App"), Ran: true},
+			{Key: logKey(`SwiftDriverJobDiscovery normal arm64 Compiling A.swift, B.swift`, "App"), Ran: true},
+		},
+	}
+	manifest := buildanalyzer.Manifest{Commands: map[string]buildanalyzer.ManifestCommand{
+		compilationKey:  {Tool: "swift-driver-compilation", Description: compilation, Outputs: []string{"/dd/A.o", "/dd/B.o"}},
+		requirementsKey: {Tool: "swift-driver-compilation-requirement", Description: requirements, Outputs: []string{"/dd/App.swiftmodule"}},
+	}}
+
+	buildanalyzer.JoinManifest(&report, manifest)
+
+	assert.Len(t, report.Tasks, 6, "both drivers are represented by sub-events")
+	for i, want := range []string{compilationKey, compilationKey, requirementsKey, requirementsKey, requirementsKey, compilationKey} {
+		assert.Equal(t, want, report.Tasks[i].ManifestKey, "row %d", i)
+	}
+	assert.Equal(t, 2, report.Tasks[2].Priority)
+	assert.Equal(t, []string{"/dd/A.o", "/dd/B.o"}, report.Tasks[0].Outputs, "each driver's first sub-event carries its lists")
+	assert.Equal(t, []string{"/dd/App.swiftmodule"}, report.Tasks[2].Outputs, "each driver's first sub-event carries its lists")
+	for _, i := range []int{1, 3, 4, 5} {
+		assert.Empty(t, report.Tasks[i].Outputs, "row %d", i)
 	}
 }
 

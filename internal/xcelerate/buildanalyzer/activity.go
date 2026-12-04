@@ -97,19 +97,18 @@ func JoinManifest(report *Report, manifest Manifest) {
 	entries := describedCommands(manifest)
 
 	byDescription := make(map[string][]commandEntry, len(entries))
-	// Keyed by target + variant/arch: swift sub-event rows have no command of
-	// their own and attach to their target's driver command.
-	swiftDriverCompilations := make(map[string]commandEntry)
+	// Swift sub-event rows have no command of their own and attach to their
+	// target's driver command.
+	swiftDrivers := make(map[swiftDriver]commandEntry)
 
 	for _, entry := range entries {
 		desc := normalizeMatchKey(entry.cmd.Description)
 		byDescription[desc] = append(byDescription[desc], entry)
 
-		if target, variantArch := splitSwiftDriverCompilation(entry.cmd.Description); target != "" {
+		if driver, ok := parseSwiftDriver(entry.cmd.Description); ok {
 			// entries is sorted, so a collision keeps the lowest key every run.
-			k := target + " " + variantArch
-			if _, taken := swiftDriverCompilations[k]; !taken {
-				swiftDriverCompilations[k] = entry
+			if _, taken := swiftDrivers[driver]; !taken {
+				swiftDrivers[driver] = entry
 			}
 		}
 	}
@@ -125,7 +124,7 @@ func JoinManifest(report *Report, manifest Manifest) {
 		hit, own := pickCommand(byDescription[normalizeMatchKey(stripInTargetSuffix(task.Key))], extractTarget(task.Key), taskKeys)
 		if !own {
 			var ok bool
-			if hit, ok = matchSwiftDriver(task.Key, swiftDriverCompilations); !ok {
+			if hit, ok = matchSwiftDriver(report.Tasks, i, swiftDrivers); !ok {
 				continue
 			}
 		}
@@ -226,17 +225,43 @@ func pickCommand(cands []commandEntry, target string, matched map[string]string)
 	return commandEntry{}, false
 }
 
-// matchSwiftDriver attributes a swift-driver sub-event row to its target's `SwiftDriver Compilation` for its arch.
-func matchSwiftDriver(taskKey string, swiftDrivers map[string]commandEntry) (commandEntry, bool) {
-	target := extractSwiftSubEventTarget(taskKey)
-	if target == "" {
+// matchSwiftDriver attributes the swift-driver sub-event row tasks[i] to its
+// target's driver for its arch: `SwiftDriver Compilation Requirements` for the
+// emit-module job's rows, `SwiftDriver Compilation` for the rest.
+func matchSwiftDriver(tasks []Task, i int, swiftDrivers map[swiftDriver]commandEntry) (commandEntry, bool) {
+	action, driver, rest := splitSwiftSubEvent(tasks[i].Key)
+
+	switch action {
+	case "":
 		return commandEntry{}, false
+	case swiftEmitModuleAction:
+		driver.requirements = true
+	case swiftJobDiscoveryAction:
+		driver.requirements = strings.HasPrefix(rest, driver.variantArch+" Emitting module for ")
+	case swiftCompileAction:
+		// A file-less row is a section the log nests in the job row right before it.
+		if rest == driver.variantArch && i > 0 {
+			prevAction, prevDriver, _ := splitSwiftSubEvent(tasks[i-1].Key)
+			driver.requirements = prevAction == swiftEmitModuleAction && prevDriver == driver
+		}
 	}
 
-	_, rest, _ := strings.Cut(taskKey, " ")
-	entry, found := swiftDrivers[target+" "+swiftVariantArch(rest)]
+	entry, found := swiftDrivers[driver]
 
 	return entry, found
+}
+
+// The actions of the swift-driver sub-event rows.
+const (
+	swiftCompileAction      = "SwiftCompile"
+	swiftEmitModuleAction   = "SwiftEmitModule"
+	swiftJobDiscoveryAction = "SwiftDriverJobDiscovery"
+)
+
+// swiftDriver names a target's swift driver command for one `<variant> <arch>`.
+type swiftDriver struct {
+	target, variantArch string
+	requirements        bool
 }
 
 // swiftVariantArch returns the leading `<variant> <arch>` pair, as in `normal arm64 …`.
@@ -396,38 +421,43 @@ func parseManifestKey(key string) (int, string) {
 	return priority, m[2]
 }
 
-// splitSwiftDriverCompilation splits `SwiftDriver Compilation <target>
-// <variant> <arch> <compiler>` into the target, which may hold spaces, and
-// `<variant> <arch>`; empty when description is no such command.
-func splitSwiftDriverCompilation(description string) (string, string) {
+// parseSwiftDriver reads `SwiftDriver Compilation [Requirements ]<target>
+// <variant> <arch> <compiler>`, whose target may hold spaces; false when
+// description is no such command.
+func parseSwiftDriver(description string) (swiftDriver, bool) {
 	rest, ok := strings.CutPrefix(description, "SwiftDriver Compilation ")
-	// The Requirements command has a log row of its own, so no sub-events attach to it.
-	if !ok || strings.HasPrefix(rest, "Requirements ") {
-		return "", ""
+	if !ok {
+		return swiftDriver{}, false
 	}
+
+	rest, requirements := strings.CutPrefix(rest, "Requirements ")
 
 	cut := len(rest)
 	for range 3 {
 		if cut = strings.LastIndexByte(rest[:cut], ' '); cut <= 0 {
-			return "", ""
+			return swiftDriver{}, false
 		}
 	}
 
-	return rest[:cut], swiftVariantArch(rest[cut+1:])
+	return swiftDriver{target: rest[:cut], variantArch: swiftVariantArch(rest[cut+1:]), requirements: requirements}, true
 }
 
-// extractSwiftSubEventTarget returns the `in target '…'` name of a
-// swift-driver sub-event row (SwiftCompile, SwiftEmitModule,
-// SwiftDriverJobDiscovery); empty for any other row.
-func extractSwiftSubEventTarget(taskKey string) string {
-	switch {
-	case strings.HasPrefix(taskKey, "SwiftCompile "),
-		strings.HasPrefix(taskKey, "SwiftEmitModule "),
-		strings.HasPrefix(taskKey, "SwiftDriverJobDiscovery "):
-		return extractTarget(taskKey)
-	default:
-		return ""
+// splitSwiftSubEvent splits a swift-driver sub-event row's key into its
+// action, its target's `SwiftDriver Compilation`, and the normalized rest of
+// its description; empty for any other row.
+func splitSwiftSubEvent(taskKey string) (string, swiftDriver, string) {
+	action, rest, _ := strings.Cut(stripInTargetSuffix(taskKey), " ")
+
+	switch action {
+	case swiftCompileAction, swiftEmitModuleAction, swiftJobDiscoveryAction:
+		if target := extractTarget(taskKey); target != "" {
+			rest = normalizeMatchKey(rest)
+
+			return action, swiftDriver{target: target, variantArch: swiftVariantArch(rest)}, rest
+		}
 	}
+
+	return "", swiftDriver{}, ""
 }
 
 // Private — SLF parse
