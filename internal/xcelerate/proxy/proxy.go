@@ -101,6 +101,8 @@ type Proxy struct {
 	// FlushHook is invoked by the FlushSession RPC. Returns the invocation IDs
 	// emitted during the sweep. nil → FlushSession returns an empty list.
 	FlushHook func(ctx context.Context) []string
+
+	lastDisconnectLog atomic.Int64
 }
 
 // SidecarOptions enables per-connection sidecar writes. Zero / empty disables.
@@ -610,8 +612,7 @@ func (p *Proxy) Get(ctx context.Context, request *llvmcas.CASGetRequest) (*llvmc
 			}
 		}
 
-		rec.recordError(opGet, err)
-		p.logger.TErrorf("Get error: %s", err)
+		p.handleReadError(ctx, rec, opGet, key, err)
 
 		return &llvmcas.CASGetResponse{
 			Outcome: llvmcas.CASGetResponse_ERROR,
@@ -791,8 +792,7 @@ func (p *Proxy) Load(ctx context.Context, request *llvmcas.CASLoadRequest) (*llv
 			}
 		}
 
-		rec.recordError(opLoad, err)
-		p.logger.TErrorf("Load error: %s", err)
+		p.handleReadError(ctx, rec, opLoad, key, err)
 
 		return &llvmcas.CASLoadResponse{
 			Outcome: llvmcas.CASLoadResponse_ERROR,
@@ -974,8 +974,7 @@ func (p *Proxy) GetValue(ctx context.Context, request *llvmkv.GetValueRequest) (
 			}
 		}
 
-		rec.recordError(opGetValue, err)
-		p.logger.TErrorf("GetValue error: %s", err)
+		p.handleReadError(ctx, rec, opGetValue, key, err)
 
 		return &llvmkv.GetValueResponse{
 			Outcome: llvmkv.GetValueResponse_ERROR,
@@ -1066,6 +1065,34 @@ func (p *Proxy) PutValue(ctx context.Context, request *llvmkv.PutValueRequest) (
 
 	//nolint:exhaustruct
 	return &llvmkv.PutValueResponse{}, nil
+}
+
+// A cancelled build drops every in-flight read at once; one line per burst is enough.
+const disconnectLogInterval = 5 * time.Second
+
+func (p *Proxy) handleReadError(ctx context.Context, rec *recorder, op cacheOp, key string, err error) {
+	// Handler ctx, not err: a gRPC Canceled status isn't context.Canceled, and a backend stall can end in one with the client still connected.
+	if errors.Is(ctx.Err(), context.Canceled) {
+		p.logClientDisconnect(op, key)
+
+		return
+	}
+
+	rec.recordError(op, err)
+	p.logger.TErrorf(string(op)+" error: %s", err)
+}
+
+func (p *Proxy) logClientDisconnect(op cacheOp, key string) {
+	now := time.Now().UnixNano()
+	last := p.lastDisconnectLog.Load()
+	if now-last < int64(disconnectLogInterval) {
+		return
+	}
+	if !p.lastDisconnectLog.CompareAndSwap(last, now) {
+		return
+	}
+
+	p.logger.TWarnf("%s %s: client disconnected", op, key)
 }
 
 func (p *Proxy) logReadCallStats(method string, key string, start time.Time, hit bool) {

@@ -30,6 +30,12 @@ import (
 func newBufconnProxy(t *testing.T, kvClient *mocks.ClientMock) *grpc.ClientConn {
 	t.Helper()
 
+	return newBufconnProxyWithLogger(t, kvClient, mockLogger)
+}
+
+func newBufconnProxyWithLogger(t *testing.T, kvClient *mocks.ClientMock, logger log.Logger) *grpc.ClientConn {
+	t.Helper()
+
 	listener := bufconn.Listen(1024 * 1024)
 	t.Cleanup(func() { _ = listener.Close() })
 
@@ -41,8 +47,8 @@ func newBufconnProxy(t *testing.T, kvClient *mocks.ClientMock) *grpc.ClientConn 
 	require.NoError(t, err)
 
 	go func() {
-		p := proxy.NewProxy(kvClient, true, mockLogger, func(string) (log.Logger, error) {
-			return mockLogger, nil
+		p := proxy.NewProxy(kvClient, true, logger, func(string) (log.Logger, error) {
+			return logger, nil
 		}, nil)
 		_ = p.Serve(listener)
 	}()

@@ -10,20 +10,24 @@ import (
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/testhome"
 )
 
-var mockLogger = &utilsMocks.Logger{}
+var mockLogger = stubLogger(&utilsMocks.Logger{})
 
-func init() {
-	mockLogger.On("Infof", mock.Anything, mock.Anything, mock.Anything).Return()
-	mockLogger.On("TDebugf", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return()
-	mockLogger.On("TDebugf", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return()
-	mockLogger.On("TDebugf", mock.Anything, mock.Anything).Return()
-	mockLogger.On("TDebugf", mock.Anything).Return()
-	mockLogger.On("TErrorf", mock.Anything, mock.Anything).Return()
-	mockLogger.On("TInfof", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return()
-	mockLogger.On("TInfof", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return()
-	mockLogger.On("TInfof", mock.Anything, mock.Anything, mock.Anything).Return()
-	mockLogger.On("TInfof", mock.Anything, mock.Anything).Return()
-	mockLogger.On("TInfof", mock.Anything).Return()
+// stubLogger accepts every call the proxy makes. Expectations registered on l before it take precedence.
+func stubLogger(l *utilsMocks.Logger) *utilsMocks.Logger {
+	l.On("Infof", mock.Anything, mock.Anything, mock.Anything).Return()
+	l.On("TDebugf", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return()
+	l.On("TDebugf", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return()
+	l.On("TDebugf", mock.Anything, mock.Anything).Return()
+	l.On("TDebugf", mock.Anything).Return()
+	l.On("TErrorf", mock.Anything, mock.Anything).Return()
+	l.On("TInfof", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return()
+	l.On("TInfof", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return()
+	l.On("TInfof", mock.Anything, mock.Anything, mock.Anything).Return()
+	l.On("TInfof", mock.Anything, mock.Anything).Return()
+	l.On("TInfof", mock.Anything).Return()
+	l.On("TWarnf", mock.Anything, mock.Anything, mock.Anything).Return()
+
+	return l
 }
 
 func TestMain(m *testing.M) {
