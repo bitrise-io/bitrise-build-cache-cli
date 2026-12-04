@@ -337,6 +337,11 @@ all the inspector gets.
 
 ## Known limitations / carve-outs
 
+- **Swift sub-events of one target built for two SDKs on one arch.** A
+  `SwiftCompile` / `SwiftEmitModule` / `SwiftDriverJobDiscovery` row names
+  its target and arch but not its SDK, so the join can't tell which SDK's
+  `SwiftDriver Compilation` it belongs to and attaches it to the lowest
+  manifest key's.
 - **Head-of-chain rules excluded from `RootCauseKeys`.** `ClangStatCache`
   (header stat cache, refreshed every build), llbuild's
   `stale-file-removal` and `build-headers-stale-file-removal` fire on

@@ -7,6 +7,7 @@ import (
 	"compress/gzip"
 	"encoding/binary"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"math"
 	"os"
@@ -811,6 +812,11 @@ func TestJoinManifest_AppendsPlannedNotRanTasks(t *testing.T) {
 	assert.True(t, planned.Planned)
 	assert.Equal(t, plannedKey(notRun, "Nuke"), planned.Key)
 	assert.Equal(t, "ProcessInfoPlistFile", planned.Tool, "the description's first word, not llbuild's tool label")
+
+	encoded, err := json.Marshal(planned)
+	require.NoError(t, err)
+	assert.NotContains(t, string(encoded), "startedAt")
+	assert.NotContains(t, string(encoded), "duration")
 }
 
 func TestJoinManifest_DerivesDependencyEdgesFromFilePaths(t *testing.T) {

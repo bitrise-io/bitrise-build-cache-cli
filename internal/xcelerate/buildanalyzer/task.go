@@ -20,8 +20,9 @@ type Task struct {
 	// Tool is the action, the first word of Key (`Ld`, `SwiftCompile`,
 	// `CompileC`, …); llbuild's tool label would call most of them `shell`.
 	Tool      string        `json:"tool,omitempty"`
-	StartedAt time.Time     `json:"startedAt"`
-	Duration  time.Duration `json:"duration"`
+	// StartedAt and Duration are zero, and left out of the JSON, on a planned-only Task.
+	StartedAt time.Time     `json:"startedAt,omitzero"`
+	Duration  time.Duration `json:"duration,omitzero"`
 	Errors    []string      `json:"errors,omitempty"`
 
 	// Planned is true when JoinManifest matched this Task to a Command: by
