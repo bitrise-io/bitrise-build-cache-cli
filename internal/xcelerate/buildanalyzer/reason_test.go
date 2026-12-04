@@ -100,32 +100,6 @@ func TestClassify_IterationZeroFallback(t *testing.T) {
 	require.Equal(t, ReasonCold, report.Tasks[2].ExecutionReason)
 }
 
-// nodeKeyForTest / commandKeyForTest generate unique keys with the right
-// prefix tag so the walker treats them as Node / Command. Kept trivial.
-func nodeKeyForTest(i int) string {
-	return "N/tmp/node" + itoaForTest(i) + ".o"
-}
-
-func commandKeyForTest(i int) string {
-	return "CP0:::Cmd" + itoaForTest(i)
-}
-
-func itoaForTest(i int) string {
-	// avoid strconv import in this small helper
-	if i == 0 {
-		return "0"
-	}
-	const digits = "0123456789"
-	var buf [8]byte
-	pos := len(buf)
-	for i > 0 {
-		pos--
-		buf[pos] = digits[i%10]
-		i /= 10
-	}
-	return string(buf[pos:])
-}
-
 // TestClassify_OnlyTheCommandRuleMatches: a task is classified only through
 // its `C` + ManifestKey rule — never by its Key, never without a ManifestKey.
 func TestClassify_OnlyTheCommandRuleMatches(t *testing.T) {

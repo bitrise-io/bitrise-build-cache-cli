@@ -40,7 +40,7 @@ func TestReadBuildDB_InMemoryJoin(t *testing.T) {
 	require.True(t, ok)
 	require.Equal(t, int64(5), swift.Iteration)
 	require.NotEmpty(t, swift.Signature)
-	require.Equal(t, 100.5, swift.BuiltAtStart)
+	require.InDelta(t, 100.5, swift.BuiltAtStart, 0)
 
 	link, ok := snap.Rules["CP0:::Link Foo"]
 	require.True(t, ok)
@@ -195,77 +195,6 @@ func TestReadBuildDB_PathsThatAreNotURISafe(t *testing.T) {
 	}
 }
 
-// Private — test helpers.
-
-// insertRow mirrors a rule_results+key_names pair; signature is the raw int64
-// SQLite will treat as an INTEGER column. The dependency BLOB holds depIDs as
-// untagged slots, then depSlots as given.
-type insertRow struct {
-	keyID     int64
-	key       string
-	builtAt   int64
-	start     float64
-	signature int64
-	depIDs    []int64
-	depSlots  []uint64
-}
-
-// prepareTempDB sets up a file-backed sqlite DB with the llbuild schema,
-// inserts rows, optionally seeds the info table (iteration > 0), and returns
-// the on-disk path. The DB sits in t.TempDir so t.Cleanup disposes of it.
-func prepareTempDB(t *testing.T, rows []insertRow, iteration int64) string {
-	t.Helper()
-
-	path := t.TempDir() + "/build.db"
-	db, err := sql.Open("sqlite", "file:"+path)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = db.Close() })
-
-	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
-
-	const schema = `
-CREATE TABLE info (id INTEGER PRIMARY KEY, version INTEGER, client_version INTEGER, iteration INTEGER);
-CREATE TABLE key_names (id INTEGER PRIMARY KEY, key STRING UNIQUE);
-CREATE TABLE rule_results (key_id INTEGER PRIMARY KEY, value BLOB, signature INTEGER, built_at INTEGER, computed_at INTEGER, start REAL, end REAL, dependencies BLOB, FOREIGN KEY(key_id) REFERENCES key_names(id));
-`
-	_, err = db.ExecContext(ctx, schema)
-	require.NoError(t, err)
-
-	if iteration > 0 {
-		_, err = db.ExecContext(ctx, "INSERT INTO info(id, version, client_version, iteration) VALUES (0, 17, 9, ?)", iteration)
-		require.NoError(t, err)
-	}
-
-	for _, r := range rows {
-		_, err = db.ExecContext(ctx, "INSERT INTO key_names(id, key) VALUES (?, ?)", r.keyID, r.key)
-		require.NoError(t, err)
-
-		var value [1]byte
-
-		var depsBlob interface{} // keep NULL semantics when there are no deps
-		if len(r.depIDs)+len(r.depSlots) > 0 {
-			var raw []byte
-			for _, id := range r.depIDs {
-				raw = binary.LittleEndian.AppendUint64(raw, uint64(id)<<2) //nolint:gosec // raw bit pattern
-			}
-			for _, slot := range r.depSlots {
-				raw = binary.LittleEndian.AppendUint64(raw, slot)
-			}
-			depsBlob = raw
-		}
-
-		_, err = db.ExecContext(ctx,
-			"INSERT INTO rule_results(key_id, value, signature, built_at, computed_at, start, end, dependencies) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-			r.keyID, value[:], r.signature, r.builtAt, r.builtAt, r.start, r.start+0.01, depsBlob)
-		require.NoError(t, err)
-	}
-
-	require.NoError(t, db.Close())
-
-	return path
-}
-
 // TestReadBuildDB_ReadsUncheckpointedWAL: a writer still holding the DB keeps
 // its commits in build.db-wal, which an immutable open would not see.
 func TestReadBuildDB_ReadsUncheckpointedWAL(t *testing.T) {
@@ -351,24 +280,54 @@ func TestWhileUnchanged_ReportsAStoppedReadAsStopped(t *testing.T) {
 	}
 }
 
-func openSeedDB(dsn string) (*sql.DB, error) {
-	return sql.Open("sqlite", dsn)
+// Private — test helpers.
+
+// insertRow mirrors a rule_results+key_names pair; signature is the raw int64
+// SQLite will treat as an INTEGER column. The dependency BLOB holds depIDs as
+// untagged slots, then depSlots as given.
+type insertRow struct {
+	keyID     int64
+	key       string
+	builtAt   int64
+	start     float64
+	signature int64
+	depIDs    []int64
+	depSlots  []uint64
 }
 
-// srcRow is a slimmed-down insertRow for seeding tiny DBs where the
-// dependency BLOB side isn't exercised.
+// srcRow is a rule row built at the fixture's iteration, with no deps.
 type srcRow struct {
 	keyID int64
 	key   string
 }
 
-// writeLlbuildFixture emits a DB at a caller-chosen path. The schema matches
-// Xcode 26's shape closely enough for ReadBuildDB.
+// prepareTempDB writes a build.db holding rows under t.TempDir and returns its path.
+func prepareTempDB(t *testing.T, rows []insertRow, iteration int64) string {
+	t.Helper()
+
+	path := filepath.Join(t.TempDir(), "build.db")
+	seedBuildDB(t, path, rows, iteration)
+
+	return path
+}
+
+// writeLlbuildFixture writes a build.db at path whose rows were all built at iteration.
 func writeLlbuildFixture(t *testing.T, path string, iteration int64, rows []srcRow) {
 	t.Helper()
 
-	dsn := "file:" + path
-	db, err := openSeedDB(dsn)
+	full := make([]insertRow, 0, len(rows))
+	for _, r := range rows {
+		full = append(full, insertRow{keyID: r.keyID, key: r.key, builtAt: iteration, signature: 42})
+	}
+
+	seedBuildDB(t, path, full, iteration)
+}
+
+// seedBuildDB lays Xcode 26's build.db schema out at path; the info row only when iteration > 0.
+func seedBuildDB(t *testing.T, path string, rows []insertRow, iteration int64) {
+	t.Helper()
+
+	db, err := sql.Open("sqlite", "file:"+path)
 	require.NoError(t, err)
 	defer db.Close()
 
@@ -377,21 +336,33 @@ CREATE TABLE info (id INTEGER PRIMARY KEY, version INTEGER, client_version INTEG
 CREATE TABLE key_names (id INTEGER PRIMARY KEY, key STRING UNIQUE);
 CREATE TABLE rule_results (key_id INTEGER PRIMARY KEY, value BLOB, signature INTEGER, built_at INTEGER, computed_at INTEGER, start REAL, end REAL, dependencies BLOB, FOREIGN KEY(key_id) REFERENCES key_names(id));
 `
-	_, err = db.Exec(schema)
+	_, err = db.ExecContext(t.Context(), schema)
 	require.NoError(t, err)
 
 	if iteration > 0 {
-		_, err = db.Exec("INSERT INTO info(id, version, client_version, iteration) VALUES (0, 17, 9, ?)", iteration)
+		_, err = db.ExecContext(t.Context(), "INSERT INTO info(id, version, client_version, iteration) VALUES (0, 17, 9, ?)", iteration)
 		require.NoError(t, err)
 	}
 
 	for _, r := range rows {
-		_, err = db.Exec("INSERT INTO key_names(id, key) VALUES (?, ?)", r.keyID, r.key)
+		_, err = db.ExecContext(t.Context(), "INSERT INTO key_names(id, key) VALUES (?, ?)", r.keyID, r.key)
 		require.NoError(t, err)
 
-		_, err = db.Exec(
+		var deps any // NULL when there are none
+		if len(r.depIDs)+len(r.depSlots) > 0 {
+			var raw []byte
+			for _, id := range r.depIDs {
+				raw = binary.LittleEndian.AppendUint64(raw, uint64(id)<<2) //nolint:gosec // raw bit pattern
+			}
+			for _, slot := range r.depSlots {
+				raw = binary.LittleEndian.AppendUint64(raw, slot)
+			}
+			deps = raw
+		}
+
+		_, err = db.ExecContext(t.Context(),
 			"INSERT INTO rule_results(key_id, value, signature, built_at, computed_at, start, end, dependencies) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-			r.keyID, []byte{0}, int64(42), iteration, iteration, 0.0, 0.01, nil)
+			r.keyID, []byte{0}, r.signature, r.builtAt, r.builtAt, r.start, r.start+0.01, deps)
 		require.NoError(t, err)
 	}
 }
