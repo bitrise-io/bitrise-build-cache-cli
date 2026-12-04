@@ -155,14 +155,25 @@ const (
 	// DerivedData workspace root. Each ⌘B creates a new entry whose basename
 	// (minus suffix) is the build-request hash; the proxy watches these so it
 	// can reseat the derived InvocationID per IDE ⌘B.
-	XcodeBuildRequestHashGlobRelative = "Build/Intermediates.noindex/XCBuildData/*.xcbuilddata"
+	XcodeBuildRequestHashGlobRelative = XcodeBuildDirName + "/" + XcodeIntermediatesDirName + "/" + XcodeXCBuildDataDirName + "/*.xcbuilddata"
 
 	// XcodeIndexBuildRequestHashGlobRelative is the index-store sibling of
 	// XcodeBuildRequestHashGlobRelative; the live-index build Xcode runs as the
 	// user types writes its own XCBuildData dirs under Index.noindex. Watched
 	// alongside the build glob so an index-only rebuild still mints a fresh
 	// InvocationID.
-	XcodeIndexBuildRequestHashGlobRelative = "Index.noindex/Build/Intermediates.noindex/XCBuildData/*.xcbuilddata"
+	XcodeIndexBuildRequestHashGlobRelative = XcodeIndexDirName + "/" + XcodeBuildRequestHashGlobRelative
+
+	// DerivedData segments framing the xcbuilddata dir layouts:
+	//   Build/Intermediates.noindex/XCBuildData/*.xcbuilddata
+	//   Index.noindex/Build/Intermediates.noindex/XCBuildData/*.xcbuilddata
+	//   Build/Intermediates.noindex/ArchiveIntermediates/<Scheme>/IntermediateBuildFilesPath/XCBuildData/*.xcbuilddata
+	XcodeBuildDirName                         = "Build"
+	XcodeIndexDirName                         = "Index.noindex"
+	XcodeIntermediatesDirName                 = "Intermediates.noindex"
+	XcodeXCBuildDataDirName                   = "XCBuildData"
+	XcodeArchiveIntermediatesDirName          = "ArchiveIntermediates"
+	XcodeArchiveIntermediateBuildFilesDirName = "IntermediateBuildFilesPath"
 )
 
 // The Trampoline* constants below are referenced by the trampoline package via

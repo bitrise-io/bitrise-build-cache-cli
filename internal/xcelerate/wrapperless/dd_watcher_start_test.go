@@ -12,6 +12,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/paths"
 )
 
 type fakeEventSource struct {
@@ -145,21 +147,45 @@ func TestDDWatcher_Start_RejectsSubBuilds(t *testing.T) {
 	}
 }
 
-func TestDDWatcher_Start_FiresOnArchiveAndTest(t *testing.T) {
+const buildRequestFixtures = "../buildrequest/testdata"
+
+func writeBuildRequestFixture(t *testing.T, xcbuildDataDir, fixture string) {
+	t.Helper()
+
+	body, err := os.ReadFile(filepath.Join(buildRequestFixtures, fixture, "build-request.json"))
+	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(xcbuildDataDir, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(xcbuildDataDir, "build-request.json"), body, 0o644))
+}
+
+func standardXCBuildDataDir(root, hex string) string {
+	return filepath.Join(root, "Build", "Intermediates.noindex", "XCBuildData", hex+".xcbuilddata")
+}
+
+func archiveXCBuildDataDir(root, scheme, hex string) string {
+	return filepath.Join(root, "Build", "Intermediates.noindex", paths.XcodeArchiveIntermediatesDirName, scheme,
+		paths.XcodeArchiveIntermediateBuildFilesDirName, "XCBuildData", hex+".xcbuilddata")
+}
+
+func TestDDWatcher_Start_ClassifiesRealXcodeRequests(t *testing.T) {
+	const hex = "73914a4f8b2ea36cdcca0fda44f2df78"
+
 	for _, c := range []struct {
-		name, action string
-		want         PrimaryAction
+		name, fixture string
+		dir           func(root string) string
+		want          PrimaryAction
+		wantScheme    string
 	}{
-		{"archive", "archive", PrimaryActionArchive},
-		{"test", "test", PrimaryActionTest},
-		{"analyze", "analyze", PrimaryActionAnalyze},
+		{"archive", "archive", func(r string) string { return archiveXCBuildDataDir(r, "Nuke", hex) }, PrimaryActionArchive, "Nuke"},
+		{"archive scheme differs from target", "archive-pkg", func(r string) string { return archiveXCBuildDataDir(r, "PkgProbe", hex) }, PrimaryActionArchive, "PkgProbe"},
+		{"analyze", "analyze", func(r string) string { return standardXCBuildDataDir(r, hex) }, PrimaryActionAnalyze, ""},
+		{"test", "test", func(r string) string { return standardXCBuildDataDir(r, hex) }, PrimaryActionBuild, ""},
+		{"build", "build", func(r string) string { return standardXCBuildDataDir(r, hex) }, PrimaryActionBuild, ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			fakeHome := t.TempDir()
-			root := filepath.Join(fakeHome, "Library", "Developer", "Xcode", "DerivedData", "Seek-"+c.name)
-			hex := "deadbeef" + c.name + "0000000000000000000000"
-			hex = hex[:32]
-			dir := filepath.Join(root, "Build", "Intermediates.noindex", "XCBuildData", hex+".xcbuilddata")
+			root := filepath.Join(fakeHome, "Library", "Developer", "Xcode", "DerivedData", "Nuke-abc")
+			dir := c.dir(root)
 
 			src := newFakeEventSource()
 			starts := make(chan Start, 4)
@@ -174,18 +200,152 @@ func TestDDWatcher_Start_FiresOnArchiveAndTest(t *testing.T) {
 			defer cancel()
 			require.NoError(t, w.Start(ctx))
 
-			require.NoError(t, os.MkdirAll(dir, 0o755))
-			require.NoError(t, os.WriteFile(filepath.Join(dir, "build-request.json"),
-				[]byte(`{"parameters":{"action":"`+c.action+`","qos":""}}`), 0o644))
-
+			writeBuildRequestFixture(t, dir, c.fixture)
 			src.events <- Event{Path: dir, Op: EventCreate}
 
 			got := waitForStart(t, starts)
 			assert.Equal(t, c.want, got.Action)
+			assert.Equal(t, c.wantScheme, got.Scheme)
+			assert.Equal(t, root, got.DerivedDataPath)
+			assert.Equal(t, hex, got.BuildRequestHex)
 
 			w.Close()
 		})
 	}
+}
+
+func TestDDWatcher_Start_RejectsRealSubBuildRequests(t *testing.T) {
+	for _, c := range []struct {
+		name, fixture string
+		dir           func(root string) string
+	}{
+		{"ide dark build", "ide-dark-build", func(r string) string { return standardXCBuildDataDir(r, "3c1fabb762b89f5c567b0e8b1e3e2c58") }},
+		{"indexbuild", "indexbuild", func(r string) string {
+			return filepath.Join(r, "Index.noindex", "Build", "Intermediates.noindex", "XCBuildData", "f47409c7402d68e85471af91e173d476.xcbuilddata")
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			fakeHome := t.TempDir()
+			root := filepath.Join(fakeHome, "Library", "Developer", "Xcode", "DerivedData", "Nuke-abc")
+			dir := c.dir(root)
+
+			src := newFakeEventSource()
+			starts := make(chan Start, 4)
+
+			w := &DDWatcher{
+				HomeDir:   fakeHome,
+				OnStart:   func(s Start) { starts <- s },
+				NewSource: func() (DirEventSource, error) { return src, nil },
+			}
+
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			require.NoError(t, w.Start(ctx))
+
+			writeBuildRequestFixture(t, dir, c.fixture)
+			src.events <- Event{Path: dir, Op: EventCreate}
+
+			select {
+			case got := <-starts:
+				t.Fatalf("unexpected Start for %s: %+v", c.name, got)
+			case <-time.After(50 * time.Millisecond):
+			}
+
+			w.Close()
+		})
+	}
+}
+
+func TestDDWatcher_Start_IgnoresStrayBuildRequest(t *testing.T) {
+	fakeHome := t.TempDir()
+	root := filepath.Join(fakeHome, "Library", "Developer", "Xcode", "DerivedData", "Nuke-abc")
+	dir := filepath.Join(root, "SourcePackages", "checkouts", "foo", "testdata", "build")
+
+	src := newFakeEventSource()
+	starts := make(chan Start, 4)
+
+	w := &DDWatcher{
+		HomeDir:   fakeHome,
+		OnStart:   func(s Start) { starts <- s },
+		NewSource: func() (DirEventSource, error) { return src, nil },
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	require.NoError(t, w.Start(ctx))
+
+	writeBuildRequestFixture(t, dir, "build")
+	src.events <- Event{Path: filepath.Join(dir, "build-request.json"), Op: EventCreate}
+
+	select {
+	case got := <-starts:
+		t.Fatalf("Start emitted for stray build-request.json: %+v", got)
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	w.Close()
+}
+
+// TestDDWatcher_Start_SeedSkipsStaleArchive guards the phantom-row path for the
+// archive layout: the stale check must read the real DerivedData root's
+// manifest, not one under ArchiveIntermediates.
+func TestDDWatcher_Start_SeedSkipsStaleArchive(t *testing.T) {
+	fakeHome := t.TempDir()
+	root := filepath.Join(fakeHome, "Library", "Developer", "Xcode", "DerivedData", "Nuke-stale-archive")
+	writeBuildRequestFixture(t, archiveXCBuildDataDir(root, "Nuke", "73914a4f8b2ea36cdcca0fda44f2df78"), "archive")
+
+	manifest := writeManifest(t, root, "<plist/>")
+	info, err := os.Stat(manifest)
+	require.NoError(t, err)
+	afterManifest := info.ModTime().Add(10 * time.Second)
+
+	src := newFakeEventSource()
+	starts := make(chan Start, 4)
+
+	w := &DDWatcher{
+		HomeDir:   fakeHome,
+		OnStart:   func(s Start) { starts <- s },
+		NewSource: func() (DirEventSource, error) { return src, nil },
+		Now:       func() time.Time { return afterManifest },
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	require.NoError(t, w.Start(ctx))
+
+	select {
+	case got := <-starts:
+		t.Fatalf("Start emitted for stale archive xcbuilddata: %+v", got)
+	case <-time.After(200 * time.Millisecond):
+	}
+
+	w.Close()
+}
+
+func TestDDWatcher_Start_SeedEmitsInFlightArchive(t *testing.T) {
+	fakeHome := t.TempDir()
+	root := filepath.Join(fakeHome, "Library", "Developer", "Xcode", "DerivedData", "Nuke-live-archive")
+	writeBuildRequestFixture(t, archiveXCBuildDataDir(root, "Nuke", "73914a4f8b2ea36cdcca0fda44f2df78"), "archive")
+
+	src := newFakeEventSource()
+	starts := make(chan Start, 4)
+
+	w := &DDWatcher{
+		HomeDir:   fakeHome,
+		OnStart:   func(s Start) { starts <- s },
+		NewSource: func() (DirEventSource, error) { return src, nil },
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	require.NoError(t, w.Start(ctx))
+
+	got := waitForStart(t, starts)
+	assert.Equal(t, PrimaryActionArchive, got.Action)
+	assert.Equal(t, "Nuke", got.Scheme)
+	assert.Equal(t, root, got.DerivedDataPath)
+
+	w.Close()
 }
 
 func TestDDWatcher_Start_IgnoresMissingBuildRequest(t *testing.T) {

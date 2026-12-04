@@ -349,7 +349,9 @@ func (a *Allocator) onEnd(e End) {
 	a.open = nil
 
 	bucket.EndAt = e.At
-	bucket.Scheme = e.Scheme
+	if e.Scheme != "" {
+		bucket.Scheme = e.Scheme
+	}
 	bucket.Project = e.Project
 	bucket.Workspace = e.Workspace
 	bucket.Configuration = e.Configuration
@@ -610,6 +612,7 @@ func (a *Allocator) newBucket(at time.Time, s Start) *Bucket {
 		InvocationID:    buildidentity.Derive(anchor),
 		StartAt:         at,
 		Action:          s.Action,
+		Scheme:          s.Scheme,
 		BuildRequestHex: s.BuildRequestHex,
 		PeerPID:         a.ProxyPID,
 		PeerStartMS:     a.ProxyStartMS,

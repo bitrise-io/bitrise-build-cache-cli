@@ -1,0 +1,70 @@
+{
+  "buildCommand" : {
+    "command" : "build",
+    "skipDependencies" : false,
+    "style" : "buildAndRun"
+  },
+  "configuredTargets" : [
+    {
+      "guid" : "PACKAGE-PRODUCT:pkgprobe_FooLib.FooLib"
+    }
+  ],
+  "containerPath" : "/Users/dev/src/pkgprobe",
+  "continueBuildingAfterErrors" : false,
+  "dependencyScope" : "workspace",
+  "enableIndexBuildArena" : false,
+  "hideShellScriptEnvironment" : false,
+  "parameters" : {
+    "action" : "install",
+    "activeArchitecture" : "undefined_arch",
+    "activeRunDestination" : {
+      "disableOnlyActiveArch" : true,
+      "hostTargetedPlatform" : null,
+      "platform" : "macosx",
+      "sdk" : "macosx27.2",
+      "sdkVariant" : "macos",
+      "supportedArchitectures" : [
+        "arm64",
+        "arm64e",
+        "arm64e.x1",
+        "x86_64",
+        "x86_64h"
+      ],
+      "targetArchitecture" : "undefined_arch"
+    },
+    "arenaInfo" : {
+      "buildIntermediatesPath" : "/Users/dev/Library/Developer/Xcode/DerivedData/pkgprobe-fixture/Build/Intermediates.noindex",
+      "buildProductsPath" : "/Users/dev/Library/Developer/Xcode/DerivedData/pkgprobe-fixture/Build/Products",
+      "derivedDataPath" : "/Users/dev/Library/Developer/Xcode/DerivedData/pkgprobe-fixture",
+      "indexDataStoreFolderPath" : "/Users/dev/Library/Developer/Xcode/DerivedData/pkgprobe-fixture/Index.noindex/DataStore",
+      "indexEnableDataStore" : true,
+      "indexPCHPath" : "/Users/dev/Library/Developer/Xcode/DerivedData/pkgprobe-fixture/Index.noindex/PrecompiledHeaders",
+      "pchPath" : "/Users/dev/Library/Developer/Xcode/DerivedData/pkgprobe-fixture/Build/Intermediates.noindex/PrecompiledHeaders"
+    },
+    "configurationName" : "Release",
+    "overrides" : {
+      "commandLine" : {
+        "table" : {
+          "CODE_SIGNING_ALLOWED" : "NO",
+          "COMPILATION_CACHE_ENABLE_CACHING" : "NO"
+        }
+      },
+      "synthesized" : {
+        "table" : {
+          "ACTION" : "install",
+          "DEPLOYMENT_LOCATION" : "YES",
+          "DEPLOYMENT_POSTPROCESSING" : "YES",
+          "DSTROOT" : "/Users/dev/Library/Developer/Xcode/DerivedData/pkgprobe-fixture/Build/Intermediates.noindex/ArchiveIntermediates/PkgProbe/InstallationBuildProductsLocation",
+          "OBJROOT" : "/Users/dev/Library/Developer/Xcode/DerivedData/pkgprobe-fixture/Build/Intermediates.noindex/ArchiveIntermediates/PkgProbe/IntermediateBuildFilesPath",
+          "SYMROOT" : "/Users/dev/Library/Developer/Xcode/DerivedData/pkgprobe-fixture/Build/Intermediates.noindex/ArchiveIntermediates/PkgProbe/BuildProductsPath"
+        }
+      }
+    }
+  },
+  "schemeCommand" : "archive",
+  "showNonLoggedProgress" : true,
+  "useDryRun" : false,
+  "useImplicitDependencies" : true,
+  "useLegacyBuildLocations" : false,
+  "useParallelTargets" : true
+}
