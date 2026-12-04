@@ -26,8 +26,7 @@ import (
 //     Command rule, `N` for a Node (file / virtual node) rule. The reader
 //     keeps the tag so callers decide their own matching strategy.
 //   - Iteration is the rule's `built_at`, the iteration the rule last ran:
-//     llbuild writes a row only when it runs the task. The classifier uses
-//     this for the ReasonSkippedUpToDate / ReasonRanThisBuild split.
+//     llbuild writes a row only when it runs the task.
 //   - ComputedAt is the rule's `computed_at`, the iteration its value last
 //     changed; a run that reproduces the same value leaves it behind.
 //   - BuiltAtStart is the `start` REAL column (mach-absolute-time-based
@@ -47,12 +46,8 @@ type RuleResult struct {
 }
 
 // Snapshot is the fully-joined build.db contents. Rules is keyed by raw
-// rule-key; Classify looks a task's command up as `C` + ManifestKey.
-// Iteration carries `info.iteration` — the current build's
-// monotonically-growing counter, used by Classify to split
-// ReasonRanThisBuild vs. ReasonSkippedUpToDate on the Xcode 26 schema where
-// `rule_results.built_at` turned out to be an iteration counter, not a
-// timestamp (see the build.db section of docs/xcode-build-analyzer.md).
+// rule-key. Iteration carries `info.iteration`, the current build's
+// monotonically-growing counter.
 //
 // Deps is the per-rule upstream adjacency — for each rule key, each once, the
 // inputs whose value change (an input's computed_at past the rule's built_at)
@@ -94,7 +89,7 @@ func LocateBuildDB(derivedData string) (string, error) {
 // ErrBuildDBUnsupportedSchema means build.db's schema version is not one the reader decodes.
 var ErrBuildDBUnsupportedSchema = errors.New("unsupported build.db schema")
 
-// ErrBuildDBInFlux means build.db changed during a read or holds a hot journal, so the read may be torn or a later build's.
+// ErrBuildDBInFlux means build.db changed during a read or holds a non-empty journal, so the read may be torn or a later build's.
 var ErrBuildDBInFlux = errors.New("build.db is being written, or left mid-write by a build that did not finish")
 
 // ReadBuildDB opens path read-only and returns a Snapshot joining every
@@ -236,7 +231,7 @@ func readInfo(ctx context.Context, db queryer) (Snapshot, error) {
 	return snap, nil
 }
 
-// buildDBSchemaVersion is the llbuild schema whose dependency slots resolveDepBlob decodes; 15 and 16 added barriers.
+// buildDBSchemaVersion is the llbuild schema whose dependency slots resolveDepBlob decodes; v15/16 carry barriers.
 const buildDBSchemaVersion = 17
 
 // readRules returns (rules by key, adjacency by key).
