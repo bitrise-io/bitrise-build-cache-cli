@@ -546,27 +546,36 @@ func (s *parseState) buildDescriptionFor(build BuildMeta) string {
 	return ""
 }
 
+// buildDescriptionHashLen is the length of the lowercase hex Xcode names a build plan by.
+const buildDescriptionHashLen = 32
+
 // decodeBuildDescriptionSignature returns the 32-hex hash from an
 // xcbuildSignature that hex-encodes 0x01 followed by that hash, else "".
 func decodeBuildDescriptionSignature(str string) string {
-	const hashLen = 32
-
-	if len(str) != 2*(1+hashLen) {
+	if len(str) != 2*(1+buildDescriptionHashLen) {
 		return ""
 	}
 
 	raw, err := hex.DecodeString(str)
-	if err != nil || raw[0] != 0x01 {
+	if err != nil || raw[0] != 0x01 || !isBuildDescriptionHash(string(raw[1:])) {
 		return ""
 	}
 
-	for _, b := range raw[1:] {
-		if !isHex(b) {
-			return ""
+	return string(raw[1:])
+}
+
+func isBuildDescriptionHash(s string) bool {
+	if len(s) != buildDescriptionHashLen {
+		return false
+	}
+
+	for i := range len(s) {
+		if !isHex(s[i]) {
+			return false
 		}
 	}
 
-	return string(raw[1:])
+	return true
 }
 
 func (s *parseState) consumeClassRef(tok token) {

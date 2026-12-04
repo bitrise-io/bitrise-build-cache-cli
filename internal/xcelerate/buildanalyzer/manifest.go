@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/paths"
@@ -58,10 +59,17 @@ func ReadManifest(path string) (Manifest, error) {
 	return m, nil
 }
 
-// LocateManifest returns the newest `manifest.json` by mtime across the
-// XCBuildData `<hex>.xcbuilddata` dirs, one per build request, the first by
-// name on a tie; "" when there is none.
+// LocateManifest returns the `manifest.json` of the build plan derivedData's
+// last build used: the `<32-hex>.xcbuilddata` dir with the newest mtime,
+// which Xcode bumps when a build reuses the plan, the first by name on a tie;
+// "" when there is none.
 func LocateManifest(derivedData string) (string, error) {
+	return locateManifest(derivedData, time.Now())
+}
+
+// Private — manifest location
+
+func locateManifest(derivedData string, now time.Time) (string, error) {
 	root := paths.XcodeBuildDataDir(derivedData)
 
 	// ReadDir sorts by name, so keeping only a strictly newer entry breaks ties by name.
@@ -80,18 +88,29 @@ func LocateManifest(derivedData string) (string, error) {
 	)
 
 	for _, e := range entries {
-		if !e.IsDir() || filepath.Ext(e.Name()) != paths.XcodeBuildDataDirSuffix {
+		hash, ok := strings.CutSuffix(e.Name(), paths.XcodeBuildDataDirSuffix)
+		if !ok || !e.IsDir() || !isBuildDescriptionHash(hash) {
 			continue
 		}
 
-		manifestPath := filepath.Join(root, e.Name(), paths.XcodeBuildManifestFileName)
-		info, err := os.Stat(manifestPath)
+		info, err := e.Info()
 		if err != nil {
 			continue
 		}
 
-		if newest == "" || info.ModTime().After(newestMtime) {
-			newest, newestMtime = manifestPath, info.ModTime()
+		manifestPath := filepath.Join(root, e.Name(), paths.XcodeBuildManifestFileName)
+		if _, err := os.Stat(manifestPath); err != nil {
+			continue
+		}
+
+		// A future mtime (clock skew, an imaged disk) counts as now, so it can't outrank a real recent build.
+		mtime := info.ModTime()
+		if mtime.After(now) {
+			mtime = now
+		}
+
+		if newest == "" || mtime.After(newestMtime) {
+			newest, newestMtime = manifestPath, mtime
 		}
 	}
 

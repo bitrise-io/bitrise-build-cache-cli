@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -77,16 +78,20 @@ func TestReadManifest_BadJSON(t *testing.T) {
 	require.Error(t, err)
 }
 
-// writeBuildDataManifest writes `<hex>.xcbuilddata/manifest.json` with the given mtime.
-func writeBuildDataManifest(t *testing.T, derivedData, hex string, mtime time.Time) string {
+// planHash is the i-th 32-hex build plan name, ordered by name as i is.
+func planHash(i int) string { return fmt.Sprintf("%032x", i) }
+
+// writeBuildDataManifest writes `<name>.xcbuilddata/manifest.json` and dates
+// the dir dirMtime; Xcode bumps a plan dir's mtime when a build reuses it.
+func writeBuildDataManifest(t *testing.T, derivedData, name string, dirMtime time.Time) string {
 	t.Helper()
 
-	dir := filepath.Join(paths.XcodeBuildDataDir(derivedData), hex+paths.XcodeBuildDataDirSuffix)
+	dir := filepath.Join(paths.XcodeBuildDataDir(derivedData), name+paths.XcodeBuildDataDirSuffix)
 	require.NoError(t, os.MkdirAll(dir, 0o755))
 
 	path := filepath.Join(dir, paths.XcodeBuildManifestFileName)
 	require.NoError(t, os.WriteFile(path, []byte("{}"), 0o600))
-	require.NoError(t, os.Chtimes(path, mtime, mtime))
+	require.NoError(t, os.Chtimes(dir, dirMtime, dirMtime))
 
 	return path
 }
@@ -95,12 +100,56 @@ func TestLocateManifest_PicksNewestXCBuildData(t *testing.T) {
 	dir := t.TempDir()
 	base := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
 
-	newer := writeBuildDataManifest(t, dir, "aaa", base.Add(time.Minute))
-	writeBuildDataManifest(t, dir, "bbb", base)
+	newer := writeBuildDataManifest(t, dir, planHash(1), base.Add(time.Minute))
+	writeBuildDataManifest(t, dir, planHash(2), base)
 
 	path, err := buildanalyzer.LocateManifest(dir)
 	require.NoError(t, err)
 	assert.Equal(t, newer, path)
+}
+
+func TestLocateManifest_AReusedPlanOutranksANewerManifest(t *testing.T) {
+	dir := t.TempDir()
+	base := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
+
+	// Plan 1 built first, plan 2 next, then a build reused plan 1.
+	reused := writeBuildDataManifest(t, dir, planHash(1), base.Add(2*time.Minute))
+	require.NoError(t, os.Chtimes(reused, base, base))
+	other := writeBuildDataManifest(t, dir, planHash(2), base.Add(time.Minute))
+	require.NoError(t, os.Chtimes(other, base.Add(time.Minute), base.Add(time.Minute)))
+
+	path, err := buildanalyzer.LocateManifest(dir)
+	require.NoError(t, err)
+	assert.Equal(t, reused, path)
+}
+
+func TestLocateManifest_AFutureMtimeCountsAsNow(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
+
+	current := writeBuildDataManifest(t, dir, planHash(1), now)
+	writeBuildDataManifest(t, dir, planHash(2), now.Add(time.Hour))
+
+	path, err := buildanalyzer.LocateManifestAt(dir, now)
+	require.NoError(t, err)
+	assert.Equal(t, current, path, "the future-dated plan ties at now, and the tie goes to the first by name")
+}
+
+func TestLocateManifest_SkipsWhatIsNoBuildPlan(t *testing.T) {
+	dir := t.TempDir()
+	base := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
+
+	plan := writeBuildDataManifest(t, dir, planHash(1), base)
+	writeBuildDataManifest(t, dir, "Script-ABCD", base.Add(time.Minute))
+	writeBuildDataManifest(t, dir, strings.ToUpper(planHash(0xabc)), base.Add(time.Minute))
+
+	noManifest := filepath.Join(paths.XcodeBuildDataDir(dir), planHash(2)+paths.XcodeBuildDataDirSuffix)
+	require.NoError(t, os.Mkdir(noManifest, 0o755))
+	require.NoError(t, os.Chtimes(noManifest, base.Add(time.Minute), base.Add(time.Minute)))
+
+	path, err := buildanalyzer.LocateManifest(dir)
+	require.NoError(t, err)
+	assert.Equal(t, plan, path)
 }
 
 func TestLocateManifest_TieKeepsFirstByName(t *testing.T) {
@@ -115,7 +164,7 @@ func TestLocateManifest_TieKeepsFirstByName(t *testing.T) {
 			mtime = newest
 		}
 
-		path := writeBuildDataManifest(t, dir, fmt.Sprintf("%02d", i), mtime)
+		path := writeBuildDataManifest(t, dir, planHash(i), mtime)
 		if i == 1 {
 			first = path
 		}
