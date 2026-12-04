@@ -1,76 +1,114 @@
 # Xcode build-data analyzer
 
-Design sketch for a Go-based post-mortem analyzer that fuses the three
-on-disk artifacts Xcode drops by default — build.db, llbuild manifest,
-and xcactivitylog — into a single structured report covering: the
-planned task graph, the executed tasks with their durations, why each
-task ran (cache invalidation reason), and the `error:` lines each task emitted.
+Design for a Go-based post-mortem analyzer. It fuses the three on-disk
+artifacts Xcode drops by default (build.db, the llbuild manifest and the
+xcactivitylog) into one structured report: the planned task graph, the
+executed tasks with their durations, why each task ran (cache invalidation
+reason), and the `error:` lines each task emitted. The report is uploaded to
+the invocation's details endpoint when the user opts in.
 
 The goal is a Bitrise-side answer to "what actually happened in this
 Xcode build and why" without needing XCMetrics, xcpretty, or any Swift
 toolchain dependency on the caller side.
 
-The analyzer lands as a stack of slices (ACI-5685): S2 the xcactivitylog
-parser, S3 the manifest join, S4–S5 build.db classification and attribution,
-S6–S7 snapshots and the historical diff, S8 `xcode analyze`, S9 the
-per-invocation sidecar, S10–S12 its hooks in the wrapper, the wrapperless
-pipeline and the enricher. This doc describes the whole design; a feature is
-available once its slice has merged.
+The analyzer lands as a stack of slices (ACI-5685; the upload is ACI-5714).
+This doc describes the whole design. A feature is available once its slice
+has merged.
+
+| Slice | Scope |
+|---|---|
+| S1 | the xcodebuild wrapper drains output and forwards signals and exits |
+| S2 | xcactivitylog parser |
+| S3 | manifest join |
+| S4 | build.db read and execution-reason classification |
+| S5 | upstream attribution |
+| S6 | classification against a prior build.db: signature and value diff, `new-task`, `FileChanges` |
+| S7 | `Run`: one entry point, partial reports, prior status, `build.derivedDataPath` |
+| S8 | pre-build capture primitive and the between-builds copy |
+| S9 | details upload client and redaction (ACI-5714) |
+| S10 | producer: analyze, then upload, off the build's path |
+| S11 | the details-upload switch and the wrapper host (the first user-visible slice, opt-in) |
+| S12 | the proxy hosts (enricher, wrapperless emitter) and the shutdown budget |
+| S13 | capture wiring: wrapper pre-launch capture, wrapperless Start capture |
 
 ## Goals
 
 - **Planned tasks**: enumerate every task Xcode scheduled for this
-  build + its tool (swiftc / clang / ld / …), its full argv, its
-  declared inputs and outputs, and the target it belongs to.
+  build, its action (`Ld`, `CompileC`, …), its argv where the manifest
+  carries one, its declared inputs and outputs, and the target it belongs to.
 - **Executed tasks + time**: for each planned task, did it run this
   build and if so, how long did it take.
 - **Dependencies**: direct input/output file edges between described
   tasks; not the full build ordering, which also runs through
   description-less Gate nodes.
-- **Execution reason**: when a task re-ran, which dependency key's
-  signature changed vs the prior successful build.
+- **Execution reason**: when a task re-ran, which signature or value
+  changed vs the build.db copied right before this build, or the copy kept
+  from the previous build, when one exists.
 - **Failure reason**: the `error:` lines each task emitted.
 
 Non-goals (v1): semantic diff of signatures ("this .swift file's
 interface changed"), real-time streaming, anything that requires
 patching the Xcode build system.
 
-The single-snapshot limitation is lifted by Phase B (S6–S7). B.1 ships a
-pure-Go `VACUUM INTO` snapshot store under
-`~/.local/state/xcelerate/build-analyzer/snapshots/<build-hex>/<iter>-<ts>.db`
-with a 10-snapshot retention cap per build-hex. B.2 teaches the analyzer to
-auto-pick the earliest snapshot taken in or after the log's finish second
-(the post-build capture) and diff signatures against the newest one taken
-before it — so the "whose signature changed first since the prior build"
-question has a first-class answer. B.3
-(orchestration — auto-trigger snapshot on build completion via fsnotify or
-EndWatcher) is deferred to the wrapperless-flow integration where the
-proxy already watches DerivedData for other reasons.
+## Pre-build capture
+
+build.db only holds the state after the build, so the "why did it re-run"
+question needs a copy taken before the build started (S8, wired by S13).
+
+- **Mechanism.** Right before a build, copy the DerivedData's build.db (and
+  its `-wal`, when there is one) to a transient file: an APFS clone
+  (`clonefile`); the wrapper falls back to a plain copy up to a size cap
+  (e.g. 256 MB). A `whileUnchanged` check brackets the copy: the DB's
+  identity is read before and after, and a copy that overlapped a write is
+  discarded as torn. llbuild holds an exclusive lock for the whole build,
+  so between builds the file is stable.
+- **The between-builds copy.** After each analysis, one clone of build.db
+  per DerivedData is kept (replacing the previous one) until the next
+  build. That build uses it as its prior when nothing was captured at its
+  start, guarded by `precedes()`: if another build ran in between, the copy
+  is discarded and the prior status is `not-preceding`.
+- **Cost.** A clone costs metadata only on APFS. A plain copy is bounded by
+  the size cap. Disk use is one transient copy per running build plus one
+  kept copy per DerivedData.
+- **Cleanup.** The analysis releases its transient copy on every path, or
+  the wrapper does when it spawns none. A kept copy is replaced by the next
+  build's. A sweep removes transient copies whose owner process is dead or
+  that are over 24 h old, and kept copies unused for 7 days.
+- **Concurrency.** A capture belongs to one build. The wrapperless producer
+  claims the newest capture taken no later than the build's start plus a
+  small slack; eviction, TTL and shutdown release unclaimed ones.
+
+| Host | Prior build.db |
+|---|---|
+| xcodebuild wrapper | the capture taken before it launches xcodebuild (clone, or copy up to the cap), when it set the DerivedData itself |
+| wrapperless (Xcode IDE, proxy) | a clone taken on the DerivedData watcher's Start event (none for archive builds), else the kept copy; a warm ⌘B that reuses a plan fires no Start, so only the kept copy covers it |
+| enricher | none |
+| CI with a fresh DerivedData | none: no build.db exists before the build |
+
+The Report's prior status says which applied: `joined`, `none`,
+`not-preceding`, `unreadable`, or why the capture failed.
+
+## Partial reports
 
 A Report carries `"partial": "<reason>"` (absent on a full Report) when the
-DerivedData may hold another build's data. The manifest is the plan the log's
-longest build section names (`buildDescriptionHash`), or the newest plan when it
-names none; build.db is shared by every plan.
+DerivedData may hold another build's data. The manifest is the plan the
+log's longest build section names (`buildDescriptionHash`), or the newest
+plan when it names none; build.db is shared by every plan.
 
 | Plan | Later build in the DerivedData | `partial` | Manifest joined | build.db joined |
 |---|---|---|---|---|
-| the log's own, or `--manifest` | no | — | yes | yes |
+| the log's own | no | — | yes | yes |
 | the log's own | yes | `newer-build-data` | yes | no |
-| named, not in the DerivedData's XCBuildData | either | `build-plan-missing` | no | only `--build-db` |
+| named, not in the DerivedData's XCBuildData | either | `build-plan-missing` | no | no |
 | none named (newest stands in) | no | — | yes | yes |
 | none named (newest stands in) | yes, or the newest plan is newer than the log | `newer-build-data` | no | no |
 
-"Later build" is the build hooks' check: a newer activity log, or a build.db
-more than 1 s newer than the log. `xcode analyze` never makes it, so from the
-CLI only `build-plan-missing` occurs. The hooks never set an explicit build.db
-(`RunOptions.ExplicitBuildDB`), so their `build-plan-missing` reports join no
-build.db. The CLI reports `build-plan-missing` on stderr as
-`analyze: partial report (build-plan-missing): manifest and build.db not joined`
-(`manifest not joined` once a `--build-db` is read), since `pretty` output
-carries no `partial`. A named plan counts as missing only when the
-DerivedData has an XCBuildData directory; a log with no DerivedData, or one
-whose DerivedData has no XCBuildData (e.g. a log copied out of DerivedData),
-reads as none named.
+"Later build" is the hosts' check: a newer activity log, or a build.db more
+than 1 s newer than the log. The newest plan is the `<32-hex>.xcbuilddata`
+dir with the newest mtime, which Xcode bumps when a build reuses the plan.
+A named plan counts as missing only when the DerivedData has an XCBuildData
+directory; a log with no DerivedData, or one whose DerivedData has no
+XCBuildData (e.g. a log copied out of DerivedData), reads as none named.
 
 ## Inputs — what Xcode drops on disk for every build
 
@@ -78,67 +116,42 @@ No flags required. Every Xcode build writes these as a side-effect.
 
 ### 1. `build.db` — llbuild incremental state
 
-Path on Xcode 26: `~/Library/Developer/Xcode/DerivedData/<Proj>-<hash>/Build/Intermediates.noindex/XCBuildData/build.db`
+Path on Xcode 26: `<DerivedData>/Build/Intermediates.noindex/XCBuildData/build.db`.
+It sits next to the `<build-hex>.xcbuilddata/` dirs, not inside one, and
+covers every plan in them: one row per rule key, shared by all the plans.
 
-**Deviation from the original sketch (v2 implementation):** the DB does NOT
-live inside the `<build-hex>.xcbuilddata/` directory next to `manifest.json`
-— it sits one level up in `XCBuildData/` and the same DB covers every
-`.xcbuilddata` sibling (one row per rule-key, with multiple manifests
-sharing the row space). `LocateBuildDB` resolves the parent-level path
-directly. If a future Xcode moves it back inside the hex directory, update
-that locator.
-
-SQLite database. Source of "did this task's signature change since the
-last build". Key tables as observed on Xcode 26.x:
+SQLite database. Source of "did this task's signature change". Key tables as
+observed on Xcode 26.x:
 
 - `key_names (id INTEGER PRIMARY KEY, key STRING UNIQUE)` — interned string
-  pool for rule keys. The reader joins against this. Keys carry a one-byte
-  rule-kind prefix: `C` for a Command rule (manifest-command-keyed), `N`
-  for a Node rule (file / virtual node). The classifier looks up Task
-  rules as `"C" + Task.ManifestKey` with raw-key fallbacks.
+  pool for rule keys. Keys carry a one-byte rule-kind prefix: `C` for a
+  Command rule (manifest-command-keyed), `N` for a Node rule (file /
+  virtual node). The classifier looks up a Task's rule as
+  `"C" + Task.ManifestKey`; a Task without one gets no reason.
 - `rule_results (key_id, value BLOB, signature INTEGER, built_at INTEGER,
   computed_at INTEGER, start REAL, end REAL, dependencies BLOB)`.
-  - `built_at` turned out to be **an iteration counter, NOT a timestamp**
-    — a small integer that equals `info.iteration` on the build that
-    computed the row and stays stuck at an older value for rules carried
-    over unchanged. v2 uses this for the ReasonRanThisBuild /
-    ReasonSkippedUpToDate split via iteration equality.
-  - `start` / `end` are REAL seconds on a clock that is NOT CoreFoundation
-    absolute time (observed range ≈ 7.3 million on an Xcode build whose
-    activity-log timestamps decoded to a 2026 wall-clock). The reader
-    surfaces `start` as `RuleResult.BuiltAtStart` for callers that want
-    per-rule ordering within one build, but classification does not depend
-    on it — comparing it to the xcactivitylog wall-clock is incorrect.
+  - `built_at` is **an iteration counter, not a timestamp**: it equals
+    `info.iteration` on the build that computed the row and stays at an
+    older value for rules carried over unchanged.
+  - `start` / `end` are seconds on a clock that is not CoreFoundation
+    absolute time, so they order rules within one build but can't be
+    compared with the activity log's wall-clock.
   - `signature` is an 8-byte INTEGER (int64 / uint64 bit pattern).
+  - `dependencies` packs the adjacency (there is no `rule_dependencies`
+    table on Xcode 26): little-endian uint64 slots of
+    `key_id<<2 | singleUse<<1 | orderOnly` (llbuild's `SQLiteBuildDB.cpp`).
+    The reader keeps each untagged dependency once: llbuild never reruns a
+    rule for an order-only or single-use input.
 - `info (id, version, client_version, iteration)` — one row carrying the
-  current build's iteration counter. `info.iteration` drives the
-  classifier.
-- `rule_dependencies` — **does not exist as a separate table on Xcode 26**.
-  The original design sketch (and the public llbuild docs) suggest an
-  `(rule_id, dependency_rule_id)` table, but the actual on-disk encoding
-  packs the adjacency into the `rule_results.dependencies` BLOB column: a
-  concatenated array of little-endian int64 `key_id` values. Length of the
-  BLOB divided by 8 gives the dep count; each int64 is a foreign key into
-  `key_names`. The post-v3 attribution reader decodes that blob — see the
-  v4 notes below.
+  current build's iteration counter, which drives the classifier.
 
-v2 explicitly does NOT attempt to distinguish
-`signature-mismatch-with-prior` from `new-task` — that needs the prior
-build's `build.db` snapshot and we only have the current one. The four
-buckets v2 ships are the ones that fall out cleanly from a single-snapshot
-read.
+Telling `new-task` from a changed signature needs the build.db as it was
+before the build: the pre-build capture above.
 
 ### 2. `manifest.json` — static planned task graph
 
-Path: `<build-hex>.xcbuilddata/manifest.json`
-
-**Deviation from the original sketch (v1 implementation):** the file is
-**JSON**, not YAML, and the filename is `manifest.json`, not
-`manifest-*.xcbuild`. Pre-v1 the design doc trusted XCLogParser prose that
-hasn't been updated for current Xcode versions. The structural shape
-under `commands` still matches llbuild's model.
-
-Top-level shape:
+Path: `<DerivedData>/Build/Intermediates.noindex/XCBuildData/<build-hex>.xcbuilddata/manifest.json`.
+It is JSON (not the YAML `manifest-*.xcbuild` older write-ups describe):
 
 ```jsonc
 {
@@ -151,29 +164,29 @@ Top-level shape:
 }
 ```
 
-- `commands` is a map keyed by llbuild's internal command name (usually a
-  priority prefix `P0:::` / `P2:target-<name>-<guid>-…:Debug:` followed by
-  the same text that lives in `description`).
-- `tool` is llbuild's internal label: `swift-driver-compilation`, `linker`,
-  `shell`, `file-copy`, `phony`, `auxiliary-file`, `create-build-directory`,
-  `stale-file-removal`, `embed-swift-stdlib`, etc. v1's JoinManifest uses
-  this to **override v0's first-word tool heuristic**.
-- `description` is the human-readable label that also surfaces as the
-  activity-log section signature (modulo the `(in target 'X' from project
-  'Y')` suffix that the activity log appends). This is the **join key** —
-  the design doc's "signature preferred" is backward in practice: only a
-  handful of `shell` commands (ClangStatCache, …) carry a `signature`, a
-  32-hex hash that equals no activity-log section signature.
+- `commands` is keyed by llbuild's command name: a priority prefix and
+  scope (`P0:::`, or
+  `P2:target-<name>-<guid>-SDKROOT:<sdk>:SDK_VARIANT:<variant>:Debug:`)
+  followed by the description.
+- `tool` is llbuild's tool label: `shell`, `swift-driver-compilation`,
+  `linker`, `file-copy`, `phony`, `auxiliary-file`, … It calls most actions
+  `shell` (Ld, CreateUniversalBinary, ExtractAppIntentsMetadata, …), so a
+  Task's tool is its action instead: the first word of its key.
+- `description` is the activity-log section signature without the
+  `(in target 'X' from project 'Y')` suffix the log appends. It is the
+  **join key**.
+- Only `shell` commands carry `args` and a `signature`: all 1,313 of the
+  32,579 commands sampled. The 32-hex `signature` equals no activity-log
+  signature.
 - Orchestration commands (`phony`, Gate aggregation nodes included, and
-  `stale-file-removal`) carry a bare `{tool, inputs?, outputs?}` subset
-  with no description. v1 skips them, so its dependency edges are direct
-  file edges between described tasks.
+  `stale-file-removal`) carry no description. The join skips them, so its
+  dependency edges are direct file edges between described tasks.
 
 The manifest is the authoritative "what Xcode planned to do" input.
 
 ### 3. `.xcactivitylog` — executed tasks + outcomes
 
-Path: `~/Library/Developer/Xcode/DerivedData/<Proj>-<hash>/Logs/Build/<UUID>.xcactivitylog`
+Path: `<DerivedData>/Logs/Build/<UUID>.xcactivitylog`
 
 Gzipped SLF; current logs start `SLF013#` (format version 13). Source of
 "did this plan actually run, and with what outcome". Each executed command
@@ -200,101 +213,108 @@ same format. The analyzer shares no code with it and walks every section
 
 ## Output
 
-Primary output is a structured JSON report, one object per analyzed
-build:
+The Report is uploaded, not printed or kept on disk. Each invocation's
+report goes, redacted, to the analytics backend's invocation details
+endpoint (`PUT /invocations/<id>/details`, header `Version: 1`) as gzipped
+JSON in an envelope:
 
 ```jsonc
 {
-  "build": {
-    "title": "Build Foo",
-    "startedAt": "2026-11-23T10:15:04Z",
-    "finishedAt": "2026-11-23T10:17:22Z",
-    "duration": 138000000000,
-    "buildDescriptionHash": "d3b07384d113edec49eaa6238ad5ff00"
-  },
-  "tasks": [
-    {
-      "key": "Ld /Foo.app/Foo normal (in target 'Foo' from project 'Foo')",
-      "target": "Foo",
-      "tool": "linker",
-      "startedAt": "2026-11-23T10:17:21Z",
-      "duration": 420000000,
-      "ran": true,
-      "inputs":  ["path/a.o", "path/b.o"],
-      "outputs": ["Foo.app/Foo"],
-      "executionReason": "ran-this-build"
-    }
-  ]
+  "schemaVersion": 1,
+  "report": {
+    "build": {
+      "title": "Build Foo",
+      "startedAt": "2026-11-23T10:15:04Z",
+      "finishedAt": "2026-11-23T10:17:22Z",
+      "duration": 138000000000,
+      "buildDescriptionHash": "d3b07384d113edec49eaa6238ad5ff00"
+    },
+    "tasks": [
+      {
+        "key": "Ld /Foo.app/Foo normal (in target 'Foo' from project 'Foo')",
+        "target": "Foo",
+        "tool": "Ld",
+        "startedAt": "2026-11-23T10:17:21Z",
+        "duration": 420000000,
+        "planned": true,
+        "ran": true,
+        "inputs":  ["path/a.o", "path/b.o"],
+        "outputs": ["Foo.app/Foo"],
+        "executionReason": "ran-this-build"
+      }
+    ],
+    "dependencies": [{ "from": "…", "to": "…" }]
+  }
 }
 ```
 
-Output comes from the internal `Report` struct — adding
-another sink (NDJSON, protobuf for a BE push) is a renderer swap, not
-a re-parse.
+A planned-only task (`"ran": false`) has no `startedAt` or `duration`. Its
+key is its description followed by ` (in target '<name>')` when it has a
+target, or its full manifest key where another task already holds that
+name (one target built for several SDKs, same-named targets of two
+projects, a package's product and target of one name). Dependency edges
+name tasks by these keys. S7 adds `build.derivedDataPath` and the prior
+status before S9 freezes the v1 shape in a golden file.
+
+**Redaction.** Before upload, every task's `args` and `errors` lose:
+the value of a `KEY=VALUE` pair whose key names a secret (`TOKEN`,
+`SECRET`, `PASS`, `API_KEY`, `PRIVATE_KEY`, `AUTH`, `SESSION`,
+`CREDENTIAL`, …); a URL's userinfo; and every value (4+ characters) of the
+env vars `BITRISE_SECRET_ENV_KEY_LIST` names. Each becomes `[REDACTED]`.
+
+**Switch.** Off by default. `activate xcode --details-upload` turns it on
+in the xcelerate config; `BITRISE_BUILD_CACHE_XCODE_DETAILS_UPLOAD`
+overrides the config in either direction. With the switch off nothing is
+analyzed either.
 
 ## Execution reasons — how we classify
 
-v2 classifies with a single snapshot — the current build's `build.db`. B.2
-extends this with a prior snapshot to detect per-rule signature changes and
-promote "ran but has no prior rule" into a distinct bucket. The follow-up
-review pass introduced `re-evaluated-cached` to split llbuild's "I looked
-at this rule" from "I invoked its command". The **six reason values** the
-classifier now emits:
+S4 classifies each task with a `ManifestKey` from its Command rule in the
+current build.db:
 
 | Condition | Reason |
 |---|---|
 | No `rule_results` row for the task's `C`-prefixed manifest key | `cold` |
-| Rule's `built_at` == `info.iteration` AND activity log has a section (`Ran == true`) | `ran-this-build` |
-| Rule's `built_at` == `info.iteration` AND activity log has no section (`Ran == false`) | `re-evaluated-cached` |
-| Rule's `built_at` == `info.iteration` AND `PriorRules != nil` AND no prior rule for this key | `new-task` |
-| Rule's `built_at` < `info.iteration` | `skipped-up-to-date` |
-| Rule's `built_at` > `info.iteration` (shouldn't happen, defensive) | `unclassified` |
+| Rule's `built_at` == `info.iteration` AND the activity log has a section (`Ran == true`) | `ran-this-build` |
+| Rule's `built_at` == `info.iteration` AND no log section joined the task | `re-evaluated-cached` |
+| Rule's `built_at` == `info.iteration` AND a prior copy has no rule for this key (S6) | `new-task` |
+| 0 < Rule's `built_at` < `info.iteration` AND no log section | `skipped-up-to-date` |
+| Anything else: `built_at` > `info.iteration` or zero, or older with a section | `unclassified` |
 
-The `re-evaluated-cached` split matters on warm builds where llbuild
-re-evaluates hundreds of rules per build but only a handful actually invoke
-work. Treating "rule iteration matches current" as "ran" overcounted ~4x
-on IceCubes — `ran-this-build` reads 50 but only 13 commands actually
-executed per the activity log.
+`re-evaluated-cached` means the rule ran this build (its `built_at` is the
+current iteration) but no log section joined the task; it is not a cache
+hit. It splits the rules llbuild ran into those a log section confirms and
+the rest, which matters on warm builds: on IceCubes 50 rules carry the
+current iteration but only 13 have a log section.
 
-When `info.iteration` is zero (test fixtures / older schema), v2's fallback
-to the activity-log Ran flag as the tiebreaker still applies so warm-build
-output stays usable.
+**Signature-change detection (S6):** orthogonal to the bucket. With a
+prior copy, a matched task whose prior rule carries a different Value BLOB
+gets `Task.SignatureChanged = true`, with `Task.PriorValueHex` /
+`Task.CurrentValueHex` holding short sha256 fingerprints of the two blobs.
+The raw `signature` column is a stable key-identity hash that does NOT
+change when a rule's output flips, so the diff is on Value bytes; render
+`prior=<PriorValueHex> now=<CurrentValueHex>`, not the signature.
 
-**Signature-change detection (B.2):** orthogonal to the bucket. When
-`Snapshot.PriorRules != nil` and a matched task's prior rule carries a
-different serialized Value BLOB than the current, `Task.SignatureChanged =
-true`, `Task.PriorValueHex` / `Task.CurrentValueHex` hold short sha256
-fingerprints of the respective Value blobs, and `Task.PriorSignature`
-still carries the prior key-identity hash for backwards compatibility.
-Note that the raw `signature` column on `rule_results` is a stable
-key-identity hash — it does NOT change when a rule's output flips, so we
-diff on Value bytes. The UI should render `prior=<PriorValueHex>
-now=<CurrentValueHex>`, not `prior=<PriorSignature> now=<Signature>`.
+**Upstream-dependency attribution (S5):** Classify walks the current
+build.db's adjacency to attribute every ran task to its minimal upstream
+ran causes and surfaces the root-cause set. On its own it answers "which
+other re-ran task fed this one"; "whose signature changed first" needs the
+prior copy.
 
-**Upstream-dependency attribution — v4, S5** (see below). The CLI
-walks the current snapshot's adjacency to attribute every ran-this-build
-task to its minimal upstream-ran causes and surfaces the root-cause set.
-This doesn't replace Phase B — on a single snapshot it attributes "which
-other re-ran task fed this one", not "whose signature changed first". That
-answer still needs the prior build's `build.db`.
-
-**File-change surface (`Report.FileChanges`)**: when a prior snapshot is
-available, Classify walks each ran Command's direct Node (file) inputs and
-emits `FileChange{NodeKey, DownstreamTaskKey}` entries for Nodes whose
-stored Value BLOB differs from the prior snapshot. This answers "which
-source file changed and what consumed it" directly; without this surface,
-the Command-level sig-diff collapses every change into whatever happens to
-sit atop llbuild's chain (usually `ClangStatCache`).
+**File-change surface (`Report.FileChanges`, S6):** with a prior copy,
+Classify walks each ran Command's direct Node (file) inputs and emits
+`FileChange{NodeKey, DownstreamTaskKey}` for every Node whose Value BLOB
+differs from the prior copy. This answers "which source file changed and
+what consumed it" directly; the Command-level diff alone collapses every
+change into whatever sits atop llbuild's chain (usually `ClangStatCache`).
 
 ### Value-diff coverage — byte-level (A) and FileInfo (B)
 
-On top of the `SignatureChanged` flag and the sha256 `PriorValueHex` /
-`CurrentValueHex` fingerprints, each sig-changed Task also carries four
-raw byte-level fields (`PriorValueBytesHex`, `CurrentValueBytesHex`,
-`ValueDiffOffset`, `ValueDiffNote`). Byte hex is capped at the first 128
-bytes with a trailing `…` sentinel when truncated. The offset / note pair
-answers "where does the BLOB start to differ" without pulling the full
-record:
+Each sig-changed Task and each `FileChange` also carries four byte-level
+fields (`PriorValueBytesHex`, `CurrentValueBytesHex`, `ValueDiffOffset`,
+`ValueDiffNote`). Byte hex is capped at the first 128 bytes with a trailing
+`…` when truncated. The offset / note pair answers "where does the BLOB
+start to differ":
 
 ```
 byte 29: 0x6b52 → 0x8152
@@ -302,16 +322,11 @@ byte 37: 0xa892 → 0x0094 (size: 85 → 85 bytes)
 sizes differ (171 → 149 bytes); common prefix matches entirely
 ```
 
-The same four fields are emitted on every `FileChange` so the operator
-can eyeball a Node diff too. This path works for ANY rule kind — Command
-Values, phony Gate rules, file Nodes — and is cheap enough to always ship.
-
-Beyond byte-diff, `FileChange` also decodes the Node Value BLOB into a
-semantic `FileInfo` when both sides parse. The layout was
-reverse-engineered from paired Nuke snapshots (+22 bytes to
-`ImageTask.swift`) and cross-checked against sibling `.swift` files —
-mode and size decode consistently; mtime decodes to a realistic
-wall-clock timestamp matching the build run.
+This works for any rule kind (Command Values, phony Gate rules, file
+Nodes). A `FileChange` also decodes the Node Value BLOB into a semantic
+`FileInfo` when both sides parse. The layout was reverse-engineered from
+paired Nuke build.db copies (+22 bytes to `ImageTask.swift`) and
+cross-checked against sibling `.swift` files:
 
 | Offset | Field | Confidence |
 |--------|-------|------------|
@@ -325,18 +340,24 @@ wall-clock timestamp matching the build run.
 | 45–52 | `ModTimeNsec` (little-endian uint64) | Medium — <1e9 on every sample, consistent with `tv_nsec` |
 | 53–end | opaque trailer (`OpaqueTailHex`) | Low — zero on observed samples |
 
-The opaque head and tail regions are preserved as hex strings on the
-`FileInfo` struct — they're elided from JSON output when all-zero so the
-common case stays compact, but a non-zero future sample surfaces to the
-operator without a decoder rewrite.
-
-CommandRule Values are only covered by byte-level diff (A). There is no
-semantic decode of Command output BLOBs; they're serialized by a
-different llbuild path and the byte-level offset / note / hex preview is
-all the inspector gets.
+The opaque regions are kept as hex, left out of the JSON when all-zero, so
+a non-zero future sample reaches the reader without a decoder rewrite.
+Command Values get the byte-level diff only.
 
 ## Known limitations / carve-outs
 
+- **CI with a fresh DerivedData has no prior.** No build.db exists before
+  the build, so there is no `new-task`, signature diff or `FileChanges`
+  there; "why" on CI via compilation-cache keys is a follow-up.
+- **The enricher has no prior.** It analyzes IDE builds after the fact and
+  never captures, so its reports carry the current build.db only.
+- **IDE archive builds get no capture**: the wrapperless Start hook skips
+  them.
+- **A warm wrapperless ⌘B that reuses a plan** fires no Start event, so only
+  the copy kept from the previous build can be its prior.
+- **Tasks with no manifest command stay unmatched.** Compilation-cache
+  queries, build-service setup and other log-only sections join no command,
+  so they carry no `planned`, inputs, outputs or execution reason.
 - **Swift sub-events of one target built for two SDKs on one arch.** A
   `SwiftCompile` / `SwiftEmitModule` / `SwiftDriverJobDiscovery` row names
   its target and arch but not its SDK, so the join can't tell which SDK's
@@ -344,106 +365,107 @@ all the inspector gets.
   manifest key's.
 - **Head-of-chain rules excluded from `RootCauseKeys`.** `ClangStatCache`
   (header stat cache, refreshed every build), llbuild's
-  `stale-file-removal` and `build-headers-stale-file-removal` fire on
-  every build regardless of source edits. Treating them as root causes
-  surfaces them for every single compile that consumes their output. The
-  `isHeadOfChain` helper in `reason.go` filters them from the aggregate
-  `RootCauseKeys` list and from `ChangeCauseKeys`. Task-level `RootCause`
-  is still populated (they remain root causes from the raw dep-walk's
-  perspective) — only the Report-level aggregate drops them. Extend the
-  helper when a new per-build-fired rule is identified.
-- **Gate rules walked through transparently.** llbuild inserts phony
-  aggregation `Gate target-X:all` rules between targets. They have no
-  underlying work and are a dead end for an operator. `ChangeCauseKeys`
-  recurses one hop through each direct-upstream Gate (bounded at 3 hops)
-  to surface its real Command upstream instead.
-- **`ChangeCauseKeys` falls through to nearest ran ancestor.** When the
-  direct one-hop walk yields no ran Commands but the transitive walk
-  shows some exist, Classify walks further upstream and surfaces the
-  frontier of ran ancestors. This keeps the field consistent with
-  `UpstreamRanCount` — previously `UpstreamRanCount > 0` could coincide
-  with an empty `ChangeCauseKeys`. Walked keys share the same flat list
-  shape as direct keys; the field docstring notes keys may be direct OR
-  the nearest transitive ran-ancestor.
+  `stale-file-removal` and `build-headers-stale-file-removal` fire on every
+  build regardless of source edits. `isHeadOfChain` filters them from the
+  Report-level `RootCauseKeys` and from `ChangeCauseKeys`; a Task's own
+  `RootCause` still reflects the raw walk. Extend the helper when a new
+  per-build rule turns up.
+- **Gate rules walked through transparently.** llbuild's phony
+  `Gate target-X:all` rules have no work of their own. `ChangeCauseKeys`
+  recurses through each direct-upstream Gate (bounded at 3 hops) to surface
+  its real Command upstream.
+- **`ChangeCauseKeys` falls through to the nearest ran ancestor.** When the
+  one-hop walk yields no ran Command but the transitive walk shows some,
+  Classify surfaces the frontier of ran ancestors, so the field is never
+  empty while `UpstreamRanCount > 0`. Keys may be direct or the nearest
+  transitive ran ancestor.
 
 ## Phasing
 
-| Phase | Scope | Slice (ACI-5685) |
+| Phase | Scope | Slice |
 |---|---|---|
-| **v0** | xcactivitylog → flat list of tasks w/ duration, errors. JSON dump. No manifest. No build.db. | **S2** |
+| **v0** | xcactivitylog → flat list of tasks with duration and errors. No manifest, no build.db. | **S2** |
 | **v1** | + manifest parse → real planned task graph joined to executed sections. | **S3** |
-| **v1.1** | Join-time fixups on top of v1: Task.Args populated from the matched manifest Command; description-side normalization widened (`\X` → `X`, whitespace-run collapse) on both sides of the join so SwiftDriver/CompileSwift rows land; SwiftCompile/SwiftEmitModule/SwiftDriverJobDiscovery activity-log sub-events attribute to the parent `SwiftDriver Compilation <target>` command by target name (its file lists go on the driver's own row, else on its first sub-event); llbuild `P<N>:<scope>:<config>:` priority prefix split off the keys and surfaced as `Task.Priority` + `Task.ManifestKey`, with Dependency edges naming the Task.Key that represents each command. | **S3** |
-| **v2** | + build.db read (`modernc.org/sqlite`, pure Go) → execution-reason classifier populates `Task.ExecutionReason` / `Task.Iteration` / `Task.Signature`. Four buckets: `cold`, `ran-this-build`, `skipped-up-to-date`, `unclassified`. Pretty output gains a one-letter reason column (C/R/S/U). | **S4** |
-| **v2.1** | `Task.Iteration int64` replaces the earlier `Task.BuiltAt time.Time` carrier — the llbuild `built_at` column is an iteration counter, not a wall-clock timestamp, so the time.Time rendering (`1970-01-01T00:00:01Z` for iter=1) was actively misleading. `RuleResult.Iteration` now typed accordingly; classification semantics unchanged. | **S4** |
-| **v3** | Per-task diagnostics (`--diagnostics` flag, `[E/W/N]` pretty column), read from a task stderr field the SLF walker never filled, so always empty; removed. | **removed** |
-| **v4** | + Upstream attribution via the `rule_results.dependencies` BLOB (NOT a separate `rule_dependencies` table — see the build.db notes above). `Snapshot.Deps map[string][]string` carries the full adjacency after Decoder resolves each int64 key_id back to its `key_names` string. `attribution.go` adds `TransitiveCommandDeps` / `DirectCommandDeps` / `UpstreamRanCommands` that walk the `C -> N -> C` two-hop so Command-to-Command edges are first-class. Classify now populates `Task.UpstreamRanCount`, `Task.RootCause`, `Task.ChangeCauseKeys` (truncated at 10 entries + `…` sentinel) and the Report-level `RootCauseKeys` sorted list. Pretty output gains a `*` prefix for root causes and a `U=N` upstream-ran-count column. | **S5** |
-| **B.1** | Snapshot primitive. `buildanalyzer.SnapshotBuildDB(derivedData, storeRoot)` copies the live DB via SQLite `VACUUM INTO` under `<storeRoot>/<build-hex>/<iter>-<unix>.db`, pruning to the 10 newest per build-hex. `ResolveSnapshotRoot()` resolves `~/.local/state/xcelerate/build-analyzer/snapshots` (overridable via `BITRISE_BUILD_ANALYZER_SNAPSHOT_ROOT`). New CLI: `bitrise-build-cache xcode snapshot-builddb --derived-data <path> [--snapshot-root <dir>]`. Soft-fails to stderr on missing DB. | **S6** |
-| **B.2** | Historical-snapshot classification. `PickSnapshotForLog` picks the earliest snapshot in or after the log's finish second (the live build.db when none) plus the newest snapshot before that second as prior. `ReadSnapshotPair` populates `Snapshot.PriorRules`. `Classify` extends to set `Task.SignatureChanged` + `Task.PriorSignature` on diff, and promotes a ran-this-build task with no prior rule to `ReasonNewTask`. `cmd xcode analyze` auto-picks the matching snapshot when `--derived-data` is set; `--snapshot-root` overrides the store root, `--no-snapshot` forces the live DB (debug). Pretty output gains `N` in the reason column and `*` trailing marker on sig-changed tasks. | **S7** |
-| **B.2.1** | Attribution + sig-diff review pass: `ReasonReEvaluatedCached` (`V` in the reason column) splits llbuild-re-checked-but-not-executed from actually-ran; `Task.PriorValueHex` / `CurrentValueHex` carry 16-hex sha256 fingerprints of the rule Value blobs so the UI can render honest diffs (the key-identity `PriorSignature` is stable per rule key and misled the previous display); `Report.FileChanges` surfaces changed input file Nodes attributed to their downstream Command; head-of-chain rules (`ClangStatCache` + stale-file-removal) are filtered from `RootCauseKeys` and gated through in `ChangeCauseKeys`; `ChangeCauseKeys` recurses through phony `Gate …` rules and falls through to the nearest-ran-ancestor frontier when the direct one-hop walk yields nothing but transitive ran ancestors exist. | **S7** |
-| **B.3** | Orchestration — auto-trigger snapshot on build completion. Deferred: the wrapperless-flow proxy already watches DerivedData for other reasons and is the right place to hook this without a second fsnotify. | **deferred** |
+| **v1.1** | Join fixups on top of v1: Task.Args from the matched Command; `\X` → `X` and whitespace-run normalization on both sides of the join; SwiftCompile/SwiftEmitModule/SwiftDriverJobDiscovery sub-events attributed to their target's `SwiftDriver Compilation` (its file lists go on the driver's own row, else on its first sub-event); `Task.Priority` + `Task.ManifestKey` off llbuild's `P<N>:<scope>:<config>:` key; planned-only keys qualified by target, falling back to the manifest key on a collision; Dependency edges naming the Task.Key that represents each command. | **S3** |
+| **v2** | + build.db read (`modernc.org/sqlite`, pure Go) → `Task.ExecutionReason` / `Task.Iteration` / `Task.Signature`. | **S4** |
+| **v2.1** | `Task.Iteration int64` replaces `Task.BuiltAt time.Time`: `built_at` is an iteration counter, not a wall-clock timestamp. | **S4** |
+| **v3** | Per-task diagnostics, read from a task stderr field the SLF walker never filled; removed. | **removed** |
+| **v4** | + Upstream attribution over the `rule_results.dependencies` adjacency: `C -> N -> C` two-hop walks, `Task.UpstreamRanCount`, `Task.RootCause`, `Task.ChangeCauseKeys` (truncated at 10 + `…`), Report-level `RootCauseKeys`; head-of-chain filter, Gate walk-through, nearest-ran-ancestor fallthrough. | **S5** |
+| **B.1** | Pre-build capture: clone (copy fallback up to a cap) bracketed by `whileUnchanged`; the copy kept between builds, one per DerivedData; dead-owner and TTL sweeps. | **S8** |
+| **B.2** | Classification against the prior copy: `Task.SignatureChanged`, `PriorValueHex` / `CurrentValueHex`, byte-level diff and `FileInfo`, `new-task`, `Report.FileChanges`; `precedes()` drops a copy another build came between. | **S6** |
+| **B.3** | Capture orchestration: the wrapper captures before launching xcodebuild; the wrapperless pipeline captures on Start and claims it for the build, else uses the kept copy. | **S13** |
+| **Run** | One entry point: partial reports, `build.derivedDataPath`, the prior status, the build.db stage's budget. | **S7** |
+| **Upload** | `analytics.PutInvocationDetails` (`{schemaVersion, report}` envelope), redaction, uploader with a deadline, golden v1 body. | **S9** (ACI-5714) |
+| **Producer** | Analyze, then upload, off the build's path; switch-gated spawn; the prior copy released on every path. | **S10** |
+| **Hosts** | The details-upload switch and the wrapper host; the proxy hosts (enricher, wrapperless emitter) with the shutdown budget. | **S11**, **S12** |
 
-Each phase is its own PR. v0 ships useful on day one (standalone JSON
-of executed tasks, already better than `xcodebuild -verbose` greps).
+Each phase is its own PR. v0 ships useful on day one (a JSON list of
+executed tasks, already better than `xcodebuild -verbose` greps).
 
 ## Placement in the repo
 
-- `internal/xcelerate/buildanalyzer/` — new package. Pure data +
-  readers, no network, no auth.
-  - `manifest.go` — JSON decoder for `manifest.json` (**v1**).
-  - `ruledb.go` — `modernc.org/sqlite` reader for `build.db` (**v2**,
-    pure Go, no cgo). v4 extended this to decode the
-    `rule_results.dependencies` BLOB into `Snapshot.Deps` (a
-    `map[string][]string` adjacency keyed by rule key).
-  - `reason.go` — v2 execution-reason classifier against the ruledb
-    Snapshot. v4 extended with attribution: `Task.UpstreamRanCount`,
-    `Task.RootCause`, `Task.ChangeCauseKeys`, `Report.RootCauseKeys`.
-  - `attribution.go` — v4. Iterative DFS over `Snapshot.Deps` with a
-    Command-level visited set; `C -> N -> C` two-hop so Node (file)
-    intermediates are stepped over and callers only see Command keys.
-  - `snapshotstore.go` — B.1. `VACUUM INTO`-based snapshot primitive +
-    on-disk layout under `<storeRoot>/<build-hex>/<iter>-<unix>.db`,
-    prune cap, `ResolveSnapshotRoot()`, `ListSnapshots()`.
-  - `historical.go` — B.2. `PickSnapshotForLog(...)` picks current + prior
-    from the store given the log's finish-time; `ReadSnapshotPair(...)`
-    opens both and populates `Snapshot.PriorRules` so Classify runs the
-    signature-diff + new-task promotion path.
+- `internal/xcelerate/buildanalyzer/` — pure data + readers, no network,
+  no auth.
   - `slf.go` — tokenizer for the activity log's SLF encoding.
   - `activity.go` — SLF walker that surfaces one Task per
-    `IDEActivityLogCommandInvocationSection`, plus v1's `JoinManifest`
-    that annotates Tasks with Planned/Tool/Inputs/Outputs and emits
-    `Dependency` edges from the manifest's input/output file-path join.
-  - `task.go` — the joined `Report` struct + `Task` + `Dependency`.
-- `cmd/xcode/analyze.go` — cobra subcommand `bitrise-build-cache
-  xcode analyze <DerivedDataPath|xcresult>`. Auto-picks the matching
-  snapshot under `ResolveSnapshotRoot()` when `--derived-data` is set;
-  `--snapshot-root` / `--no-snapshot` override the flow (B.2).
-- `cmd/xcode/snapshot_builddb.go` — B.1 snapshot subcommand.
+    `IDEActivityLogCommandInvocationSection`, plus `JoinManifest`, which
+    annotates Tasks with Planned/Inputs/Outputs/Args and emits `Dependency`
+    edges from the manifest's input/output file-path join.
+  - `manifest.go` — `manifest.json` decoder and `LocateManifest`.
+  - `task.go` — the `Report`, `Task` and `Dependency` structs.
+  - `ruledb.go` — `modernc.org/sqlite` reader for build.db, adjacency
+    included (S4).
+  - `reason.go` — the execution-reason classifier (S4), extended with
+    attribution (S5).
+  - `attribution.go` — iterative DFS over the adjacency with a
+    Command-level visited set, stepping over Node intermediates (S5).
+  - `historical.go`, `valuediff.go`, `fileinfo.go` — reading a prior copy
+    alongside the current build.db, `precedes()`, the value diff and
+    `FileInfo` (S6).
+  - `run.go` — `Run` (S7).
+  - the capture primitive and the per-DerivedData kept copy, under
+    `paths.BuildAnalyzerPriorDir`; `clonefile` sits behind a darwin build
+    tag (S8).
+- `internal/xcelerate/analytics/` — `PutInvocationDetails` (S9).
+- `internal/xcelerate/analyzerupload/` — redaction, the uploader (S9) and
+  the Producer (S10).
+- `internal/config/xcelerate/` — `DetailsUploadEnabled`,
+  `EnvDetailsUpload` and `activate xcode --details-upload` (S11).
+- The wrapper's pre-launch capture and the wrapperless `PriorStore` with
+  its Start hook (S13).
 - `docs/xcode-build-analyzer.md` — this file.
 
 ## Runtime integration
 
-The analyzer only reads what Xcode already wrote, but it runs after every
-invocation. `internal/xcelerate/analyzersidecar.Producer` runs it off the
-build's path and writes the `Report` to
-`<InvocationsDir>/analyzer-sidecars/<UTC day>/<InvocationID>.analyzer.json.gz`
-(compact, gzipped JSON), dated when written; `invocations.Sweep` ages those
-day dirs out after 48 h, independently of the 30-day ledger.
-Three hosts spawn it, each after the invocation PUT:
+The analyzer only reads what Xcode already wrote, and runs only when the
+details upload is switched on. A host spawns the Producer after the
+invocation PUT; it analyzes off the build's path and uploads the redacted
+Report:
 
 - the xcodebuild wrapper, on the `-derivedDataPath` it gave xcodebuild
-  (skipped when Xcode picked its own); exit waits up to 30 s;
-- the enricher, for IDE builds, on the manifest's own log;
-- the wrapperless emitter, on the End event's log.
+  (skipped when Xcode picked its own), with the build.db it captured before
+  launch as the prior. Its exit waits up to 30 s for the analysis and
+  upload.
+- the wrapperless emitter in the proxy, on the End event's log, with the
+  Start-time capture or the kept copy as the prior.
+- the enricher in the proxy, for IDE builds, on the manifest's own log,
+  with no prior.
 
-In the proxy at most two analyses run at once, and shutdown waits up to
-3 s from the signal for them. Classification reads the live `build.db`
-unless a snapshot taken after the log exists; the newest earlier snapshot
-is the prior only if no build ran in between. `build.db` is read without
-locks, since llbuild holds an exclusive lock for a whole build; a read that
-overlaps a write is dropped and the report marked `newer-build-data`.
-Reading and classifying `build.db` gets two thirds of what is left of the
-run's budget; past it the report is written unclassified and an Info line
-says so.
+In the proxy at most two analyses run at once. The proxy re-reads the
+config's switch before every upload, but reads the env override, and the
+secret values it masks, from its own start environment; a later shell
+`export` misses it. On shutdown the proxy has 3 s from the signal for its
+final sweep, analysis and uploads. Uploads still running ~250 ms before
+that deadline are cut off with a Warn, and ones that would start later are
+skipped with an Info line. Analysis still running at the deadline is
+dropped, so details for the last build a proxy handles during shutdown can
+be lost. The wrapper is not bound by this.
+
+build.db is read without locks, since llbuild holds an exclusive lock for a
+whole build; a read that overlaps a write is dropped and the report marked
+`newer-build-data`. Reading and classifying build.db gets two thirds of
+what is left of the run's budget; past it the report is uploaded
+unclassified and an Info line says so.
 
 ## Tradeoffs considered
 
@@ -455,13 +477,25 @@ says so.
   `mattn/go-sqlite3` (cgo, faster). Pure Go wins on cross-compile
   cleanliness; the DB is tiny (KB–MB) and post-mortem, speed is a
   non-issue.
-- **Manifest parser**: `encoding/json` works out of the box. The design
-  doc assumed YAML — current Xcode emits JSON (see the deviation note
-  above). No third-party dep needed.
-- **llbuild signature semantics**: v1 treats the signature as opaque
-  ("mismatched" or "matched"). Reverse-engineering llbuild's signature
-  composition is a project unto itself and would only improve the
-  "why" message, not the "what". Deferred.
+- **Manifest parser**: `encoding/json`, no third-party dep.
+- **llbuild signature semantics**: treated as opaque ("changed" or not).
+  Reverse-engineering llbuild's signature composition would only improve
+  the "why" message, not the "what". Deferred.
+- **Persistent snapshot store vs one transient copy**: a store of
+  `VACUUM INTO` snapshots per plan (10 kept per plan, a manual
+  `snapshot-builddb` command) answered "vs which earlier build" for any
+  pair, but kept data on disk only for local inspection. One copy taken
+  before the build (plus one kept between builds) answers the question the
+  report needs, "vs the previous build", and is deleted after use.
+- **`VACUUM INTO` vs `clonefile`**: `VACUUM INTO` writes a consistent copy
+  through SQLite but reads the whole DB on the build's start path. An APFS
+  clone costs metadata only; consistency comes from taking it while no
+  build holds the DB, checked by `whileUnchanged`, with a plain copy as the
+  wrapper's fallback where cloning fails.
+- **Local sidecar vs upload only**: a gzipped per-invocation sidecar with a
+  48 h sweep kept every report on disk for local reading. Nothing reads it
+  locally once there is no CLI, so the report goes only to the details
+  endpoint; what is sent is kept server-side.
 
 ## How it compares to existing coverage
 
@@ -476,15 +510,15 @@ long did they take, how do they depend on each other, and why did the
 re-ran ones re-run". None of that is derivable from CAS stats or
 xcresult.
 
-Both streams eventually feed Insights, and a BE roll-up can join them
-by Xcode's build UUID + DerivedData path.
+Both streams feed Insights through the same invocation: the report is
+uploaded under the invocation ID its analytics row uses.
 
 ## References
 
 - `internal/xcactivitylog/reader.go` — the CompilationCacheMetrics SLF
   reader; the analyzer has its own walker.
 - `internal/xcelerate/wrapperless/` — the CAS stats pipeline; its
-  emitter is one of the sidecar hosts.
+  emitter is one of the analyzer's hosts.
 - [XCLogParser](https://github.com/MobileNativeFoundation/XCLogParser) —
   reference SLF parser (Swift) used to cross-check our reader.
 - [swift-build / llbuild manifest](https://github.com/swiftlang/swift-build)
