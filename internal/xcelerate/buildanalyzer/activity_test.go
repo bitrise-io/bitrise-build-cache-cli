@@ -885,7 +885,7 @@ func TestJoinManifest_UnescapesEveryBackslashEscape(t *testing.T) {
 		Tasks: []buildanalyzer.Task{{Key: logKey(`PhaseScriptExecution Run\ \"swiftlint\" /dd/Script-1.sh`, "Nuke"), Ran: true}},
 	}
 	manifest := buildanalyzer.Manifest{Commands: map[string]buildanalyzer.ManifestCommand{
-		targetKey(2, "Nuke", desc): {Tool: "shell", Description: desc},
+		targetKey(2, "Nuke", desc): {Tool: "shell", Description: desc, Args: []string{"/bin/sh", "-c", "/dd/Script-1.sh"}},
 	}}
 
 	buildanalyzer.JoinManifest(&report, manifest)
@@ -1029,8 +1029,8 @@ func TestJoinManifest_JoinsTheRowsOfATargetNameWithAnApostrophe(t *testing.T) {
 			},
 		}
 		manifest := buildanalyzer.Manifest{Commands: map[string]buildanalyzer.ManifestCommand{
-			targetKey(0, target, extract): {Tool: "shell", Description: extract},
-			targetKey(0, "Lowe", extract): {Tool: "shell", Description: extract},
+			targetKey(0, target, extract): {Tool: "shell", Description: extract, Args: []string{"appintentsmetadataprocessor"}},
+			targetKey(0, "Lowe", extract): {Tool: "shell", Description: extract, Args: []string{"appintentsmetadataprocessor"}},
 			targetKey(0, target, driver):  {Tool: "swift-driver-compilation", Description: driver},
 		}}
 
@@ -1099,7 +1099,7 @@ func TestJoinManifest_KeepsPriorityAndDescriptionOffTheManifestKey(t *testing.T)
 			targetKey(2, "Nuke", ld):         {Tool: "linker", Description: ld},
 			targetKey(0, "Nuke", cpResource): {Tool: "file-copy", Description: cpResource},
 			"P0:::" + createDir:              {Tool: "create-build-directory", Description: createDir},
-			"unprefixed":                     {Tool: "shell", Description: "not the key's tail"},
+			"unprefixed":                     {Tool: "auxiliary-file", Description: "WriteAuxiliaryFile /dd/unprefixed"},
 		},
 	}
 
@@ -1131,9 +1131,9 @@ func TestJoinManifest_PlannedOnlyTaskTargetComesFromTheKeyScope(t *testing.T) {
 	topLevel := "P0:::CreateBuildDirectory /dd/Build/Products"
 	report := buildanalyzer.Report{}
 	manifest := buildanalyzer.Manifest{Commands: map[string]buildanalyzer.ManifestCommand{
-		targetKey(0, "Nuke", desc): {Tool: "shell", Description: desc},
-		spaced:                     {Tool: "shell", Description: desc},
-		pkg:                        {Tool: "shell", Description: desc},
+		targetKey(0, "Nuke", desc): {Tool: "shell", Description: desc, Args: []string{"appintentsmetadataprocessor"}},
+		spaced:                     {Tool: "shell", Description: desc, Args: []string{"appintentsmetadataprocessor"}},
+		pkg:                        {Tool: "shell", Description: desc, Args: []string{"appintentsmetadataprocessor"}},
 		topLevel:                   {Tool: "create-build-directory", Description: "CreateBuildDirectory /dd/Build/Products"},
 	}}
 
@@ -1161,8 +1161,8 @@ func TestJoinManifest_RepeatedDescriptionJoinsEachTargetsCommand(t *testing.T) {
 		},
 	}
 	manifest := buildanalyzer.Manifest{Commands: map[string]buildanalyzer.ManifestCommand{
-		targetKey(0, "Nuke", desc):      {Tool: "shell", Description: desc, Outputs: []string{"/dd/Nuke.appintents"}},
-		targetKey(0, "NukeTests", desc): {Tool: "shell", Description: desc, Outputs: []string{"/dd/NukeTests.appintents"}},
+		targetKey(0, "Nuke", desc):      {Tool: "shell", Description: desc, Args: []string{"appintentsmetadataprocessor"}, Outputs: []string{"/dd/Nuke.appintents"}},
+		targetKey(0, "NukeTests", desc): {Tool: "shell", Description: desc, Args: []string{"appintentsmetadataprocessor"}, Outputs: []string{"/dd/NukeTests.appintents"}},
 	}}
 
 	buildanalyzer.JoinManifest(&report, manifest)
@@ -1188,9 +1188,9 @@ func TestJoinManifest_ARowOrCommandWithoutATargetMatchesAnyTarget(t *testing.T) 
 		},
 	}
 	manifest := buildanalyzer.Manifest{Commands: map[string]buildanalyzer.ManifestCommand{
-		targetKey(0, "App", extract):    {Tool: "shell", Description: extract},
-		targetKey(0, "Widget", extract): {Tool: "shell", Description: extract},
-		"P0:::" + statCache:             {Tool: "shell", Description: statCache},
+		targetKey(0, "App", extract):    {Tool: "shell", Description: extract, Args: []string{"appintentsmetadataprocessor"}},
+		targetKey(0, "Widget", extract): {Tool: "shell", Description: extract, Args: []string{"appintentsmetadataprocessor"}},
+		"P0:::" + statCache:             {Tool: "shell", Description: statCache, Args: []string{"/usr/bin/clang-stat-cache"}},
 	}}
 
 	buildanalyzer.JoinManifest(&report, manifest)
@@ -1252,17 +1252,21 @@ func TestJoinManifest_PlannedOnlyKeyFallsBackToTheManifestKeyOnACollision(t *tes
 		// No project clause, so the planned-only twin of the command it matches would share its key.
 		Tasks: []buildanalyzer.Task{{Key: plannedKey(desc, "Solo"), Ran: true}},
 	}
+	extract := buildanalyzer.ManifestCommand{Tool: "shell", Description: desc, Args: []string{"appintentsmetadataprocessor"}}
+	producer, consumer := extract, extract
+	producer.Outputs = []string{"/dd/App.appintents"}
+	consumer.Inputs = []string{"/dd/App.appintents"}
 	manifest := buildanalyzer.Manifest{Commands: map[string]buildanalyzer.ManifestCommand{
-		targetKey(0, "App", desc):             {Description: desc, Outputs: []string{"/dd/App.appintents"}},
-		"P0:::" + createBD:                    {Description: createBD},
-		sdkKey("Nuke", "iphonesimulator27.2"): {Description: desc, Inputs: []string{"/dd/App.appintents"}},
-		sdkKey("Nuke", "macosx27.2"):          {Description: desc},
-		targetKey(0, "Core", desc):            {Description: desc},
-		otherProject:                          {Description: desc},
-		pkgKey("PRODUCT"):                     {Description: desc},
-		pkgKey("TARGET"):                      {Description: desc},
-		sdkKey("Solo", "iphonesimulator27.2"): {Description: desc},
-		sdkKey("Solo", "macosx27.2"):          {Description: desc},
+		targetKey(0, "App", desc):             producer,
+		"P0:::" + createBD:                    {Tool: "create-build-directory", Description: createBD},
+		sdkKey("Nuke", "iphonesimulator27.2"): consumer,
+		sdkKey("Nuke", "macosx27.2"):          extract,
+		targetKey(0, "Core", desc):            extract,
+		otherProject:                          extract,
+		pkgKey("PRODUCT"):                     extract,
+		pkgKey("TARGET"):                      extract,
+		sdkKey("Solo", "iphonesimulator27.2"): extract,
+		sdkKey("Solo", "macosx27.2"):          extract,
 	}}
 
 	buildanalyzer.JoinManifest(&report, manifest)
