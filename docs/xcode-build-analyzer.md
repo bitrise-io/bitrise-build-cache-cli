@@ -64,8 +64,8 @@ CLI only `build-plan-missing` occurs. The hooks never set an explicit build.db
 (`RunOptions.ExplicitBuildDB`), so their `build-plan-missing` reports join no
 build.db. The CLI reports `build-plan-missing` on stderr as
 `analyze: partial report (build-plan-missing): manifest and build.db not joined`
-(`manifest not joined` once a `--build-db` is read), since `pretty` and `dot`
-output carry no `partial`. A named plan counts as missing only when the
+(`manifest not joined` once a `--build-db` is read), since `pretty` output
+carries no `partial`. A named plan counts as missing only when the
 DerivedData has an XCBuildData directory; a log with no DerivedData, or one
 whose DerivedData has no XCBuildData (e.g. a log copied out of DerivedData),
 reads as none named.
@@ -226,10 +226,7 @@ build:
 }
 ```
 
-An optional Graphviz `.dot` renderer takes the same report and emits
-the DAG with ran / planned-only tasks color-coded.
-
-Both outputs come from the same internal `Report` struct — adding
+Output comes from the internal `Report` struct — adding
 another sink (NDJSON, protobuf for a BE push) is a renderer swap, not
 a re-parse.
 
@@ -367,9 +364,9 @@ all the inspector gets.
 | Phase | Scope | Slice (ACI-5685) |
 |---|---|---|
 | **v0** | xcactivitylog → flat list of tasks w/ duration, errors. JSON dump. No manifest. No build.db. | **S2** |
-| **v1** | + manifest parse → real planned task graph joined to executed sections. Graphviz dot renderer. | **S3** |
-| **v1.1** | Join-time fixups on top of v1: Task.Args populated from the matched manifest Command; description-side normalization widened (`\ ` → ` `, whitespace-run collapse) on both sides of the join so SwiftDriver/CompileSwift rows land; SwiftCompile/SwiftEmitModule/SwiftDriverJobDiscovery activity-log sub-events attribute to the parent `SwiftDriver Compilation <target>` command by target name (its file lists go on the driver's own row, else on its first sub-event); llbuild `P<N>:<scope>:<config>:` priority prefix split off the keys and surfaced as `Task.Priority` + `Task.ManifestKey`, with Dependency edges and dot labels using the stripped form. | **S3** |
-| **v2** | + build.db read (`modernc.org/sqlite`, pure Go) → execution-reason classifier populates `Task.ExecutionReason` / `Task.Iteration` / `Task.Signature`. Four buckets: `cold`, `ran-this-build`, `skipped-up-to-date`, `unclassified`. Pretty output gains a one-letter reason column (C/R/S/U); dot renderer thickens node borders for `ran-this-build`. | **S4** |
+| **v1** | + manifest parse → real planned task graph joined to executed sections. | **S3** |
+| **v1.1** | Join-time fixups on top of v1: Task.Args populated from the matched manifest Command; description-side normalization widened (`\ ` → ` `, whitespace-run collapse) on both sides of the join so SwiftDriver/CompileSwift rows land; SwiftCompile/SwiftEmitModule/SwiftDriverJobDiscovery activity-log sub-events attribute to the parent `SwiftDriver Compilation <target>` command by target name (its file lists go on the driver's own row, else on its first sub-event); llbuild `P<N>:<scope>:<config>:` priority prefix split off the keys and surfaced as `Task.Priority` + `Task.ManifestKey`, with Dependency edges using the stripped form. | **S3** |
+| **v2** | + build.db read (`modernc.org/sqlite`, pure Go) → execution-reason classifier populates `Task.ExecutionReason` / `Task.Iteration` / `Task.Signature`. Four buckets: `cold`, `ran-this-build`, `skipped-up-to-date`, `unclassified`. Pretty output gains a one-letter reason column (C/R/S/U). | **S4** |
 | **v2.1** | `Task.Iteration int64` replaces the earlier `Task.BuiltAt time.Time` carrier — the llbuild `built_at` column is an iteration counter, not a wall-clock timestamp, so the time.Time rendering (`1970-01-01T00:00:01Z` for iter=1) was actively misleading. `RuleResult.Iteration` now typed accordingly; classification semantics unchanged. | **S4** |
 | **v3** | Per-task diagnostics (`--diagnostics` flag, `[E/W/N]` pretty column), read from a task stderr field the SLF walker never filled, so always empty; removed. | **removed** |
 | **v4** | + Upstream attribution via the `rule_results.dependencies` BLOB (NOT a separate `rule_dependencies` table — see the build.db notes above). `Snapshot.Deps map[string][]string` carries the full adjacency after Decoder resolves each int64 key_id back to its `key_names` string. `attribution.go` adds `TransitiveCommandDeps` / `DirectCommandDeps` / `UpstreamRanCommands` that walk the `C -> N -> C` two-hop so Command-to-Command edges are first-class. Classify now populates `Task.UpstreamRanCount`, `Task.RootCause`, `Task.ChangeCauseKeys` (truncated at 10 entries + `…` sentinel) and the Report-level `RootCauseKeys` sorted list. Pretty output gains a `*` prefix for root causes and a `U=N` upstream-ran-count column. | **S5** |
@@ -408,9 +405,6 @@ of executed tasks, already better than `xcodebuild -verbose` greps).
     `IDEActivityLogCommandInvocationSection`, plus v1's `JoinManifest`
     that annotates Tasks with Planned/Tool/Inputs/Outputs and emits
     `Dependency` edges from the manifest's input/output file-path join.
-  - `dot.go` — pure stdlib Graphviz `.dot` renderer (v1); nodes
-    color-coded green/grey, with v2's `penwidth` bump for
-    `ran-this-build` borders.
   - `task.go` — the joined `Report` struct + `Task` + `Dependency`.
 - `cmd/xcode/analyze.go` — cobra subcommand `bitrise-build-cache
   xcode analyze <DerivedDataPath|xcresult>`. Auto-picks the matching

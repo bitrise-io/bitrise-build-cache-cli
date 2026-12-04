@@ -177,8 +177,7 @@ func JoinManifest(report *Report, manifest Manifest) {
 		task.Inputs, task.Outputs, task.Args = cmd.Inputs, cmd.Outputs, cmd.Args
 	}
 
-	// Append planned-only Tasks so the dot renderer can render them greyed-out.
-	// Walk commands in sorted key order for a stable append sequence.
+	// Sorted, as map order would shuffle the planned-only Tasks between runs.
 	unmatchedKeys := make([]string, 0, len(manifest.Commands))
 	for key, cmd := range manifest.Commands {
 		if cmd.Description == "" {
