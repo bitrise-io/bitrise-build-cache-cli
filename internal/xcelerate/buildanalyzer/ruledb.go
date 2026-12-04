@@ -109,12 +109,19 @@ func readBuildDB(ctx context.Context, path string) (Snapshot, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 
-	iteration, err := readIteration(ctx, db)
+	// One transaction, so both reads see the same commit of a WAL-mode DB.
+	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return Snapshot{}, fmt.Errorf("begin read of %s: %w", path, err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	iteration, err := readIteration(ctx, tx)
 	if err != nil {
 		return Snapshot{}, err
 	}
 
-	rules, deps, err := readRules(ctx, db)
+	rules, deps, err := readRules(ctx, tx)
 	if err != nil {
 		return Snapshot{}, err
 	}
@@ -189,13 +196,19 @@ func whileUnchanged[T any](path string, read func() (T, error)) (T, error) {
 	return out, nil
 }
 
+// queryer is a *sql.DB or a *sql.Tx.
+type queryer interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
 // readIteration returns the current/latest build iteration counter from the
 // `info` row. The classifier compares this against each rule's `built_at` to
 // tell ReasonRanThisBuild from ReasonSkippedUpToDate. On the empty-table case
 // (no `info` row — not expected but survivable) we fall back to 0; a cold
 // snapshot where every rule's built_at < iteration is still correctly classed
 // as ReasonSkippedUpToDate downstream.
-func readIteration(ctx context.Context, db *sql.DB) (int64, error) {
+func readIteration(ctx context.Context, db queryer) (int64, error) {
 	row := db.QueryRowContext(ctx, "SELECT iteration FROM info ORDER BY id DESC LIMIT 1")
 
 	var iteration int64
@@ -220,7 +233,7 @@ func readIteration(ctx context.Context, db *sql.DB) (int64, error) {
 // on a sane Xcode write) that entry is silently dropped: the attribution walk
 // deals in Command rules, and a missing node in the adjacency is already how
 // "no upstream" reads.
-func readRules(ctx context.Context, db *sql.DB) (map[string]RuleResult, map[string][]string, error) {
+func readRules(ctx context.Context, db queryer) (map[string]RuleResult, map[string][]string, error) {
 	const q = `
 SELECT r.key_id, k.key, r.built_at, r.start, r.signature, r.value, r.dependencies
 FROM rule_results r
