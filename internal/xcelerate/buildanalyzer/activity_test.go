@@ -1023,6 +1023,33 @@ func TestJoinManifest_KeepsPriorityAndDescriptionOffTheManifestKey(t *testing.T)
 	}
 }
 
+func TestJoinManifest_PlannedOnlyTaskTargetComesFromTheKeyScope(t *testing.T) {
+	const desc = "ExtractAppIntentsMetadata"
+	spaced := "P0:target-Notification Service Extension-" + nukeGUID + "-:Debug:" + desc
+	pkg := "P0:target-cmark-gfm-PACKAGE-TARGET:cmark-gfm-SDKROOT:iphonesimulator27.2:SDK_VARIANT:iphonesimulator:Debug:" + desc
+	topLevel := "P0:::CreateBuildDirectory /dd/Build/Products"
+	report := buildanalyzer.Report{}
+	manifest := buildanalyzer.Manifest{Commands: map[string]buildanalyzer.ManifestCommand{
+		targetKey(0, "Nuke", desc): {Tool: "shell", Description: desc},
+		spaced:                     {Tool: "shell", Description: desc},
+		pkg:                        {Tool: "shell", Description: desc},
+		topLevel:                   {Tool: "create-build-directory", Description: "CreateBuildDirectory /dd/Build/Products"},
+	}}
+
+	buildanalyzer.JoinManifest(&report, manifest)
+
+	targets := map[string]string{}
+	for _, task := range report.Tasks {
+		targets[task.ManifestKey] = task.Target
+	}
+	assert.Equal(t, map[string]string{
+		targetKey(0, "Nuke", desc): "Nuke",
+		spaced:                     "Notification Service Extension",
+		pkg:                        "cmark-gfm",
+		topLevel:                   "",
+	}, targets)
+}
+
 func TestJoinManifest_DependencyEdgesUseStrippedKeys(t *testing.T) {
 	// Two manifest commands with prefix; the derived dependency's endpoints
 	// must carry the stripped key form so a reader can grep the Dot output

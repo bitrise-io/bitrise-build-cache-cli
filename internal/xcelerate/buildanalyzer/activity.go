@@ -113,10 +113,11 @@ func JoinManifest(report *Report, manifest Manifest) {
 			continue
 		}
 
+		priority, _ := parseManifestKey(key)
 		entry := commandEntry{
 			strippedKey: plannedTaskKey(key, cmd.Description),
 			manifestKey: key,
-			priority:    manifestKeyPriority(key),
+			priority:    priority,
 			cmd:         cmd,
 		}
 		putFirst(byDescription, normalizeMatchKey(cmd.Description), entry)
@@ -188,12 +189,13 @@ func JoinManifest(report *Report, manifest Manifest) {
 
 	for _, key := range unmatchedKeys {
 		cmd := manifest.Commands[key]
+		priority, target := parseManifestKey(key)
 		report.Tasks = append(report.Tasks, Task{
 			Key:         plannedTaskKey(key, cmd.Description),
 			ManifestKey: key,
-			Priority:    manifestKeyPriority(key),
+			Priority:    priority,
 			Tool:        cmd.Tool,
-			Target:      extractTarget(cmd.Description),
+			Target:      target,
 			Planned:     true,
 			Ran:         false,
 			Inputs:      cmd.Inputs,
@@ -371,23 +373,25 @@ func plannedTaskKey(key, description string) string {
 	return key
 }
 
-// manifestKeyRegexp reads the `P<N>:` priority off a manifest key.
+// manifestKeyRegexp reads the priority and, when target-scoped, the target
+// name off `P<N>:target-<name>-<guid>-…`; guid is 64 hex, or
+// `PACKAGE-<KIND>:<name>` on a Swift package's target.
 //
 //nolint:gochecknoglobals // compiled once, read-only
-var manifestKeyRegexp = regexp.MustCompile(`^P(\d+):`)
+var manifestKeyRegexp = regexp.MustCompile(`^P(\d+):(?:target-(.+?)-(?:[0-9a-f]{64}|PACKAGE-[A-Z]+:))?`)
 
-func manifestKeyPriority(key string) int {
+func parseManifestKey(key string) (int, string) {
 	m := manifestKeyRegexp.FindStringSubmatch(key)
 	if m == nil {
-		return 0
+		return 0, ""
 	}
 
 	priority, err := strconv.Atoi(m[1])
 	if err != nil {
-		return 0
+		priority = 0
 	}
 
-	return priority
+	return priority, m[2]
 }
 
 // extractSwiftDriverCompilationTarget returns the target name encoded in a
