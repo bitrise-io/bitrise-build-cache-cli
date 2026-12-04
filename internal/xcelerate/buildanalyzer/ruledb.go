@@ -34,7 +34,7 @@ import (
 //     xcactivitylog timestamps). Kept as raw seconds for callers that need
 //     per-rule ordering within a single build.
 //   - Signature is the rule's opaque llbuild signature: the INTEGER column's
-//     big-endian bytes, leading zero bytes dropped.
+//     8 big-endian bytes.
 //   - Value is the opaque llbuild rule-value blob, not interpreted here.
 type RuleResult struct {
 	Key          string
@@ -343,26 +343,11 @@ func resolveDepBlob(raw []byte, keyByID map[int64]string, seen map[int64]struct{
 // depFlags are a dependency slot's orderOnly and singleUse bits.
 const depFlags = 0b11
 
-// signatureBytes serializes the SQLite INTEGER signature big-endian, so its
-// hex rendering in the Task JSON is the same on every host.
+// signatureBytes keeps all 8 big-endian bytes, so the Task JSON's hex is always 16 chars.
 func signatureBytes(signature sql.NullInt64) []byte {
 	if !signature.Valid {
 		return nil
 	}
 
-	// int64 → uint64 is a reinterpret of the two's-complement bit pattern — we
-	// want the raw 8 bytes llbuild stashed, not the arithmetic value, so the
-	// overflow warning is a false positive here.
-	var b [8]byte
-	binary.BigEndian.PutUint64(b[:], uint64(signature.Int64)) //nolint:gosec // raw bit pattern, no overflow risk
-
-	// Strip leading zeros so small signatures (test fixtures) don't render as
-	// "0000000000000539" — the raw rule-signature can occupy fewer bytes and
-	// the hex shape is still unique.
-	start := 0
-	for start < 7 && b[start] == 0 {
-		start++
-	}
-
-	return append([]byte(nil), b[start:]...)
+	return binary.BigEndian.AppendUint64(nil, uint64(signature.Int64)) //nolint:gosec // raw bit pattern, no overflow risk
 }

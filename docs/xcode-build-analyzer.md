@@ -139,7 +139,8 @@ observed on Xcode 26.x:
   - `start` / `end` are seconds on a clock that is not CoreFoundation
     absolute time, so they order rules within one build but can't be
     compared with the activity log's wall-clock.
-  - `signature` is an 8-byte INTEGER (int64 / uint64 bit pattern).
+  - `signature` is an 8-byte INTEGER (int64 / uint64 bit pattern);
+    `Task.Signature` is its big-endian bytes as 16 lowercase hex chars.
   - `dependencies` packs the adjacency (there is no `rule_dependencies`
     table since llbuild's schema v7): little-endian uint64 slots of
     `key_id<<2 | singleUse<<1 | orderOnly` (llbuild's `SQLiteBuildDB.cpp`).

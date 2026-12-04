@@ -50,7 +50,7 @@ func TestReadBuildDB_InMemoryJoin(t *testing.T) {
 
 	node, ok := snap.Rules["N/tmp/Foo.swift"]
 	require.True(t, ok)
-	require.Equal(t, int64(1), int64(node.Signature[0]))
+	require.Equal(t, []byte{0, 0, 0, 0, 0, 0, 0, 1}, node.Signature)
 }
 
 func TestReadBuildDB_SignatureIsTheBigEndianBitPattern(t *testing.T) {
@@ -58,6 +58,7 @@ func TestReadBuildDB_SignatureIsTheBigEndianBitPattern(t *testing.T) {
 		{keyID: 1, key: "CA", builtAt: 1, signature: 7750609086073513320},
 		{keyID: 2, key: "CB", builtAt: 1, signature: -6934726396605634626},
 		{keyID: 3, key: "CC", builtAt: 1, signature: 0x0102},
+		{keyID: 4, key: "CD", builtAt: 1, signature: 0x0009bf5f920645e2},
 	}, 1)
 
 	snap, err := ReadBuildDB(t.Context(), path)
@@ -65,7 +66,8 @@ func TestReadBuildDB_SignatureIsTheBigEndianBitPattern(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "6b8fb1e63853a568", hex.EncodeToString(snap.Rules["CA"].Signature))
 	assert.Equal(t, "9fc2e71583cbe7be", hex.EncodeToString(snap.Rules["CB"].Signature), "two's complement, as llbuild stored it")
-	assert.Equal(t, "0102", hex.EncodeToString(snap.Rules["CC"].Signature), "leading zero bytes dropped")
+	assert.Equal(t, "0000000000000102", hex.EncodeToString(snap.Rules["CC"].Signature))
+	assert.Equal(t, "0009bf5f920645e2", hex.EncodeToString(snap.Rules["CD"].Signature), "leading zero bytes kept")
 }
 
 func TestReadBuildDB_RecordsTheClientVersionWithoutCheckingIt(t *testing.T) {
