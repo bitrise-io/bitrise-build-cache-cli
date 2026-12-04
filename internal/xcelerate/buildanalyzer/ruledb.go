@@ -95,6 +95,9 @@ var ErrBuildDBInFlux = errors.New("build.db is being written, or left mid-write 
 // ReadBuildDB opens path read-only and returns a Snapshot joining every
 // `rule_results` row to its `key_names.key`. We hold no handles after return.
 func ReadBuildDB(ctx context.Context, path string) (Snapshot, error) {
+	// Cleaned once, so the stats and the URI name the same file: a URI reads a leading `//` as an authority.
+	path = filepath.Clean(path)
+
 	return whileUnchanged(path, func() (Snapshot, error) { return readBuildDB(ctx, path) })
 }
 
@@ -136,9 +139,8 @@ func openBuildDB(path string) (*sql.DB, error) {
 		query = "mode=ro"
 	}
 
-	// Escaped, or a `#` / `?` in path cuts off mode=ro and SQLite creates the truncated path;
-	// cleaned, or a leading `//` reads as a URI authority.
-	dsn := (&url.URL{Scheme: "file", OmitHost: true, Path: filepath.Clean(path), RawQuery: query}).String()
+	// Escaped, or a `#` / `?` in path cuts off mode=ro and SQLite creates the truncated path.
+	dsn := (&url.URL{Scheme: "file", OmitHost: true, Path: path, RawQuery: query}).String()
 
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
