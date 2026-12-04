@@ -37,6 +37,7 @@ func TestHandleReadError_ClientDisconnectsAreRateLimited(t *testing.T) {
 	logger.AssertNumberOfCalls(t, "TDebugf", 10)
 	assert.Zero(t, rec.global.getStats().errors)
 	assert.Empty(t, rec.global.getStats().firstError)
+	assert.LessOrEqual(t, p.lastDisconnectLog.Load(), time.Now().UnixNano())
 
 	p.lastDisconnectLog.Store(time.Now().Add(-disconnectLogInterval).UnixNano())
 	disconnect()

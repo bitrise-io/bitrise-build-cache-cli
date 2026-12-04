@@ -122,7 +122,7 @@ func TestDownload_ParentCancelDuringRetryWaitStopsAtOnce(t *testing.T) {
 		defer cancel()
 
 		go func() {
-			for rig.logger.warns.Load() == 0 {
+			for rig.logger.warns.Load() == 0 && ctx.Err() == nil {
 				time.Sleep(time.Millisecond)
 			}
 			cancel()

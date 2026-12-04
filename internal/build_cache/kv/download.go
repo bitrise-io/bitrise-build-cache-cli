@@ -261,8 +261,7 @@ func (c *Client) classifyCopyErr(parent context.Context, copyErr error, sentAuth
 	parentDone := parent.Err() != nil
 	c.attemptFailureLogf(parentDone)("Failed to download stream: attempt %d: %s", attempt+1, copyErr)
 
-	// An idle stall or attempt timeout also ends the attempt and must retry; only a done parent aborts.
-	return fmt.Errorf("download archive: %w", copyErr), parentDone
+	return fmt.Errorf("download archive: %w", copyErr), false
 }
 
 func (c *Client) attemptFailureLogf(parentDone bool) func(format string, args ...any) {
