@@ -1490,13 +1490,12 @@ func TestReadReport_RealSample(t *testing.T) {
 // an in-memory fixture so the whole pipeline is proven end-to-end without a real
 // DerivedData tree.
 func TestReadJoinClassify_EndToEnd(t *testing.T) {
-	// Report seeded as-if ReadReport returned three ran tasks: two match the
+	// Report seeded as-if ReadReport returned two ran tasks: one matches the
 	// manifest, one is an activity-log-only section with no manifest command.
 	report := buildanalyzer.Report{
 		Build: buildanalyzer.BuildMeta{Title: "Build Foo"},
 		Tasks: []buildanalyzer.Task{
 			{Key: `Ld /Foo (in target 'Foo' from project 'Foo')`, Ran: true},
-			{Key: `CompileSwift Bar.swift (in target 'Foo' from project 'Foo')`, Ran: true},
 			{Key: `SwiftCachingKeyQuery 1a2b (in target 'Foo' from project 'Foo')`, Ran: true},
 		},
 	}
@@ -1506,11 +1505,11 @@ func TestReadJoinClassify_EndToEnd(t *testing.T) {
 			"P2:target-X:Debug:Ld /Foo": {
 				Tool: "linker", Description: "Ld /Foo", Outputs: []string{"/Foo"},
 			},
+			// Planned commands that didn't run this build — they become
+			// Planned=true, Ran=false after JoinManifest.
 			"P0:target-X:Debug:CompileSwift Bar.swift": {
 				Tool: "swift-driver-compilation", Description: "CompileSwift Bar.swift",
 			},
-			// A planned command that didn't run this build — becomes
-			// Planned=true, Ran=false after JoinManifest.
 			"P0:::CopyPNGFile Icon.png": {
 				Tool: "shell", Description: "CopyPNGFile Icon.png",
 			},
@@ -1545,8 +1544,8 @@ func TestReadJoinClassify_EndToEnd(t *testing.T) {
 
 	assert.Equal(t, map[string]buildanalyzer.ExecutionReason{
 		`Ld /Foo (in target 'Foo' from project 'Foo')`:                   buildanalyzer.ReasonRanThisBuild,
-		`CompileSwift Bar.swift (in target 'Foo' from project 'Foo')`:    buildanalyzer.ReasonSkippedUpToDate,
+		`CompileSwift Bar.swift`:                                         buildanalyzer.ReasonSkippedUpToDate,
 		`SwiftCachingKeyQuery 1a2b (in target 'Foo' from project 'Foo')`: "",
-		`CopyPNGFile Icon.png`: buildanalyzer.ReasonCold,
+		`CopyPNGFile Icon.png`:                                           buildanalyzer.ReasonCold,
 	}, reasons)
 }

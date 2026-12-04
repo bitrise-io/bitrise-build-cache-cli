@@ -30,7 +30,8 @@ const (
 	// iteration, meaning llbuild reused the prior result. These are the
 	// "incremental skipped" tasks that make warm builds fast.
 	ReasonSkippedUpToDate ExecutionReason = "skipped-up-to-date"
-	// ReasonUnclassified — the row's iteration fits no other bucket: zero, or newer than the snapshot's.
+	// ReasonUnclassified — the row contradicts the snapshot or the log: its iteration is zero or newer
+	// than the snapshot's, or older although the log shows the task ran.
 	ReasonUnclassified ExecutionReason = "unclassified"
 )
 
@@ -40,11 +41,11 @@ const (
 // no manifest command to look up and keep an empty ExecutionReason.
 //
 // Classification compares rule.Iteration against snap.Iteration:
-//   - no row                                        → ReasonCold
-//   - rule.Iteration == snap.Iteration && Ran       → ReasonRanThisBuild
-//   - rule.Iteration == snap.Iteration && !Ran      → ReasonReEvaluatedCached
-//   - rule.Iteration < snap.Iteration               → ReasonSkippedUpToDate
-//   - rule.Iteration > snap.Iteration               → ReasonUnclassified
+//   - no row                                       → ReasonCold
+//   - rule.Iteration == snap.Iteration && Ran      → ReasonRanThisBuild
+//   - rule.Iteration == snap.Iteration && !Ran     → ReasonReEvaluatedCached
+//   - 0 < rule.Iteration < snap.Iteration && !Ran  → ReasonSkippedUpToDate
+//   - anything else                                → ReasonUnclassified
 //
 // When snap.Iteration is zero (e.g. the info row was empty) we fall back to
 // activity-log Ran as the Ran/Skipped tiebreaker so warm-build output stays
@@ -95,17 +96,8 @@ func lookupRule(rules map[string]RuleResult, task *Task) (RuleResult, bool) {
 	return rule, ok
 }
 
-// reasonForRule folds the iteration comparison into the six buckets. The
-// `ran` flag splits the equal-iteration case: a matching iteration means
-// llbuild re-evaluated the rule, but only an activity-log section proves
-// the command actually executed — rules re-checked but not executed land
-// in ReasonReEvaluatedCached so the operator can tell the two apart.
-//
-// The snap.Iteration == 0 fallback kicks in when the info row was empty
-// (test fixtures with no info row, or an older schema that doesn't surface
-// iteration) — in that mode the activity-log Ran flag is the only signal
-// we have, and unknown-iteration rows read as Unclassified so the operator
-// sees the ambiguity.
+// reasonForRule folds the iteration comparison and the log's Ran into a bucket.
+// With no info row (snap.Iteration == 0) Ran is the only signal left.
 func reasonForRule(rule RuleResult, iteration int64, ran bool) ExecutionReason {
 	if iteration == 0 {
 		if ran {
@@ -118,9 +110,9 @@ func reasonForRule(rule RuleResult, iteration int64, ran bool) ExecutionReason {
 	switch {
 	case rule.Iteration == iteration && ran:
 		return ReasonRanThisBuild
-	case rule.Iteration == iteration && !ran:
+	case rule.Iteration == iteration:
 		return ReasonReEvaluatedCached
-	case rule.Iteration > 0 && rule.Iteration < iteration:
+	case rule.Iteration > 0 && rule.Iteration < iteration && !ran:
 		return ReasonSkippedUpToDate
 	default:
 		return ReasonUnclassified

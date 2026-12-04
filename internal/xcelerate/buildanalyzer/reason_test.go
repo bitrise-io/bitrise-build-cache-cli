@@ -31,6 +31,10 @@ func TestClassify_FourBuckets(t *testing.T) {
 				Iteration: 42,
 				Signature: []byte{0xAA},
 			},
+			"CP0:::stale-rule": {
+				Key:       "CP0:::stale-rule",
+				Iteration: 3,
+			},
 		},
 	}
 
@@ -40,6 +44,7 @@ func TestClassify_FourBuckets(t *testing.T) {
 			{Key: "skipped-rule", ManifestKey: "P0:::skipped-rule", Ran: false},
 			{Key: "future-rule", ManifestKey: "P0:::future-rule", Ran: true},
 			{Key: "no-such-rule", ManifestKey: "P0:::no-such-rule", Ran: true},
+			{Key: "stale-rule", ManifestKey: "P0:::stale-rule", Ran: true},
 		},
 	}
 
@@ -58,6 +63,8 @@ func TestClassify_FourBuckets(t *testing.T) {
 	require.Equal(t, ReasonCold, report.Tasks[3].ExecutionReason)
 	require.Equal(t, int64(0), report.Tasks[3].Iteration)
 	require.Empty(t, report.Tasks[3].Signature)
+
+	require.Equal(t, ReasonUnclassified, report.Tasks[4].ExecutionReason, "the log says it ran, the row says llbuild did not rerun it")
 }
 
 // TestClassify_IterationZeroFallback verifies the "snap.Iteration == 0" path
