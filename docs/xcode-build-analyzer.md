@@ -138,7 +138,7 @@ observed on Xcode 26.x:
     compared with the activity log's wall-clock.
   - `signature` is an 8-byte INTEGER (int64 / uint64 bit pattern).
   - `dependencies` packs the adjacency (there is no `rule_dependencies`
-    table on Xcode 26): little-endian uint64 slots of
+    table since llbuild's schema v7): little-endian uint64 slots of
     `key_id<<2 | singleUse<<1 | orderOnly` (llbuild's `SQLiteBuildDB.cpp`).
     The reader keeps each untagged dependency once: llbuild never reruns a
     rule for an order-only or single-use input.
@@ -294,8 +294,9 @@ current iteration but only 13 have a log section.
 prior copy, a matched task whose prior rule carries a different Value BLOB
 gets `Task.SignatureChanged = true`, with `Task.PriorValueHex` /
 `Task.CurrentValueHex` holding short sha256 fingerprints of the two blobs.
-The raw `signature` column is a stable key-identity hash that does NOT
-change when a rule's output flips, so the diff is on Value bytes; render
+The raw `signature` column hashes the command's definition: llbuild
+reruns a rule whose signature changed. A signature does NOT change when a
+rule's output flips, so the diff is on Value bytes; render
 `prior=<PriorValueHex> now=<CurrentValueHex>`, not the signature.
 
 **Upstream-dependency attribution (S5):** Classify walks the current
