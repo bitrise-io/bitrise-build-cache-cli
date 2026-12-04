@@ -12,7 +12,7 @@ import (
 
 var mockLogger = stubLogger(&utilsMocks.Logger{})
 
-// stubLogger accepts every call the proxy makes. Expectations registered on l before it take precedence.
+// Expectations registered on l before stubLogger take precedence.
 func stubLogger(l *utilsMocks.Logger) *utilsMocks.Logger {
 	l.On("Infof", mock.Anything, mock.Anything, mock.Anything).Return()
 	l.On("TDebugf", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return()

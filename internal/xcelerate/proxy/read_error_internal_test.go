@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	utilsMocks "github.com/bitrise-io/go-utils/v2/mocks"
 	"github.com/stretchr/testify/assert"
@@ -16,6 +17,7 @@ import (
 
 func TestHandleReadError_ClientDisconnectsAreRateLimited(t *testing.T) {
 	logger := &utilsMocks.Logger{}
+	logger.On("TDebugf", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return()
 	logger.On("TWarnf", mock.Anything, mock.Anything, mock.Anything).Return()
 	p := &Proxy{logger: logger}
 	rec := &recorder{global: newSessionState()}
@@ -23,24 +25,44 @@ func TestHandleReadError_ClientDisconnectsAreRateLimited(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	for range 10 {
+	disconnect := func() {
 		p.handleReadError(ctx, rec, opLoad, "key", status.Error(codes.Canceled, "context canceled"))
 	}
 
+	for range 10 {
+		disconnect()
+	}
+
 	logger.AssertNumberOfCalls(t, "TWarnf", 1)
+	logger.AssertNumberOfCalls(t, "TDebugf", 10)
 	assert.Zero(t, rec.global.getStats().errors)
 	assert.Empty(t, rec.global.getStats().firstError)
+
+	p.lastDisconnectLog.Store(time.Now().Add(-disconnectLogInterval).UnixNano())
+	disconnect()
+
+	logger.AssertNumberOfCalls(t, "TWarnf", 2)
 }
 
 func TestHandleReadError_LiveClientKeepsTheErrorLine(t *testing.T) {
-	logger := &utilsMocks.Logger{}
-	logger.On("TErrorf", mock.Anything, mock.Anything).Return()
-	p := &Proxy{logger: logger}
-	rec := &recorder{global: newSessionState()}
-	err := errors.New("failed to download data: boom")
+	cases := map[cacheOp]string{
+		opGet:      "Get error: %s",
+		opLoad:     "Load error: %s",
+		opGetValue: "GetValue error: %s",
+	}
 
-	p.handleReadError(context.Background(), rec, opLoad, "key", err)
+	for op, wantFormat := range cases {
+		t.Run(string(op), func(t *testing.T) {
+			logger := &utilsMocks.Logger{}
+			logger.On("TErrorf", mock.Anything, mock.Anything).Return()
+			p := &Proxy{logger: logger}
+			rec := &recorder{global: newSessionState()}
+			err := errors.New("failed to download data: boom")
 
-	logger.AssertCalled(t, "TErrorf", "Load error: %s", err)
-	assert.Equal(t, int64(1), rec.global.getStats().errors)
+			p.handleReadError(context.Background(), rec, op, "key", err)
+
+			logger.AssertCalled(t, "TErrorf", wantFormat, err)
+			assert.Equal(t, int64(1), rec.global.getStats().errors)
+		})
+	}
 }

@@ -1073,6 +1073,7 @@ const disconnectLogInterval = 5 * time.Second
 func (p *Proxy) handleReadError(ctx context.Context, rec *recorder, op cacheOp, key string, err error) {
 	// Handler ctx, not err: a gRPC Canceled status isn't context.Canceled, and a backend stall can end in one with the client still connected.
 	if errors.Is(ctx.Err(), context.Canceled) {
+		p.logger.TDebugf("%s %s: client disconnected: %s", op, key, err)
 		p.logClientDisconnect(op, key)
 
 		return
