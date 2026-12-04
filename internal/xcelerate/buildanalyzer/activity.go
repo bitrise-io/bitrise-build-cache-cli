@@ -105,7 +105,7 @@ func JoinManifest(report *Report, manifest Manifest) {
 		desc := normalizeMatchKey(entry.cmd.Description)
 		byDescription[desc] = append(byDescription[desc], entry)
 
-		if driver, ok := parseSwiftDriver(entry.cmd.Description); ok {
+		if driver, ok := parseSwiftDriver(entry.cmd); ok {
 			// entries is sorted, so a collision keeps the lowest key every run.
 			if _, taken := swiftDrivers[driver]; !taken {
 				swiftDrivers[driver] = entry
@@ -257,6 +257,8 @@ const (
 	swiftEmitModuleAction   = "SwiftEmitModule"
 	swiftJobDiscoveryAction = "SwiftDriverJobDiscovery"
 )
+
+const swiftRequirementsDriverTool = "swift-driver-compilation-requirement"
 
 // swiftDriver names a target's swift driver command for one `<variant> <arch>`.
 type swiftDriver struct {
@@ -422,15 +424,19 @@ func parseManifestKey(key string) (int, string) {
 }
 
 // parseSwiftDriver reads `SwiftDriver Compilation [Requirements ]<target>
-// <variant> <arch> <compiler>`, whose target may hold spaces; false when
-// description is no such command.
-func parseSwiftDriver(description string) (swiftDriver, bool) {
-	rest, ok := strings.CutPrefix(description, "SwiftDriver Compilation ")
+// <variant> <arch> <compiler>`, whose target may hold spaces; false when cmd
+// is no such command. The tool label, not the description, tells the
+// Requirements driver apart, since a target's name may start with `Requirements `.
+func parseSwiftDriver(cmd ManifestCommand) (swiftDriver, bool) {
+	rest, ok := strings.CutPrefix(cmd.Description, "SwiftDriver Compilation ")
 	if !ok {
 		return swiftDriver{}, false
 	}
 
-	rest, requirements := strings.CutPrefix(rest, "Requirements ")
+	requirements := cmd.Tool == swiftRequirementsDriverTool
+	if requirements {
+		rest = strings.TrimPrefix(rest, "Requirements ")
+	}
 
 	cut := len(rest)
 	for range 3 {

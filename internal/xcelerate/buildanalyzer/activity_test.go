@@ -1011,6 +1011,38 @@ func TestJoinManifest_AttachesTheEmitModuleJobsRowsToTheRequirementsDriver(t *te
 	}
 }
 
+func TestJoinManifest_TellsTheRequirementsDriverApartByItsToolLabel(t *testing.T) {
+	const suffix = " normal arm64 com.apple.xcode.tools.swift.compiler"
+	compilation := func(target string) string { return "SwiftDriver Compilation " + target + suffix }
+	requirements := func(target string) string { return "SwiftDriver Compilation Requirements " + target + suffix }
+	engineCompilation := targetKey(0, "Engine", compilation("Engine"))
+	engineRequirements := targetKey(2, "Engine", requirements("Engine"))
+	// Target `Requirements Engine`'s Compilation driver has the description of target `Engine`'s Requirements driver.
+	reqCompilation := targetKey(0, "Requirements Engine", compilation("Requirements Engine"))
+	reqRequirements := targetKey(2, "Requirements Engine", requirements("Requirements Engine"))
+	manifest := buildanalyzer.Manifest{Commands: map[string]buildanalyzer.ManifestCommand{
+		engineCompilation:  {Tool: "swift-driver-compilation", Description: compilation("Engine")},
+		engineRequirements: {Tool: "swift-driver-compilation-requirement", Description: requirements("Engine")},
+		reqCompilation:     {Tool: "swift-driver-compilation", Description: compilation("Requirements Engine")},
+		reqRequirements:    {Tool: "swift-driver-compilation-requirement", Description: requirements("Requirements Engine")},
+	}}
+	report := buildanalyzer.Report{
+		Tasks: []buildanalyzer.Task{
+			{Key: logKey(`SwiftEmitModule normal arm64 Emitting\ module\ for\ Engine`, "Engine"), Ran: true},
+			{Key: logKey(`SwiftCompile normal arm64 /src/Engine.swift`, "Engine"), Ran: true},
+			{Key: logKey(`SwiftEmitModule normal arm64 Emitting\ module\ for\ Requirements\ Engine`, "Requirements Engine"), Ran: true},
+			{Key: logKey(`SwiftCompile normal arm64 /src/Req.swift`, "Requirements Engine"), Ran: true},
+		},
+	}
+
+	buildanalyzer.JoinManifest(&report, manifest)
+
+	assert.Len(t, report.Tasks, 4, "every driver is represented by a sub-event")
+	for i, want := range []string{engineRequirements, engineCompilation, reqRequirements, reqCompilation} {
+		assert.Equal(t, want, report.Tasks[i].ManifestKey, "row %d", i)
+	}
+}
+
 func TestJoinManifest_AttachesSwiftSubEventsToTheirArchsDriver(t *testing.T) {
 	report := buildanalyzer.Report{
 		Tasks: []buildanalyzer.Task{
