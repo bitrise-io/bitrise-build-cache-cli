@@ -53,14 +53,11 @@ type RuleResult struct {
 // `rule_results.built_at` turned out to be an iteration counter, not a
 // timestamp (see the build.db section of docs/xcode-build-analyzer.md).
 //
-// Deps is the per-rule upstream adjacency — for each rule key, the list of
-// rule keys it depends on. Xcode 26 does NOT ship a separate
-// `rule_dependencies` table despite what llbuild's public docs suggest:
-// the edges live inside a BLOB column (`rule_results.dependencies`) encoded
-// as a packed array of little-endian int64 key_ids. The reader decodes that
-// blob and resolves each int back to its key_names string so callers see a
-// pure `string -> []string` adjacency. Empty / absent BLOBs result in no
-// Deps entry for that rule.
+// Deps is the per-rule upstream adjacency — for each rule key, the rule keys
+// whose change makes llbuild rerun it, each once. Xcode 26 does NOT ship a
+// separate `rule_dependencies` table despite what llbuild's public docs
+// suggest: the edges live inside a BLOB column (`rule_results.dependencies`),
+// see resolveDepBlob. Rules with no such edge have no Deps entry.
 type Snapshot struct {
 	Rules     map[string]RuleResult
 	Deps      map[string][]string
@@ -277,8 +274,9 @@ JOIN key_names k ON k.id = r.key_id
 	}
 
 	deps := make(map[string][]string, len(pendings))
+	seen := make(map[int64]struct{})
 	for _, p := range pendings {
-		resolved := resolveDepBlob(p.depsRaw, keyByID)
+		resolved := resolveDepBlob(p.depsRaw, keyByID, seen)
 		if len(resolved) > 0 {
 			deps[p.key] = resolved
 		}
@@ -287,24 +285,30 @@ JOIN key_names k ON k.id = r.key_id
 	return rules, deps, nil
 }
 
-// resolveDepBlob decodes a packed little-endian int64 array where each slot
-// holds `(key_id << 2) | tag`. The low 2 bits carry an llbuild dep-kind tag
-// (observed values: direct / order-only / signal-only, exact semantics
-// undocumented); upper bits are the key_names.id. Shifting without the mask
-// loses 79% of real edges to a false out-of-range filter — verified against
-// Kickstarter + MinimalApp DBs where every post-shift id landed in
-// [1, max(key_names.id)]. A BLOB whose length is not a multiple of 8 is
-// treated as malformed and dropped silently.
-func resolveDepBlob(raw []byte, keyByID map[int64]string) []string {
+// resolveDepBlob decodes llbuild's dependency list: little-endian uint64 slots
+// of `key_id<<2 | singleUse<<1 | orderOnly` (SQLiteBuildDB.cpp). llbuild never
+// reruns a rule for an order-only or single-use input, so those are left out.
+// A BLOB whose length is not a multiple of 8 is malformed and dropped.
+func resolveDepBlob(raw []byte, keyByID map[int64]string, seen map[int64]struct{}) []string {
 	if len(raw)%8 != 0 {
 		return nil
 	}
 
+	clear(seen)
+
 	out := make([]string, 0, len(raw)/8)
 	for i := 0; i+8 <= len(raw); i += 8 {
-		// Upper 62 bits = key_id, lower 2 bits = dep-kind tag (dropped).
-		packed := int64(binary.LittleEndian.Uint64(raw[i : i+8])) //nolint:gosec // raw bit pattern, no overflow risk
-		id := packed >> 2
+		slot := binary.LittleEndian.Uint64(raw[i : i+8])
+		if slot&depFlags != 0 {
+			continue
+		}
+
+		id := int64(slot >> 2) //nolint:gosec // a 62-bit key_id fits
+		if _, dup := seen[id]; dup {
+			continue
+		}
+
+		seen[id] = struct{}{}
 		if k, ok := keyByID[id]; ok {
 			out = append(out, k)
 		}
@@ -312,6 +316,9 @@ func resolveDepBlob(raw []byte, keyByID map[int64]string) []string {
 
 	return out
 }
+
+// depFlags are a dependency slot's orderOnly and singleUse bits.
+const depFlags = 0b11
 
 // signatureBytes serializes the SQLite INTEGER signature to an 8-byte
 // big-endian blob. Big-endian keeps the hex rendering stable across hosts —

@@ -103,6 +103,36 @@ func TestReadBuildDB_DropsUnknownDepIDs(t *testing.T) {
 	require.NotContains(t, snap.Deps, "CA")
 }
 
+func TestReadBuildDB_DropsDepsThatCannotTriggerARerun(t *testing.T) {
+	const orderOnly, singleUse = 1, 2
+	path := prepareTempDB(t, []insertRow{
+		{keyID: 1, key: "CP0:::Ld", builtAt: 1, depSlots: []uint64{2 << 2, 3<<2 | orderOnly, 4<<2 | singleUse}},
+		{keyID: 2, key: "N/a.o", builtAt: 1},
+		{keyID: 3, key: "N<gate>", builtAt: 1},
+		{keyID: 4, key: "Xjob", builtAt: 1, depSlots: []uint64{2<<2 | singleUse}},
+	}, 1)
+
+	snap, err := ReadBuildDB(t.Context(), path)
+
+	require.NoError(t, err)
+	assert.Equal(t, map[string][]string{"CP0:::Ld": {"N/a.o"}}, snap.Deps)
+}
+
+func TestReadBuildDB_ListsEachDepOnce(t *testing.T) {
+	const orderOnly = 1
+	path := prepareTempDB(t, []insertRow{
+		{keyID: 1, key: "CP0:::Ld", builtAt: 1, depSlots: []uint64{3<<2 | orderOnly, 2 << 2, 4 << 2, 2 << 2, 3 << 2, 4 << 2}},
+		{keyID: 2, key: "N/a.o", builtAt: 1},
+		{keyID: 3, key: "N/b.o", builtAt: 1},
+		{keyID: 4, key: "N/c.o", builtAt: 1},
+	}, 1)
+
+	snap, err := ReadBuildDB(t.Context(), path)
+
+	require.NoError(t, err)
+	assert.Equal(t, []string{"N/a.o", "N/c.o", "N/b.o"}, snap.Deps["CP0:::Ld"], "first plain slot wins the order")
+}
+
 // TestLocateBuildDB_PresentAndAbsent exercises both the happy path and the
 // soft-fail `("", nil)` contract LocateManifest also honors.
 func TestLocateBuildDB_PresentAndAbsent(t *testing.T) {
@@ -152,8 +182,8 @@ func TestReadBuildDB_PathsThatAreNotURISafe(t *testing.T) {
 // Private — test helpers.
 
 // insertRow mirrors a rule_results+key_names pair; signature is the raw int64
-// SQLite will treat as an INTEGER column. depIDs is the packed dep blob input
-// — the helper encodes each int64 as little-endian.
+// SQLite will treat as an INTEGER column. The dependency BLOB holds depIDs as
+// untagged slots, then depSlots as given.
 type insertRow struct {
 	keyID     int64
 	key       string
@@ -161,6 +191,7 @@ type insertRow struct {
 	start     float64
 	signature int64
 	depIDs    []int64
+	depSlots  []uint64
 }
 
 // prepareTempDB sets up a file-backed sqlite DB with the llbuild schema,
@@ -196,11 +227,14 @@ CREATE TABLE rule_results (key_id INTEGER PRIMARY KEY, value BLOB, signature INT
 
 		var value [1]byte
 
-		var depsBlob interface{} // keep NULL semantics when depIDs is nil
-		if len(r.depIDs) > 0 {
-			raw := make([]byte, len(r.depIDs)*8)
-			for i, id := range r.depIDs {
-				binary.LittleEndian.PutUint64(raw[i*8:(i+1)*8], uint64(id)<<2) //nolint:gosec // raw bit pattern
+		var depsBlob interface{} // keep NULL semantics when there are no deps
+		if len(r.depIDs)+len(r.depSlots) > 0 {
+			var raw []byte
+			for _, id := range r.depIDs {
+				raw = binary.LittleEndian.AppendUint64(raw, uint64(id)<<2) //nolint:gosec // raw bit pattern
+			}
+			for _, slot := range r.depSlots {
+				raw = binary.LittleEndian.AppendUint64(raw, slot)
 			}
 			depsBlob = raw
 		}
