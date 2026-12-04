@@ -125,6 +125,10 @@ func (c *Client) downloadCompressed(ctx context.Context, destination io.Writer, 
 	expectedHash := ""
 
 	downloadErr := retry.Times(c.downloadRetry).Wait(c.downloadRetryWait).TryWithAbort(func(attempt uint) (error, bool) {
+		if ctx.Err() != nil {
+			return ctx.Err(), true
+		}
+
 		compressed.Reset()
 
 		if attempt == 0 {
@@ -141,24 +145,14 @@ func (c *Client) downloadCompressed(ctx context.Context, destination io.Writer, 
 
 		kvReader, err := c.initiateGet(idleCtx, c.logger, name, 0)
 		if err != nil {
-			c.logger.Warnf("Failed to download stream: attempt %d: initiate get: %s", attempt+1, err)
+			c.attemptFailureLogf(ctx)("Failed to download stream: attempt %d: initiate get: %s", attempt+1, err)
 
 			return fmt.Errorf("create kv get client (with key %s): %w", name, err), true
 		}
 		defer kvReader.Close()
 
 		if _, copyErr := io.Copy(&compressed, &idleResetReader{r: kvReader, timer: idle, idle: idleWindow}); copyErr != nil {
-			st, ok := status.FromError(copyErr)
-			if ok && st.Code() == codes.NotFound {
-				return ErrCacheNotFound, true
-			}
-			if c.tripAuth(ctx, copyErr, kvReader.auth) {
-				return ErrCacheUnauthenticated, true
-			}
-
-			c.logger.Warnf("Failed to download stream: attempt %d: %s", attempt+1, copyErr)
-
-			return fmt.Errorf("download archive: %w", copyErr), false
+			return c.classifyCopyErr(ctx, copyErr, kvReader.auth, attempt)
 		}
 
 		expectedHash = strings.TrimPrefix(kvReader.Metadata()["x-flare-blob-validation-sha256"], "blob/")
@@ -199,6 +193,10 @@ func (c *Client) downloadStream(ctx context.Context, destination io.Writer, key 
 	expectedHash := ""
 
 	downloadErr := retry.Times(c.downloadRetry).Wait(c.downloadRetryWait).TryWithAbort(func(attempt uint) (error, bool) {
+		if ctx.Err() != nil {
+			return ctx.Err(), true
+		}
+
 		attempts = attempt + 1
 		if attempt == 0 {
 			c.logger.TDebugf("Downloading %s", key)
@@ -211,7 +209,7 @@ func (c *Client) downloadStream(ctx context.Context, destination io.Writer, key 
 
 		kvReader, err := c.initiateGet(timeoutCtx, c.logger, key, offset)
 		if err != nil {
-			c.logger.Warnf("Failed to download stream: attempt %d: initiate get: %s", attempt+1, err)
+			c.attemptFailureLogf(ctx)("Failed to download stream: attempt %d: initiate get: %s", attempt+1, err)
 
 			return fmt.Errorf("create kv get client (with key %s): %w", key, err), true
 		}
@@ -220,19 +218,9 @@ func (c *Client) downloadStream(ctx context.Context, destination io.Writer, key 
 		n, copyErr := io.Copy(multiWriter, kvReader)
 		totalBytes += n
 		if copyErr != nil {
-			st, ok := status.FromError(copyErr)
-			if ok && st.Code() == codes.NotFound {
-				return ErrCacheNotFound, true
-			}
-			if c.tripAuth(ctx, copyErr, kvReader.auth) {
-				return ErrCacheUnauthenticated, true
-			}
-
 			offset += n
 
-			c.logger.Warnf("Failed to download stream: attempt %d: %s", attempt+1, copyErr)
-
-			return fmt.Errorf("download archive: %w", copyErr), false
+			return c.classifyCopyErr(ctx, copyErr, kvReader.auth, attempt)
 		}
 
 		expectedHash = kvReader.Metadata()["x-flare-blob-validation-sha256"]
@@ -260,6 +248,33 @@ func (c *Client) downloadStream(ctx context.Context, destination io.Writer, key 
 	}
 
 	return nil
+}
+
+func (c *Client) classifyCopyErr(ctx context.Context, copyErr error, sentAuth string, attempt uint) (error, bool) {
+	st, ok := status.FromError(copyErr)
+	switch {
+	case ok && st.Code() == codes.NotFound:
+		return ErrCacheNotFound, true
+	case c.tripAuth(ctx, copyErr, sentAuth):
+		return ErrCacheUnauthenticated, true
+	// The caller's ctx, not the attempt's: an idle stall or attempt timeout also ends the attempt and must retry.
+	case ctx.Err() != nil:
+		c.logger.Debugf("Failed to download stream: attempt %d: %s", attempt+1, copyErr)
+
+		return fmt.Errorf("download archive: %w", copyErr), true
+	}
+
+	c.logger.Warnf("Failed to download stream: attempt %d: %s", attempt+1, copyErr)
+
+	return fmt.Errorf("download archive: %w", copyErr), false
+}
+
+func (c *Client) attemptFailureLogf(ctx context.Context) func(format string, args ...any) {
+	if ctx.Err() != nil {
+		return c.logger.Debugf
+	}
+
+	return c.logger.Warnf
 }
 
 func (c *Client) logFilePathDebugInfo(filePath string) {
