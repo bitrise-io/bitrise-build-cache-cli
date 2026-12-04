@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/paths"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/buildanalyzer"
 )
 
@@ -78,7 +79,7 @@ func TestReadManifest_BadJSON(t *testing.T) {
 
 func TestLocateManifest_PicksNewestXCBuildData(t *testing.T) {
 	dir := t.TempDir()
-	root := filepath.Join(dir, "Build", "Intermediates.noindex", "XCBuildData")
+	root := paths.XcodeBuildDataDir(dir)
 	older := filepath.Join(root, "aaa.xcbuilddata")
 	newer := filepath.Join(root, "bbb.xcbuilddata")
 	require.NoError(t, os.MkdirAll(older, 0o755))
@@ -103,7 +104,7 @@ func TestLocateManifest_NoXCBuildDataDir(t *testing.T) {
 
 func TestLocateManifest_EmptyXCBuildDataDir(t *testing.T) {
 	dir := t.TempDir()
-	require.NoError(t, os.MkdirAll(filepath.Join(dir, "Build", "Intermediates.noindex", "XCBuildData"), 0o755))
+	require.NoError(t, os.MkdirAll(paths.XcodeBuildDataDir(dir), 0o755))
 
 	path, err := buildanalyzer.LocateManifest(dir)
 	require.NoError(t, err)

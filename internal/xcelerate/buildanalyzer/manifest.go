@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/paths"
 )
 
 // Manifest is the decoded `manifest.json` written by Xcode's build system
@@ -63,7 +65,7 @@ func ReadManifest(path string) (Manifest, error) {
 // the newest by mtime wins — same policy MostRecentActivityLog follows.
 // Returns ("", nil) when the XCBuildData dir exists but holds no candidate.
 func LocateManifest(derivedData string) (string, error) {
-	root := xcBuildDataDir(derivedData)
+	root := paths.XcodeBuildDataDir(derivedData)
 
 	entries, err := os.ReadDir(root)
 	if err != nil {
@@ -84,11 +86,11 @@ func LocateManifest(derivedData string) (string, error) {
 		if !e.IsDir() {
 			continue
 		}
-		if filepath.Ext(e.Name()) != ".xcbuilddata" {
+		if filepath.Ext(e.Name()) != paths.XcodeBuildDataDirSuffix {
 			continue
 		}
 
-		manifestPath := filepath.Join(root, e.Name(), "manifest.json")
+		manifestPath := filepath.Join(root, e.Name(), paths.XcodeBuildManifestFileName)
 		info, err := os.Stat(manifestPath)
 		if err != nil {
 			continue
@@ -104,8 +106,4 @@ func LocateManifest(derivedData string) (string, error) {
 	sort.Slice(cands, func(i, j int) bool { return cands[i].mtime > cands[j].mtime })
 
 	return cands[0].path, nil
-}
-
-func xcBuildDataDir(derivedData string) string {
-	return filepath.Join(derivedData, "Build", "Intermediates.noindex", "XCBuildData")
 }
