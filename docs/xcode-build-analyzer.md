@@ -497,10 +497,9 @@ unclassified and an Info line says so.
   clone costs metadata only; consistency comes from taking it while no
   build holds the DB, checked by `whileUnchanged`, with a plain copy as the
   wrapper's fallback where cloning fails.
-- **Local sidecar vs upload only**: a gzipped per-invocation report on disk,
-  swept after 48 h, would allow reading it locally, but nothing in the CLI
-  reads it, so the report goes only to the details endpoint, which keeps
-  what is sent.
+- **Local sidecar vs upload only**: a per-invocation report kept on disk
+  would allow reading it locally, but nothing in the CLI reads it, so the
+  report goes only to the details endpoint, which keeps what is sent.
 
 ## How it compares to existing coverage
 
