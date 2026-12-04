@@ -115,10 +115,12 @@ func JoinManifest(report *Report, manifest Manifest) {
 		desc := normalizeMatchKey(entry.cmd.Description)
 		byDescription[desc] = append(byDescription[desc], entry)
 
-		if target := extractSwiftDriverCompilationTarget(entry.cmd.Description); target != "" {
-			putFirst(swiftDriverCompilations, target, entry)
-			if variantArch := swiftVariantArch(strings.TrimPrefix(entry.cmd.Description, "SwiftDriver Compilation "+target)); variantArch != "" {
-				putFirst(swiftDriverCompilations, target+" "+variantArch, entry)
+		if target, variantArch := splitSwiftDriverCompilation(entry.cmd.Description); target != "" {
+			// entries is sorted, so a collision keeps the lowest key every run.
+			for _, k := range []string{target, target + " " + variantArch} {
+				if _, taken := swiftDriverCompilations[k]; !taken {
+					swiftDriverCompilations[k] = entry
+				}
 			}
 		}
 	}
@@ -253,15 +255,6 @@ func matchSwiftDriver(taskKey string, swiftDrivers map[string]commandEntry) (com
 	entry, found := swiftDrivers[target]
 
 	return entry, found
-}
-
-// putFirst keeps the lowest manifest key per index key, so a collision resolves the same way every run.
-func putFirst(index map[string]commandEntry, key string, entry commandEntry) {
-	if prev, ok := index[key]; ok && prev.manifestKey < entry.manifestKey {
-		return
-	}
-
-	index[key] = entry
 }
 
 // swiftVariantArch returns the leading `<variant> <arch>` pair, as in `normal arm64 …`.
@@ -426,38 +419,24 @@ func parseManifestKey(key string) (int, string) {
 	return priority, m[2]
 }
 
-// extractSwiftDriverCompilationTarget returns the target name encoded in a
-// manifest description of the form `SwiftDriver Compilation <target>
-// normal <arch> com.apple.xcode.tools.swift.compiler`. Empty when the
-// description is not a swift-driver compilation entry.
-//
-// Used by JoinManifest to build a target-indexed table of swift-driver
-// commands, so the activity log's sub-event rows can attach back to their
-// parent.
-func extractSwiftDriverCompilationTarget(description string) string {
-	const prefix = "SwiftDriver Compilation "
-	if !strings.HasPrefix(description, prefix) {
-		return ""
+// splitSwiftDriverCompilation splits `SwiftDriver Compilation <target>
+// <variant> <arch> <compiler>` into the target, which may hold spaces, and
+// `<variant> <arch>`; empty when description is no such command.
+func splitSwiftDriverCompilation(description string) (string, string) {
+	rest, ok := strings.CutPrefix(description, "SwiftDriver Compilation ")
+	// The Requirements command has a log row of its own, so no sub-events attach to it.
+	if !ok || strings.HasPrefix(rest, "Requirements ") {
+		return "", ""
 	}
 
-	rest := description[len(prefix):]
-
-	// Skip an optional "Requirements " token — SwiftDriver also emits a
-	// `SwiftDriver Compilation Requirements <target> ...` command whose
-	// activity-log sub-events we do NOT want to attribute to the main
-	// compilation (they have their own driver entry already matched by
-	// description).
-	if strings.HasPrefix(rest, "Requirements ") {
-		return ""
+	cut := len(rest)
+	for range 3 {
+		if cut = strings.LastIndexByte(rest[:cut], ' '); cut <= 0 {
+			return "", ""
+		}
 	}
 
-	// `<target> normal <arch> ...` — target is the first whitespace-delimited
-	// token.
-	if idx := strings.IndexByte(rest, ' '); idx > 0 {
-		return rest[:idx]
-	}
-
-	return rest
+	return rest[:cut], swiftVariantArch(rest[cut+1:])
 }
 
 // extractSwiftSubEventTarget returns the target name encoded in an

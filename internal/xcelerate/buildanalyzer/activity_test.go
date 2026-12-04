@@ -964,6 +964,26 @@ func TestJoinManifest_AttachesSwiftSubEventsToTheirArchsDriver(t *testing.T) {
 	assert.Contains(t, report.Tasks[1].ManifestKey, "normal x86_64")
 }
 
+func TestJoinManifest_AttachesSwiftSubEventsOfASpacedTargetName(t *testing.T) {
+	const (
+		target = "Notification Service Extension"
+		desc   = "SwiftDriver Compilation " + target + " normal arm64 com.apple.xcode.tools.swift.compiler"
+	)
+	key := "P0:target-" + target + "-" + nukeGUID + "-:Debug:" + desc
+	report := buildanalyzer.Report{
+		Tasks: []buildanalyzer.Task{{Key: logKey(`SwiftCompile normal arm64 /src/NotificationService.swift`, target), Ran: true}},
+	}
+	manifest := buildanalyzer.Manifest{Commands: map[string]buildanalyzer.ManifestCommand{
+		key: {Tool: "swift-driver-compilation", Description: desc},
+	}}
+
+	buildanalyzer.JoinManifest(&report, manifest)
+
+	require.Len(t, report.Tasks, 1, "the driver is represented by its sub-event, so no planned-only row")
+	assert.True(t, report.Tasks[0].Planned)
+	assert.Equal(t, key, report.Tasks[0].ManifestKey)
+}
+
 func TestJoinManifest_PopulatesArgs(t *testing.T) {
 	report := buildanalyzer.Report{
 		Tasks: []buildanalyzer.Task{{
