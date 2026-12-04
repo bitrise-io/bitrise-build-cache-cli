@@ -1020,22 +1020,25 @@ func TestJoinManifest_JoinsTheRowsOfATargetNameWithAnApostrophe(t *testing.T) {
 		extract = "ExtractAppIntentsMetadata"
 		driver  = "SwiftDriver Compilation " + target + " normal arm64 com.apple.xcode.tools.swift.compiler"
 	)
-	report := buildanalyzer.Report{
-		Tasks: []buildanalyzer.Task{
-			{Key: logKey(extract, target), Ran: true},
-			{Key: logKey(`SwiftCompile normal arm64 /src/Store.swift`, target), Ran: true},
-		},
+	// With a project clause, and without one, as a planned-only key has it.
+	for _, signature := range []func(description, target string) string{logKey, plannedKey} {
+		report := buildanalyzer.Report{
+			Tasks: []buildanalyzer.Task{
+				{Key: signature(extract, target), Ran: true},
+				{Key: signature(`SwiftCompile normal arm64 /src/Store.swift`, target), Ran: true},
+			},
+		}
+		manifest := buildanalyzer.Manifest{Commands: map[string]buildanalyzer.ManifestCommand{
+			targetKey(0, target, extract): {Tool: "shell", Description: extract},
+			targetKey(0, "Lowe", extract): {Tool: "shell", Description: extract},
+			targetKey(0, target, driver):  {Tool: "swift-driver-compilation", Description: driver},
+		}}
+
+		buildanalyzer.JoinManifest(&report, manifest)
+
+		assert.Equal(t, targetKey(0, target, extract), report.Tasks[0].ManifestKey, report.Tasks[0].Key)
+		assert.Equal(t, targetKey(0, target, driver), report.Tasks[1].ManifestKey, report.Tasks[1].Key)
 	}
-	manifest := buildanalyzer.Manifest{Commands: map[string]buildanalyzer.ManifestCommand{
-		targetKey(0, target, extract): {Tool: "shell", Description: extract},
-		targetKey(0, "Lowe", extract): {Tool: "shell", Description: extract},
-		targetKey(0, target, driver):  {Tool: "swift-driver-compilation", Description: driver},
-	}}
-
-	buildanalyzer.JoinManifest(&report, manifest)
-
-	assert.Equal(t, targetKey(0, target, extract), report.Tasks[0].ManifestKey)
-	assert.Equal(t, targetKey(0, target, driver), report.Tasks[1].ManifestKey)
 }
 
 func TestReadReport_TargetAndToolOfTheSignature(t *testing.T) {
@@ -1043,6 +1046,7 @@ func TestReadReport_TargetAndToolOfTheSignature(t *testing.T) {
 	type targetTool struct{ target, tool string }
 	signatures := map[string]targetTool{
 		"ExtractAppIntentsMetadata (in target 'Lowe's' from project 'Store')":                                                       {"Lowe's", "ExtractAppIntentsMetadata"},
+		"ExtractAppIntentsMetadata (in target 'Lowe's')":                                                                            {"Lowe's", "ExtractAppIntentsMetadata"},
 		"ExtractAppIntentsMetadata (in target 'Store')":                                                                             {"Store", "ExtractAppIntentsMetadata"},
 		`SwiftDriver\ Compilation Store normal arm64 com.apple.xcode.tools.swift.compiler (in target 'Store' from project 'Store')`: {"Store", "SwiftDriver"},
 		"CreateBuildDirectory /dd/Build/Products":                                                                                   {"", "CreateBuildDirectory"},
