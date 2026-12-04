@@ -369,7 +369,9 @@ Command Values get the byte-level diff only.
 - **Whole-module builds attach compile rows to the wrong driver.** Their one
   compile job emits the module and `SwiftDriver Compilation Requirements`
   declares its `.o`, but the join attaches every compile row to
-  `SwiftDriver Compilation`.
+  `SwiftDriver Compilation`, so the rows carry its `ManifestKey` and
+  `Priority` (P0). A SwiftPM package's Release build is whole-module by
+  default.
 - **Same-named targets of two projects can join each other's commands**
   when their descriptions carry no path: the join reads no `from project`
   clause, and a manifest key carries the target's guid, not its project.
