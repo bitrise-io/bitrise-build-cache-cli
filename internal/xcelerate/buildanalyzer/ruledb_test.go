@@ -68,18 +68,32 @@ func TestReadBuildDB_SignatureIsTheBigEndianBitPattern(t *testing.T) {
 	assert.Equal(t, "0102", hex.EncodeToString(snap.Rules["CC"].Signature), "leading zero bytes dropped")
 }
 
-// TestReadBuildDB_MissingInfoRow verifies the Iteration=0 fallback path:
-// when `info` holds no row, the reader returns the rule map but leaves the
-// iteration at its zero value for Classify to pick up.
-func TestReadBuildDB_MissingInfoRow(t *testing.T) {
-	path := prepareTempDB(t, []insertRow{
-		{keyID: 1, key: "CA", builtAt: 1, start: 1.0, signature: 42},
-	}, 0)
+func TestReadBuildDB_RecordsTheClientVersionWithoutCheckingIt(t *testing.T) {
+	path := prepareTempDB(t, []insertRow{{keyID: 1, key: "CA", builtAt: 1}}, 1)
+	execOn(t, path, "UPDATE info SET client_version = 10")
 
 	snap, err := ReadBuildDB(t.Context(), path)
+
 	require.NoError(t, err)
-	require.Equal(t, int64(0), snap.Iteration)
-	require.Len(t, snap.Rules, 1)
+	assert.Equal(t, int64(10), snap.ClientVersion)
+	assert.Contains(t, snap.Rules, "CA")
+}
+
+func TestReadBuildDB_RefusesASchemaItDoesNotDecode(t *testing.T) {
+	for name, tc := range map[string]struct{ stmt, values string }{
+		"barrier slots": {"UPDATE info SET version = 15", "version 15, client_version 9"},
+		"no info row":   {"DELETE FROM info", "version 0, client_version 0"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := prepareTempDB(t, []insertRow{{keyID: 1, key: "CA", builtAt: 1}}, 1)
+			execOn(t, path, tc.stmt)
+
+			_, err := ReadBuildDB(t.Context(), path)
+
+			require.ErrorIs(t, err, ErrBuildDBUnsupportedSchema)
+			assert.ErrorContains(t, err, tc.values)
+		})
+	}
 }
 
 // TestReadBuildDB_ParsesDependenciesBLOB asserts the little-endian packed
@@ -328,7 +342,7 @@ func writeLlbuildFixture(t *testing.T, path string, iteration int64, rows []srcR
 	seedBuildDB(t, path, full, iteration)
 }
 
-// seedBuildDB lays Xcode 26's build.db schema out at path; the info row only when iteration > 0.
+// seedBuildDB lays Xcode 26's build.db schema out at path.
 func seedBuildDB(t *testing.T, path string, rows []insertRow, iteration int64) {
 	t.Helper()
 
@@ -344,10 +358,8 @@ CREATE TABLE rule_results (key_id INTEGER PRIMARY KEY, value BLOB, signature INT
 	_, err = db.ExecContext(t.Context(), schema)
 	require.NoError(t, err)
 
-	if iteration > 0 {
-		_, err = db.ExecContext(t.Context(), "INSERT INTO info(id, version, client_version, iteration) VALUES (0, 17, 9, ?)", iteration)
-		require.NoError(t, err)
-	}
+	_, err = db.ExecContext(t.Context(), "INSERT INTO info(id, version, client_version, iteration) VALUES (0, 17, 9, ?)", iteration)
+	require.NoError(t, err)
 
 	for _, r := range rows {
 		_, err = db.ExecContext(t.Context(), "INSERT INTO key_names(id, key) VALUES (?, ?)", r.keyID, r.key)
@@ -374,6 +386,20 @@ CREATE TABLE rule_results (key_id INTEGER PRIMARY KEY, value BLOB, signature INT
 			"INSERT INTO rule_results(key_id, value, signature, built_at, computed_at, start, end, dependencies) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
 			r.keyID, []byte{0}, r.signature, r.builtAt, computedAt, r.start, r.start+0.01, deps)
 		require.NoError(t, err)
+	}
+}
+
+// execOn runs stmts against the DB at path.
+func execOn(t *testing.T, path string, stmts ...string) {
+	t.Helper()
+
+	db, err := sql.Open("sqlite", "file:"+path)
+	require.NoError(t, err)
+	defer db.Close()
+
+	for _, stmt := range stmts {
+		_, err := db.ExecContext(t.Context(), stmt)
+		require.NoError(t, err, stmt)
 	}
 }
 

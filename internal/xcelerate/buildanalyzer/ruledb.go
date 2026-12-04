@@ -66,6 +66,8 @@ type Snapshot struct {
 	Rules     map[string]RuleResult
 	Deps      map[string][]string
 	Iteration int64
+	// ClientVersion is llbuild's key and value encoding version; unchecked, as no bump re-encoded `C` command keys.
+	ClientVersion int64
 }
 
 // LocateBuildDB returns `<derivedData>/Build/Intermediates.noindex/XCBuildData/build.db`:
@@ -90,6 +92,9 @@ func LocateBuildDB(derivedData string) (string, error) {
 
 	return path, nil
 }
+
+// ErrBuildDBUnsupportedSchema means build.db's schema version is not one the reader decodes.
+var ErrBuildDBUnsupportedSchema = errors.New("unsupported build.db schema")
 
 // ErrBuildDBInFlux means build.db was mid-write around a read, so the read may be torn or a later build's.
 var ErrBuildDBInFlux = errors.New("build.db is being written")
@@ -117,17 +122,16 @@ func readBuildDB(ctx context.Context, path string) (Snapshot, error) {
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	iteration, err := readIteration(ctx, tx)
+	snap, err := readInfo(ctx, tx)
 	if err != nil {
 		return Snapshot{}, err
 	}
 
-	rules, deps, err := readRules(ctx, tx)
-	if err != nil {
+	if snap.Rules, snap.Deps, err = readRules(ctx, tx); err != nil {
 		return Snapshot{}, err
 	}
 
-	return Snapshot{Rules: rules, Deps: deps, Iteration: iteration}, nil
+	return snap, nil
 }
 
 // openBuildDB opens path read-only. Without a non-empty `-wal` it is `immutable`: llbuild holds an
@@ -208,21 +212,28 @@ type queryer interface {
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }
 
-// readIteration returns the latest build iteration counter from the `info`
-// row, or 0 when there is none.
-func readIteration(ctx context.Context, db queryer) (int64, error) {
-	row := db.QueryRowContext(ctx, "SELECT iteration FROM info ORDER BY id DESC LIMIT 1")
+// readInfo returns a Snapshot holding the `info` row's iteration and client version.
+func readInfo(ctx context.Context, db queryer) (Snapshot, error) {
+	row := db.QueryRowContext(ctx, "SELECT version, client_version, iteration FROM info ORDER BY id DESC LIMIT 1")
 
-	var iteration int64
-	switch err := row.Scan(&iteration); {
-	case errors.Is(err, sql.ErrNoRows):
-		return 0, nil
-	case err != nil:
-		return 0, fmt.Errorf("read info.iteration: %w", err)
+	var (
+		version int64
+		snap    Snapshot
+	)
+	// No row is version 0: llbuild itself recreates such a DB.
+	if err := row.Scan(&version, &snap.ClientVersion, &snap.Iteration); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return Snapshot{}, fmt.Errorf("read info: %w", err)
 	}
 
-	return iteration, nil
+	if version != buildDBSchemaVersion {
+		return Snapshot{}, fmt.Errorf("%w: version %d, client_version %d", ErrBuildDBUnsupportedSchema, version, snap.ClientVersion)
+	}
+
+	return snap, nil
 }
+
+// buildDBSchemaVersion is the llbuild schema whose dependency slots resolveDepBlob decodes; 15 and 16 added barriers.
+const buildDBSchemaVersion = 17
 
 // readRules returns (rules by key, adjacency by key).
 //
