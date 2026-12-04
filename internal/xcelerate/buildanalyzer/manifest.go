@@ -95,7 +95,7 @@ func locateManifest(derivedData string, now time.Time) (string, error) {
 			continue
 		}
 
-		// A future mtime (clock skew, an imaged disk) counts as now, so it can't outrank a real recent build.
+		// A future mtime (clock skew, an imaged disk) counts as now, so future-dated plans tie and fall to name order.
 		mtime := info.ModTime()
 		if mtime.After(now) {
 			mtime = now
