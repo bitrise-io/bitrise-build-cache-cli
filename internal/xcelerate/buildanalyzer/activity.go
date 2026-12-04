@@ -210,30 +210,30 @@ func describedCommands(manifest Manifest) []commandEntry {
 	return entries
 }
 
-// pickCommand picks a row's Command among those sharing its description:
-// never another target's, its own target's over a target-less one, and one
-// no earlier row matched over one a repeated row matches again.
+// pickCommand picks a row's Command among those sharing its description: one
+// of the row's own target, or any when the row or the Command has no target;
+// the first no earlier row matched, else the first.
 func pickCommand(cands []commandEntry, target string, matched map[string]string) (commandEntry, bool) {
-	best, bestRank := commandEntry{}, -1
+	var (
+		first commandEntry
+		found bool
+	)
+
 	for _, c := range cands {
 		if c.target != target && c.target != "" && target != "" {
 			continue
 		}
 
-		rank := 0
-		if _, done := matched[c.manifestKey]; done {
-			rank += 2
-		}
-		if c.target != target {
-			rank++
+		if _, done := matched[c.manifestKey]; !done {
+			return c, true
 		}
 
-		if bestRank < 0 || rank < bestRank {
-			best, bestRank = c, rank
+		if !found {
+			first, found = c, true
 		}
 	}
 
-	return best, bestRank >= 0
+	return first, found
 }
 
 // matchSwiftDriver attributes a swift-driver sub-event row to its target's `SwiftDriver Compilation`, preferring its own arch's.

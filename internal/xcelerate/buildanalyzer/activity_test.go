@@ -1149,6 +1149,32 @@ func TestJoinManifest_RepeatedDescriptionJoinsEachTargetsCommand(t *testing.T) {
 	assert.False(t, report.Tasks[2].Planned, "another target's command is not this row's")
 }
 
+func TestJoinManifest_ARowOrCommandWithoutATargetMatchesAnyTarget(t *testing.T) {
+	const (
+		extract   = "ExtractAppIntentsMetadata"
+		statCache = "ClangStatCache /usr/bin/clang-stat-cache /sdk /dd/sdk.sdkstatcache"
+	)
+	report := buildanalyzer.Report{
+		Tasks: []buildanalyzer.Task{
+			{Key: extract, Ran: true},
+			{Key: extract, Ran: true},
+			{Key: logKey(statCache, "App"), Ran: true},
+		},
+	}
+	manifest := buildanalyzer.Manifest{Commands: map[string]buildanalyzer.ManifestCommand{
+		targetKey(0, "App", extract):    {Tool: "shell", Description: extract},
+		targetKey(0, "Widget", extract): {Tool: "shell", Description: extract},
+		"P0:::" + statCache:             {Tool: "shell", Description: statCache},
+	}}
+
+	buildanalyzer.JoinManifest(&report, manifest)
+
+	require.Len(t, report.Tasks, 3, "every command ran, so none is appended as planned-only")
+	assert.Equal(t, targetKey(0, "App", extract), report.Tasks[0].ManifestKey)
+	assert.Equal(t, targetKey(0, "Widget", extract), report.Tasks[1].ManifestKey, "the repeated row takes the command no earlier row matched")
+	assert.Equal(t, "P0:::"+statCache, report.Tasks[2].ManifestKey)
+}
+
 func TestJoinManifest_SameTargetTwiceTakesTheNextUnmatchedCommand(t *testing.T) {
 	const desc = "SwiftDriver Compilation CasePathsMacros normal arm64 com.apple.xcode.tools.swift.compiler"
 	scope := "P0:target-CasePathsMacros-PACKAGE-TARGET:CasePathsMacros-SDKROOT:"
