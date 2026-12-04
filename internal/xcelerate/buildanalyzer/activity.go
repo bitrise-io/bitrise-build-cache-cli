@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -112,11 +113,10 @@ func JoinManifest(report *Report, manifest Manifest) {
 			continue
 		}
 
-		stripped, priority := stripPriorityPrefix(key)
 		entry := commandEntry{
-			strippedKey: stripped,
+			strippedKey: plannedTaskKey(key, cmd.Description),
 			manifestKey: key,
-			priority:    priority,
+			priority:    manifestKeyPriority(key),
 			cmd:         cmd,
 		}
 		putFirst(byDescription, normalizeMatchKey(cmd.Description), entry)
@@ -188,11 +188,10 @@ func JoinManifest(report *Report, manifest Manifest) {
 
 	for _, key := range unmatchedKeys {
 		cmd := manifest.Commands[key]
-		stripped, priority := stripPriorityPrefix(key)
 		report.Tasks = append(report.Tasks, Task{
-			Key:         stripped,
+			Key:         plannedTaskKey(key, cmd.Description),
 			ManifestKey: key,
-			Priority:    priority,
+			Priority:    manifestKeyPriority(key),
 			Tool:        cmd.Tool,
 			Target:      extractTarget(cmd.Description),
 			Planned:     true,
@@ -264,7 +263,7 @@ func deriveDependencies(manifest Manifest) []Dependency {
 			continue
 		}
 
-		stripped, _ := stripPriorityPrefix(key)
+		stripped := plannedTaskKey(key, cmd.Description)
 		for _, out := range cmd.Outputs {
 			producers[out] = append(producers[out], stripped)
 		}
@@ -278,7 +277,7 @@ func deriveDependencies(manifest Manifest) []Dependency {
 			continue
 		}
 
-		strippedConsumer, _ := stripPriorityPrefix(consumerKey)
+		strippedConsumer := plannedTaskKey(consumerKey, cmd.Description)
 		for _, in := range cmd.Inputs {
 			for _, producerKey := range producers[in] {
 				if producerKey == strippedConsumer {
@@ -363,49 +362,32 @@ func normalizeMatchKey(s string) string {
 	return out
 }
 
-// stripPriorityPrefix peels the llbuild `P<N>:<scope>:<config>:` prefix off
-// a manifest command key, returning the bare description tail plus the
-// numeric priority. The prefix encodes two fields after the priority:
+// plannedTaskKey is the description a manifest key ends in, else the whole key.
+func plannedTaskKey(key, description string) string {
+	if strings.HasSuffix(key, ":"+description) {
+		return description
+	}
+
+	return key
+}
+
+// manifestKeyRegexp reads the `P<N>:` priority off a manifest key.
 //
-//   - Top-level commands have both empty: `P0:::<desc>` — three consecutive
-//     colons after `P<N>`.
-//   - Target-scoped commands carry `target-<guid>:<config>`:
-//     `P2:target-X:Debug:<desc>` — two colons, non-empty fields in between.
-//
-// So the strip rule is uniform: drop exactly two more colon-terminated
-// fields after the priority colon. The returned priority is 0 when the
-// prefix is missing or malformed — virtual nodes like `<all>` and
-// `<target-…>` fall into that bucket, and the whole key passes through.
-func stripPriorityPrefix(key string) (string, int) {
-	if len(key) < 2 || key[0] != 'P' {
-		return key, 0
+//nolint:gochecknoglobals // compiled once, read-only
+var manifestKeyRegexp = regexp.MustCompile(`^P(\d+):`)
+
+func manifestKeyPriority(key string) int {
+	m := manifestKeyRegexp.FindStringSubmatch(key)
+	if m == nil {
+		return 0
 	}
 
-	// Scan digits after 'P'.
-	i := 1
-	for i < len(key) && key[i] >= '0' && key[i] <= '9' {
-		i++
-	}
-	if i == 1 || i >= len(key) || key[i] != ':' {
-		return key, 0
+	priority, err := strconv.Atoi(m[1])
+	if err != nil {
+		return 0
 	}
 
-	priority := 0
-	for j := 1; j < i; j++ {
-		priority = priority*10 + int(key[j]-'0')
-	}
-
-	// Walk past the two scope fields: find the next two colons.
-	rest := key[i+1:]
-	for range 2 {
-		colon := strings.IndexByte(rest, ':')
-		if colon < 0 {
-			return key, 0
-		}
-		rest = rest[colon+1:]
-	}
-
-	return rest, priority
+	return priority
 }
 
 // extractSwiftDriverCompilationTarget returns the target name encoded in a

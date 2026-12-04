@@ -741,6 +741,19 @@ func TestMostRecentActivityLog_MissingDir(t *testing.T) {
 	require.Error(t, err)
 }
 
+// nukeGUID is the 64-hex target guid real manifest keys carry.
+const nukeGUID = "3bebe025f6553e4f4763e06c2b1fbff0a44a791fbff50acbc3175a13e3689a81"
+
+// targetKey builds a target-scoped manifest key in Xcode 26's shape.
+func targetKey(priority int, target, description string) string {
+	return fmt.Sprintf("P%d:target-%s-%s-SDKROOT:macosx27.2:SDK_VARIANT:macos:Debug:%s", priority, target, nukeGUID, description)
+}
+
+// logKey builds an activity-log section signature for a target's task.
+func logKey(description, target string) string {
+	return fmt.Sprintf("%s (in target '%s' from project 'Nuke')", description, target)
+}
+
 func TestJoinManifest_MatchesByDescription_OverridesTool_FillsIO(t *testing.T) {
 	// A Task in the activity log carries the signature-form key, which is
 	// `<description> (in target '<name>' from project '<name>')`. JoinManifest
@@ -973,51 +986,41 @@ func TestJoinManifest_PopulatesArgs(t *testing.T) {
 	assert.Equal(t, []string{"/usr/bin/clang", "-Xlinker", "-no_deduplicate"}, report.Tasks[0].Args)
 }
 
-func TestJoinManifest_StripsPriorityPrefix(t *testing.T) {
+func TestJoinManifest_KeepsPriorityAndDescriptionOffTheManifestKey(t *testing.T) {
+	const (
+		ld         = "Ld /dd/Build/Products/Debug/Nuke.framework/Versions/A/Nuke normal"
+		cpResource = "CpResource /dd/Build/Products/Debug/Nuke.framework/Versions/A/Resources/PrivacyInfo.xcprivacy /src/Nuke/PrivacyInfo.xcprivacy"
+		createDir  = "CreateBuildDirectory /dd/Build/Products"
+	)
 	report := buildanalyzer.Report{
-		Tasks: []buildanalyzer.Task{{
-			Key: `Ld /Foo normal arm64 (in target 'Foo' from project 'Foo')`,
-			Ran: true,
-		}},
+		Tasks: []buildanalyzer.Task{{Key: logKey(ld, "Nuke"), Ran: true}},
 	}
 	manifest := buildanalyzer.Manifest{
 		Commands: map[string]buildanalyzer.ManifestCommand{
-			"P2:target-X:Debug:Ld /Foo normal arm64": {
-				Tool:        "linker",
-				Description: "Ld /Foo normal arm64",
-				Outputs:     []string{"/Foo"},
-			},
-			// Also an unmatched one — its planned-only Task should also
-			// carry the stripped key + priority.
-			"P0:::CreateBuildDirectory /tmp/out": {
-				Tool:        "create-build-directory",
-				Description: "CreateBuildDirectory /tmp/out",
-			},
+			targetKey(2, "Nuke", ld):         {Tool: "linker", Description: ld},
+			targetKey(0, "Nuke", cpResource): {Tool: "file-copy", Description: cpResource},
+			"P0:::" + createDir:              {Tool: "create-build-directory", Description: createDir},
 		},
 	}
 
 	buildanalyzer.JoinManifest(&report, manifest)
 
-	// Ran task: Key preserved (activity-log form), ManifestKey + Priority added.
-	ranTask := report.Tasks[0]
-	assert.Equal(t, 2, ranTask.Priority, "priority parsed off P<N>: prefix")
-	assert.Equal(t, "P2:target-X:Debug:Ld /Foo normal arm64", ranTask.ManifestKey,
-		"original manifest key preserved on the matched task")
+	require.Len(t, report.Tasks, 3)
+	ran := report.Tasks[0]
+	assert.Equal(t, logKey(ld, "Nuke"), ran.Key, "a ran Task keeps its log key")
+	assert.Equal(t, targetKey(2, "Nuke", ld), ran.ManifestKey)
+	assert.Equal(t, 2, ran.Priority)
 
-	// Planned-only task: Key is stripped, ManifestKey carries the full form.
-	var plannedOnly buildanalyzer.Task
-	for _, t := range report.Tasks {
-		if !t.Ran {
-			plannedOnly = t
-		}
+	plannedOnly := map[string]buildanalyzer.Task{}
+	for _, task := range report.Tasks[1:] {
+		assert.False(t, task.Ran)
+		plannedOnly[task.ManifestKey] = task
 	}
-	assert.Equal(t, "CreateBuildDirectory /tmp/out", plannedOnly.Key,
-		"planned-only Task.Key is the stripped form (no `P0:::` prefix)")
-	assert.Equal(t, "P0:::CreateBuildDirectory /tmp/out", plannedOnly.ManifestKey)
-	assert.Equal(t, 0, plannedOnly.Priority)
-
-	// Dependency edges — none wired for this fixture, but verify any edge
-	// that would be synthesized uses the stripped key form.
+	assert.Equal(t, cpResource, plannedOnly[targetKey(0, "Nuke", cpResource)].Key, "the SDKROOT specialization stays off the key")
+	assert.Equal(t, createDir, plannedOnly["P0:::"+createDir].Key)
+	for _, task := range plannedOnly {
+		assert.Equal(t, 0, task.Priority)
+	}
 }
 
 func TestJoinManifest_DependencyEdgesUseStrippedKeys(t *testing.T) {
