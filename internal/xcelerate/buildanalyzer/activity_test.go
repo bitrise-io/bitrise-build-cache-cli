@@ -1488,16 +1488,16 @@ func TestReadReport_RealSample(t *testing.T) {
 
 // TestReadJoinClassify_EndToEnd chains Read → JoinManifest → Classify against
 // an in-memory fixture so the whole pipeline is proven end-to-end without a real
-// DerivedData tree. The fixture pins one of each ExecutionReason bucket.
+// DerivedData tree.
 func TestReadJoinClassify_EndToEnd(t *testing.T) {
-	// Report seeded as-if ReadReport returned three ran tasks (two match the
-	// manifest, one is a cold rule with no manifest entry).
+	// Report seeded as-if ReadReport returned three ran tasks: two match the
+	// manifest, one is an activity-log-only section with no manifest command.
 	report := buildanalyzer.Report{
 		Build: buildanalyzer.BuildMeta{Title: "Build Foo"},
 		Tasks: []buildanalyzer.Task{
 			{Key: `Ld /Foo (in target 'Foo' from project 'Foo')`, Ran: true},
 			{Key: `CompileSwift Bar.swift (in target 'Foo' from project 'Foo')`, Ran: true},
-			{Key: `BogusActivityOnlySection`, Ran: true},
+			{Key: `SwiftCachingKeyQuery 1a2b (in target 'Foo' from project 'Foo')`, Ran: true},
 		},
 	}
 
@@ -1522,31 +1522,31 @@ func TestReadJoinClassify_EndToEnd(t *testing.T) {
 	snap := buildanalyzer.Snapshot{
 		Iteration: 7,
 		Rules: map[string]buildanalyzer.RuleResult{
-			// Linker ran this build.
 			"CP2:target-X:Debug:Ld /Foo": {
 				Key:       "CP2:target-X:Debug:Ld /Foo",
 				Iteration: 7,
 				Signature: []byte{0x11, 0x22},
 			},
-			// Compile was skipped — carried over from iteration 2.
 			"CP0:target-X:Debug:CompileSwift Bar.swift": {
 				Key:       "CP0:target-X:Debug:CompileSwift Bar.swift",
 				Iteration: 2,
 				Signature: []byte{0x33},
 			},
-			// CopyPNGFile is cold — no rule row (left absent on purpose).
+			// CopyPNGFile has no rule row.
 		},
 	}
 
 	require.NoError(t, buildanalyzer.Classify(t.Context(), &report, snap))
 
-	// Count by reason.
-	counts := map[buildanalyzer.ExecutionReason]int{}
+	reasons := map[string]buildanalyzer.ExecutionReason{}
 	for _, task := range report.Tasks {
-		counts[task.ExecutionReason]++
+		reasons[task.Key] = task.ExecutionReason
 	}
 
-	assert.Equal(t, 1, counts[buildanalyzer.ReasonRanThisBuild], "Ld /Foo ran this build")
-	assert.Equal(t, 1, counts[buildanalyzer.ReasonSkippedUpToDate], "CompileSwift was reused")
-	assert.Equal(t, 2, counts[buildanalyzer.ReasonCold], "CopyPNGFile + BogusActivityOnlySection are cold")
+	assert.Equal(t, map[string]buildanalyzer.ExecutionReason{
+		`Ld /Foo (in target 'Foo' from project 'Foo')`:                   buildanalyzer.ReasonRanThisBuild,
+		`CompileSwift Bar.swift (in target 'Foo' from project 'Foo')`:    buildanalyzer.ReasonSkippedUpToDate,
+		`SwiftCachingKeyQuery 1a2b (in target 'Foo' from project 'Foo')`: "",
+		`CopyPNGFile Icon.png`: buildanalyzer.ReasonCold,
+	}, reasons)
 }

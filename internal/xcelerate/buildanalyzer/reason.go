@@ -13,8 +13,7 @@ import (
 type ExecutionReason string
 
 const (
-	// ReasonCold — no rule_results row for this task in the current build.db.
-	// Either the task is brand new or the DB has been wiped (clean build).
+	// ReasonCold — the task's command has no build.db row: llbuild never finished it in this DerivedData.
 	ReasonCold ExecutionReason = "cold"
 	// ReasonRanThisBuild — the task's rule row carries the current build's
 	// iteration counter AND the activity log confirmed the command actually
@@ -31,21 +30,14 @@ const (
 	// iteration, meaning llbuild reused the prior result. These are the
 	// "incremental skipped" tasks that make warm builds fast.
 	ReasonSkippedUpToDate ExecutionReason = "skipped-up-to-date"
-	// ReasonUnclassified — defensive fall-through when neither the iteration
-	// comparison nor the time windowing lands cleanly. A non-zero count on a
-	// real build points at a matching-key gap to chase.
+	// ReasonUnclassified — the row's iteration fits no other bucket: zero, or newer than the snapshot's.
 	ReasonUnclassified ExecutionReason = "unclassified"
 )
 
-// Classify walks every Task on report and sets ExecutionReason + Iteration +
-// Signature from the Snapshot. Lookup is three-tiered, mirroring the match
-// order the manifest join uses:
-//
-//  1. snap.Rules["C" + task.ManifestKey]  — the llbuild Command rule-kind
-//     prefix the build.db wraps around manifest keys.
-//  2. snap.Rules[task.ManifestKey]        — in case the prefix was not applied
-//     (tests, older schema).
-//  3. snap.Rules[task.Key]                — activity-log-only fallback.
+// Classify sets ExecutionReason + Iteration + Signature on every Task that has
+// a ManifestKey, from its Command rule `snap.Rules["C" + task.ManifestKey]`.
+// Tasks without one (compilation-cache queries, build-service setup, …) have
+// no manifest command to look up and keep an empty ExecutionReason.
 //
 // Classification compares rule.Iteration against snap.Iteration:
 //   - no row                                        → ReasonCold
@@ -72,6 +64,9 @@ func Classify(ctx context.Context, report *Report, snap Snapshot) error {
 		}
 
 		task := &tasks[i]
+		if task.ManifestKey == "" {
+			continue
+		}
 
 		rule, found := lookupRule(snap.Rules, task)
 		if !found {
@@ -93,31 +88,11 @@ func Classify(ctx context.Context, report *Report, snap Snapshot) error {
 	return nil
 }
 
-// lookupRule walks the three key-shape attempts described in Classify's
-// docstring. The build.db wraps Command manifest keys with a `C` prefix and
-// Node (file) keys with `N` — tasks always map to Command rules, so we try the
-// `C`-prefixed form first before falling back to raw keys for test fixtures
-// and activity-log-only rows.
+// lookupRule finds the task's Command rule: build.db keys a command as `C` + its manifest key.
 func lookupRule(rules map[string]RuleResult, task *Task) (RuleResult, bool) {
-	if task.ManifestKey != "" {
-		if rule, ok := rules["C"+task.ManifestKey]; ok {
-			return rule, true
-		}
-		if rule, ok := rules[task.ManifestKey]; ok {
-			return rule, true
-		}
-	}
+	rule, ok := rules["C"+task.ManifestKey]
 
-	if task.Key != "" {
-		if rule, ok := rules["C"+task.Key]; ok {
-			return rule, true
-		}
-		if rule, ok := rules[task.Key]; ok {
-			return rule, true
-		}
-	}
-
-	return RuleResult{}, false
+	return rule, ok
 }
 
 // reasonForRule folds the iteration comparison into the six buckets. The

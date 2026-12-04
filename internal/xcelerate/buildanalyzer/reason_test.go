@@ -9,7 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestClassify_FourBuckets covers every branch of reasonForRule in one table.
+// TestClassify_FourBuckets covers every branch of reasonForRule.
 // Each case pins a Task against a Snapshot with a known iteration and asserts
 // the ExecutionReason + Iteration + Signature derivation.
 func TestClassify_FourBuckets(t *testing.T) {
@@ -114,26 +114,35 @@ func itoaForTest(i int) string {
 	return string(buf[pos:])
 }
 
-// TestClassify_FallbackLookup ensures the three-tiered lookup (C+ManifestKey
-// → ManifestKey → Key) gives the same match whichever path hits first.
-func TestClassify_FallbackLookup(t *testing.T) {
-	rule := RuleResult{Key: "X", Iteration: 5, Signature: []byte{0xFF}}
+// TestClassify_OnlyTheCommandRuleMatches: a task is classified only through
+// its `C` + ManifestKey rule — never by its Key, never without a ManifestKey.
+func TestClassify_OnlyTheCommandRuleMatches(t *testing.T) {
 	snap := Snapshot{
 		Iteration: 5,
 		Rules: map[string]RuleResult{
-			"X": rule,
+			"CP0:::Ld X":  {Key: "CP0:::Ld X", Iteration: 5, Signature: []byte{0xFF}},
+			"P0:::Ld Y":   {Key: "P0:::Ld Y", Iteration: 5},
+			"CSetupCache": {Key: "CSetupCache", Iteration: 5},
+			"SetupCache":  {Key: "SetupCache", Iteration: 5},
 		},
 	}
 
 	report := &Report{
 		Tasks: []Task{
-			{Key: "X", ManifestKey: "X", Ran: true},
+			{Key: "Ld X", ManifestKey: "P0:::Ld X", Ran: true},
+			{Key: "Ld Y", ManifestKey: "P0:::Ld Y", Ran: true},
+			{Key: "SetupCache", Ran: true},
 		},
 	}
 
 	require.NoError(t, Classify(t.Context(), report, snap))
-	require.Equal(t, ReasonRanThisBuild, report.Tasks[0].ExecutionReason)
-	require.Equal(t, "ff", report.Tasks[0].Signature)
+
+	assert.Equal(t, ReasonRanThisBuild, report.Tasks[0].ExecutionReason)
+	assert.Equal(t, "ff", report.Tasks[0].Signature)
+	assert.Equal(t, ReasonCold, report.Tasks[1].ExecutionReason, "an unprefixed key is not a command rule")
+	assert.Empty(t, report.Tasks[2].ExecutionReason, "no ManifestKey, no llbuild command to classify")
+	assert.Zero(t, report.Tasks[2].Iteration)
+	assert.Empty(t, report.Tasks[2].Signature)
 }
 
 // TestClassify_ReEvaluatedCached_WhenRanIsFalse pins the new six-bucket

@@ -47,7 +47,8 @@ type Task struct {
 	// included; Dependency edges reference Key, not this.
 	ManifestKey string `json:"manifestKey,omitempty"`
 
-	// ExecutionReason is populated by Classify from the build.db join; empty when no build.db was read.
+	// ExecutionReason is populated by Classify from the build.db join; empty when no build.db was read
+	// or the task has no ManifestKey.
 	ExecutionReason ExecutionReason `json:"executionReason,omitempty"`
 	// Iteration is the llbuild build-counter the rule row carries — equal to
 	// the snapshot's current iteration when the task ran this build, lower
