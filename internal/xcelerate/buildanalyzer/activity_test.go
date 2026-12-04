@@ -994,6 +994,23 @@ func TestJoinManifest_AttachesSwiftSubEventsToTheirArchsDriver(t *testing.T) {
 	assert.Contains(t, report.Tasks[1].ManifestKey, "normal x86_64")
 }
 
+func TestJoinManifest_ASwiftSubEventOfAnArchWithNoDriverStaysUnmatched(t *testing.T) {
+	const desc = "SwiftDriver Compilation App normal arm64 com.apple.xcode.tools.swift.compiler"
+	report := buildanalyzer.Report{
+		Tasks: []buildanalyzer.Task{{Key: logKey(`SwiftCompile normal x86_64 /tmp/App.swift`, "App"), Ran: true}},
+	}
+	manifest := buildanalyzer.Manifest{Commands: map[string]buildanalyzer.ManifestCommand{
+		targetKey(0, "App", desc): {Tool: "swift-driver-compilation", Description: desc},
+	}}
+
+	buildanalyzer.JoinManifest(&report, manifest)
+
+	assert.False(t, report.Tasks[0].Planned)
+	assert.Empty(t, report.Tasks[0].ManifestKey)
+	require.Len(t, report.Tasks, 2, "the arm64 driver stays planned-only")
+	assert.Equal(t, targetKey(0, "App", desc), report.Tasks[1].ManifestKey)
+}
+
 func TestJoinManifest_AttachesSwiftSubEventsOfASpacedTargetName(t *testing.T) {
 	const (
 		target = "Notification Service Extension"

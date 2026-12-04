@@ -97,8 +97,8 @@ func JoinManifest(report *Report, manifest Manifest) {
 	entries := describedCommands(manifest)
 
 	byDescription := make(map[string][]commandEntry, len(entries))
-	// Keyed by target and by target + variant/arch: swift sub-event rows have
-	// no command of their own and attach to their target's driver command.
+	// Keyed by target + variant/arch: swift sub-event rows have no command of
+	// their own and attach to their target's driver command.
 	swiftDriverCompilations := make(map[string]commandEntry)
 
 	for _, entry := range entries {
@@ -107,10 +107,9 @@ func JoinManifest(report *Report, manifest Manifest) {
 
 		if target, variantArch := splitSwiftDriverCompilation(entry.cmd.Description); target != "" {
 			// entries is sorted, so a collision keeps the lowest key every run.
-			for _, k := range []string{target, target + " " + variantArch} {
-				if _, taken := swiftDriverCompilations[k]; !taken {
-					swiftDriverCompilations[k] = entry
-				}
+			k := target + " " + variantArch
+			if _, taken := swiftDriverCompilations[k]; !taken {
+				swiftDriverCompilations[k] = entry
 			}
 		}
 	}
@@ -227,7 +226,7 @@ func pickCommand(cands []commandEntry, target string, matched map[string]string)
 	return commandEntry{}, false
 }
 
-// matchSwiftDriver attributes a swift-driver sub-event row to its target's `SwiftDriver Compilation`, preferring its own arch's.
+// matchSwiftDriver attributes a swift-driver sub-event row to its target's `SwiftDriver Compilation` for its arch.
 func matchSwiftDriver(taskKey string, swiftDrivers map[string]commandEntry) (commandEntry, bool) {
 	target := extractSwiftSubEventTarget(taskKey)
 	if target == "" {
@@ -235,11 +234,7 @@ func matchSwiftDriver(taskKey string, swiftDrivers map[string]commandEntry) (com
 	}
 
 	_, rest, _ := strings.Cut(taskKey, " ")
-	if entry, found := swiftDrivers[target+" "+swiftVariantArch(rest)]; found {
-		return entry, true
-	}
-
-	entry, found := swiftDrivers[target]
+	entry, found := swiftDrivers[target+" "+swiftVariantArch(rest)]
 
 	return entry, found
 }
