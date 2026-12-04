@@ -130,9 +130,12 @@ observed on Xcode 26.x:
   `"C" + Task.ManifestKey`; a Task without one gets no reason.
 - `rule_results (key_id, value BLOB, signature INTEGER, built_at INTEGER,
   computed_at INTEGER, start REAL, end REAL, dependencies BLOB)`.
-  - `built_at` is **an iteration counter, not a timestamp**: it equals
-    `info.iteration` on the build that last ran the rule and stays at an
-    older value for rules carried over unchanged.
+  - `built_at` is **an iteration counter, not a timestamp**: the
+    iteration the rule last ran. llbuild writes a row only when it runs
+    the task, so a reused rule keeps an older value.
+  - `computed_at` is the iteration the rule's value last changed. llbuild
+    reruns a rule when an input's `computed_at` is past the rule's
+    `built_at`.
   - `start` / `end` are seconds on a clock that is not CoreFoundation
     absolute time, so they order rules within one build but can't be
     compared with the activity log's wall-clock.
@@ -142,8 +145,13 @@ observed on Xcode 26.x:
     `key_id<<2 | singleUse<<1 | orderOnly` (llbuild's `SQLiteBuildDB.cpp`).
     The reader keeps each untagged dependency once: llbuild never reruns a
     rule for an order-only or single-use input.
-- `info (id, version, client_version, iteration)` — one row carrying the
-  current build's iteration counter, which drives the classifier.
+- `info (id, version, client_version, iteration)` — llbuild's row has
+  id 0. `iteration` drives the classifier; llbuild commits it, from 1, in
+  the same transaction as the build's rows. The reader refuses any
+  `version` but 17, the dependency-slot layout it decodes, and a DB with
+  no info table or row (`ErrBuildDBUnsupportedSchema`). `client_version`
+  is llbuild's key and value encoding version (9 on every DB seen),
+  recorded but not checked.
 
 Telling `new-task` from a changed signature needs the build.db as it was
 before the build: the pre-build capture above.
@@ -243,7 +251,9 @@ JSON in an envelope:
         "outputs": ["Foo.app/Foo"],
         "priority": 2,
         "manifestKey": "P2:target-Foo-<guid>-SDKROOT:macosx27.2:SDK_VARIANT:macos:Debug:Ld /Foo.app/Foo normal",
-        "executionReason": "ran-this-build"
+        "executionReason": "ran-this-build",
+        "iteration": 7,
+        "signature": "9fc2e71583cbe7be"
       }
     ],
     "dependencies": [{ "from": "…", "to": "…" }]
@@ -275,22 +285,25 @@ analyzed either.
 ## Execution reasons — how we classify
 
 S4 classifies each task with a `ManifestKey` from its Command rule in the
-current build.db:
+build.db the log's own build left, read before a later build changes it:
 
 | Condition | Reason |
 |---|---|
 | No `rule_results` row for the task's `C`-prefixed manifest key | `cold` |
 | Rule's `built_at` == `info.iteration` AND the activity log has a section (`Ran == true`) | `ran-this-build` |
-| Rule's `built_at` == `info.iteration` AND no log section joined the task | `re-evaluated-cached` |
+| Rule's `built_at` == `info.iteration` AND no log section joined the task | `ran-unlogged` |
 | Rule's `built_at` == `info.iteration` AND the activity log has a section AND a prior copy has no rule for this key; overrides `ran-this-build` (S6) | `new-task` |
 | 0 < Rule's `built_at` < `info.iteration` AND no log section | `skipped-up-to-date` |
-| Anything else: `built_at` > `info.iteration` or zero, or older with a section | `unclassified` |
+| Anything else: `info.iteration` or `built_at` zero, `built_at` > `info.iteration`, or older with a section | `unclassified` |
 
-`re-evaluated-cached` means the rule ran this build (its `built_at` is the
-current iteration) but no log section joined the task; it is not a cache
-hit. It splits the rules llbuild ran into those a log section confirms and
-the rest, which matters on warm builds: on IceCubes 50 rules carry the
-current iteration but only 13 have a log section.
+`ran-unlogged` is a task llbuild ran this build that no activity-log
+section joined: Xcode logs no section for some tasks
+(`CompileAssetCatalogVariant unthinned`, `LinkAssetCatalogSignature` on
+Kickstarter), or the join missed. llbuild persists no re-evaluation, so a
+row at the current iteration always means the task ran.
+
+A matched row under `info.iteration` 0 is `unclassified`: llbuild commits
+a build's rows with its iteration, which starts at 1.
 
 **Signature-change detection (S6):** orthogonal to the bucket. With a
 prior copy, a matched task whose prior rule carries a different Value BLOB
