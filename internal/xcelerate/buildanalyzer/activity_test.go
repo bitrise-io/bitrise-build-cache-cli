@@ -1486,67 +1486,49 @@ func TestReadReport_RealSample(t *testing.T) {
 	}
 }
 
-// TestReadJoinClassify_EndToEnd chains Read → JoinManifest → Classify against
-// an in-memory fixture so the whole pipeline is proven end-to-end without a real
-// DerivedData tree.
-func TestReadJoinClassify_EndToEnd(t *testing.T) {
-	// Report seeded as-if ReadReport returned two ran tasks: one matches the
-	// manifest, one is an activity-log-only section with no manifest command.
+func TestJoinClassify_EndToEnd(t *testing.T) {
+	const (
+		ld      = "Ld /Foo"
+		compile = "CompileSwift Bar.swift"
+		pngKey  = "P0:::CopyPNGFile Icon.png"
+	)
+	ldKey, compileKey := targetKey(2, "Foo", ld), targetKey(0, "Foo", compile)
+	cachingQuery := logKey("SwiftCachingKeyQuery 1a2b", "Foo")
+	// A ran row that joins its command, and one with no manifest command.
 	report := buildanalyzer.Report{
 		Build: buildanalyzer.BuildMeta{Title: "Build Foo"},
 		Tasks: []buildanalyzer.Task{
-			{Key: `Ld /Foo (in target 'Foo' from project 'Foo')`, Ran: true},
-			{Key: `SwiftCachingKeyQuery 1a2b (in target 'Foo' from project 'Foo')`, Ran: true},
+			{Key: logKey(ld, "Foo"), Ran: true},
+			{Key: cachingQuery, Ran: true},
 		},
 	}
-
-	manifest := buildanalyzer.Manifest{
-		Commands: map[string]buildanalyzer.ManifestCommand{
-			"P2:target-X:Debug:Ld /Foo": {
-				Tool: "linker", Description: "Ld /Foo", Outputs: []string{"/Foo"},
-			},
-			// Planned commands that didn't run this build — they become
-			// Planned=true, Ran=false after JoinManifest.
-			"P0:target-X:Debug:CompileSwift Bar.swift": {
-				Tool: "swift-driver-compilation", Description: "CompileSwift Bar.swift",
-			},
-			"P0:::CopyPNGFile Icon.png": {
-				Tool: "shell", Description: "CopyPNGFile Icon.png",
-			},
-		},
-	}
-
+	manifest := buildanalyzer.Manifest{Commands: map[string]buildanalyzer.ManifestCommand{
+		ldKey:      {Tool: "linker", Description: ld, Outputs: []string{"/Foo"}},
+		compileKey: {Tool: "swift-driver-compilation", Description: compile},
+		pngKey:     {Tool: "shell", Description: "CopyPNGFile Icon.png"},
+	}}
 	buildanalyzer.JoinManifest(&report, manifest)
-
-	snap := buildanalyzer.Snapshot{
-		Iteration: 7,
-		Rules: map[string]buildanalyzer.RuleResult{
-			"CP2:target-X:Debug:Ld /Foo": {
-				Key:       "CP2:target-X:Debug:Ld /Foo",
-				Iteration: 7,
-				Signature: []byte{0x11, 0x22},
-			},
-			"CP0:target-X:Debug:CompileSwift Bar.swift": {
-				Key:       "CP0:target-X:Debug:CompileSwift Bar.swift",
-				Iteration: 2,
-				Signature: []byte{0x33},
-			},
-			// CopyPNGFile has no rule row.
-		},
-	}
+	// CopyPNGFile has no rule row.
+	snap := buildanalyzer.Snapshot{Iteration: 7, Rules: map[string]buildanalyzer.RuleResult{
+		"C" + ldKey:      {Key: "C" + ldKey, Iteration: 7, Signature: []byte{0x11, 0x22}},
+		"C" + compileKey: {Key: "C" + compileKey, Iteration: 2, Signature: []byte{0x33}},
+	}}
 
 	require.NoError(t, buildanalyzer.Classify(t.Context(), &report, snap))
 
 	reasons := map[string]buildanalyzer.ExecutionReason{}
 	for _, task := range report.Tasks {
-		reasons[task.Key] = task.ExecutionReason
+		key := task.ManifestKey
+		if key == "" {
+			key = task.Key
+		}
+		reasons[key] = task.ExecutionReason
 	}
-
 	assert.Equal(t, map[string]buildanalyzer.ExecutionReason{
-		`Ld /Foo (in target 'Foo' from project 'Foo')`:                   buildanalyzer.ReasonRanThisBuild,
-		`CompileSwift Bar.swift`:                                         buildanalyzer.ReasonSkippedUpToDate,
-		`SwiftCachingKeyQuery 1a2b (in target 'Foo' from project 'Foo')`: "",
-		`CopyPNGFile Icon.png`:                                           buildanalyzer.ReasonCold,
+		ldKey:        buildanalyzer.ReasonRanThisBuild,
+		compileKey:   buildanalyzer.ReasonSkippedUpToDate,
+		pngKey:       buildanalyzer.ReasonCold,
+		cachingQuery: "",
 	}, reasons)
 }
 
@@ -1577,15 +1559,16 @@ func TestJoinClassify_ARowTakesItsOwnTargetsRule(t *testing.T) {
 }
 
 func TestJoinClassify_SwiftSubEventsCarryTheirDriversRule(t *testing.T) {
-	const driver = "P0:target-X:Debug:SwiftDriver Compilation App normal arm64 com.apple.xcode.tools.swift.compiler"
+	const desc = "SwiftDriver Compilation App normal arm64 com.apple.xcode.tools.swift.compiler"
+	driver := targetKey(0, "App", desc)
 	report := buildanalyzer.Report{
 		Tasks: []buildanalyzer.Task{
-			{Key: `SwiftCompile normal arm64 Compiling\ A.swift /tmp/A.swift (in target 'App' from project 'App')`, Ran: true},
-			{Key: `SwiftCompile normal arm64 Compiling\ B.swift /tmp/B.swift (in target 'App' from project 'App')`, Ran: true},
+			{Key: logKey(`SwiftCompile normal arm64 Compiling\ A.swift /tmp/A.swift`, "App"), Ran: true},
+			{Key: logKey(`SwiftCompile normal arm64 Compiling\ B.swift /tmp/B.swift`, "App"), Ran: true},
 		},
 	}
 	manifest := buildanalyzer.Manifest{Commands: map[string]buildanalyzer.ManifestCommand{
-		driver: {Tool: "swift-driver-compilation", Description: "SwiftDriver Compilation App normal arm64 com.apple.xcode.tools.swift.compiler"},
+		driver: {Tool: "swift-driver-compilation", Description: desc},
 	}}
 	buildanalyzer.JoinManifest(&report, manifest)
 	snap := buildanalyzer.Snapshot{Iteration: 4, Rules: map[string]buildanalyzer.RuleResult{
