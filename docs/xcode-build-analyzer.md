@@ -255,11 +255,11 @@ A planned-only task (`planned` without `ran`) has no `startedAt` or
 `duration`. Its key is its description followed by ` (in target '<name>')`
 when it has a target, or its full manifest key when another task's key
 would be the same (one target built for several SDKs, same-named targets of
-two projects, a package's product and target of one name). Ran tasks of
-different commands that share a signature, as a target built for two SDKs
-logs, take their manifest keys the same way. Dependency edges name tasks by
-these keys. S7 adds `build.derivedDataPath` and the prior
-status before S9 freezes the v1 shape in a golden file.
+two projects, a package's product and target of one name). A ran task
+holding its command's file lists takes its manifest key the same way when
+another row shares its signature, as a target built for two SDKs logs.
+Dependency edges name tasks by these keys. S7 adds `build.derivedDataPath`
+and the prior status before S9 freezes the v1 shape in a golden file.
 
 **Redaction.** Before upload, every task's `args` and `errors` lose:
 the value of a `KEY=VALUE` pair whose key names a secret (`TOKEN`,

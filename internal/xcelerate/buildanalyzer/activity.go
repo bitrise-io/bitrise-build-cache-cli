@@ -164,8 +164,8 @@ func JoinManifest(report *Report, manifest Manifest) {
 	taskKeys := make(map[string]string, len(entries))
 	rowKey := func(entry commandEntry) string { return report.Tasks[rows[entry.manifestKey]].Key }
 
-	// A row with no Command is no edge's end, so it may share a ran row's key.
-	for i, key := range uniqueTaskKeys(ran, rowKey, nil) {
+	// Rows representing no Command keep their keys, so an edge's end must avoid them too.
+	for i, key := range uniqueTaskKeys(ran, rowKey, nonRepresentingRows(report.Tasks, rows)) {
 		taskKeys[ran[i].manifestKey] = key
 		report.Tasks[rows[ran[i].manifestKey]].Key = key
 	}
@@ -393,6 +393,23 @@ func uniqueTaskKeys(entries []commandEntry, name func(commandEntry) string, take
 	}
 
 	return keys
+}
+
+// nonRepresentingRows returns the tasks that represent no Command in rows.
+func nonRepresentingRows(tasks []Task, rows map[string]int) []Task {
+	represents := make([]bool, len(tasks))
+	for _, i := range rows {
+		represents[i] = true
+	}
+
+	var others []Task
+	for i, task := range tasks {
+		if !represents[i] {
+			others = append(others, task)
+		}
+	}
+
+	return others
 }
 
 func plannedTaskKey(entry commandEntry) string {

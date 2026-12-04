@@ -10,9 +10,8 @@ type Task struct {
 	// Key is the section signature, e.g.
 	// `Ld /path/Foo.app/Foo normal (in target 'Foo' from project 'Foo')`;
 	// on a planned-only Task, its Command's description, followed by
-	// ` (in target 'Foo')` when it has one. It is the full manifest key where
-	// another row has that key too, which for a ran Task means another
-	// Command's row.
+	// ` (in target 'Foo')` when it has one. A Task holding its Command's file
+	// lists takes the full manifest key where another row has that key too.
 	Key string `json:"key"`
 	// Target is the name in the signature's `in target 'X'` clause, or in the
 	// manifest key on a planned-only Task; empty when there is none

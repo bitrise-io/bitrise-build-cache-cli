@@ -1354,15 +1354,25 @@ func TestJoinManifest_ARowWhoseCommandsAreAllTakenStaysUnmatched(t *testing.T) {
 	const desc = "ExtractAppIntentsMetadata"
 	row := buildanalyzer.Task{Key: logKey(desc, "Nuke"), Ran: true}
 	report := buildanalyzer.Report{Tasks: []buildanalyzer.Task{row, row}}
+	producer := targetKey(0, "Nuke", desc)
 	manifest := buildanalyzer.Manifest{Commands: map[string]buildanalyzer.ManifestCommand{
-		targetKey(0, "Nuke", desc): {Tool: "shell", Description: desc, Args: []string{"appintentsmetadataprocessor"}, Outputs: []string{"/dd/Nuke.appintents"}},
+		producer:                  {Tool: "shell", Description: desc, Args: []string{"appintentsmetadataprocessor"}, Outputs: []string{"/dd/Nuke.appintents"}},
+		targetKey(0, "App", desc): {Tool: "shell", Description: desc, Args: []string{"appintentsmetadataprocessor"}, Inputs: []string{"/dd/Nuke.appintents"}},
 	}}
 
 	buildanalyzer.JoinManifest(&report, manifest)
 
-	require.Len(t, report.Tasks, 2, "the command ran, so it is not appended as planned-only")
-	assert.Equal(t, targetKey(0, "Nuke", desc), report.Tasks[0].ManifestKey)
-	assert.Equal(t, row, report.Tasks[1], "a command joins one row only")
+	require.Len(t, report.Tasks, 3, "only the other target's command is appended as planned-only")
+	assert.Equal(t, producer, report.Tasks[0].ManifestKey)
+	assert.Equal(t, producer, report.Tasks[0].Key, "the command's row shares its signature with the unmatched row, so it takes its manifest key")
+	assert.Equal(t, row, report.Tasks[1], "a command joins one row only, and the unmatched row keeps its signature")
+	require.Equal(t, []buildanalyzer.Dependency{{From: producer, To: plannedKey(desc, "App")}}, report.Dependencies)
+
+	tasksByKey := map[string]int{}
+	for _, task := range report.Tasks {
+		tasksByKey[task.Key]++
+	}
+	assert.Equal(t, 1, tasksByKey[report.Dependencies[0].From], "the edge's source names one task")
 }
 
 func TestJoinManifest_PlannedOnlyKeyFallsBackToTheManifestKeyOnACollision(t *testing.T) {
