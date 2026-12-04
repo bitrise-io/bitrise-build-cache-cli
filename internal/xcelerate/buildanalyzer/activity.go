@@ -89,21 +89,16 @@ func MostRecentActivityLog(derivedData string) (string, error) {
 //     join: when Command A outputs file F and Command B inputs F, emit an
 //     edge between the Task.Keys that represent A and B in the report.
 //
-// Commands with no description are orchestration artifacts (phony,
-// stale-file-removal, create-build-directory …) that never produce an
-// activity-log section; they're skipped, so the edges are direct file
-// dependencies between described Commands, not the full build ordering,
-// which also runs through description-less Gate nodes.
+// Commands with no description (phony, Gate included, and
+// stale-file-removal) are skipped, so the edges are direct file dependencies
+// between described Commands, not the full build ordering, which also runs
+// through description-less Gate nodes.
 func JoinManifest(report *Report, manifest Manifest) {
 	entries := describedCommands(manifest)
 
 	byDescription := make(map[string][]commandEntry, len(entries))
-	// swiftDriverCompilations: target name -> entry for the top-level
-	// `SwiftDriver Compilation <target> normal <arch>` command. Activity-log
-	// sub-events emitted by the swift driver (SwiftCompile per-file,
-	// SwiftEmitModule, SwiftDriverJobDiscovery) have no separate manifest
-	// entry but belong to this parent — we attribute them so the TOP-N
-	// slowest list isn't dominated by unjoined "ran but not planned" rows.
+	// Keyed by target and by target + variant/arch: swift sub-event rows have
+	// no command of their own and attach to their target's driver command.
 	swiftDriverCompilations := make(map[string]commandEntry)
 
 	for _, entry := range entries {
@@ -190,6 +185,8 @@ func JoinManifest(report *Report, manifest Manifest) {
 	report.Dependencies = deriveDependencies(entries, taskKeys)
 }
 
+// Private — manifest join
+
 // describedCommands lists the Commands that carry a description, sorted by
 // key since map order would shuffle the planned-only Tasks between runs.
 func describedCommands(manifest Manifest) []commandEntry {
@@ -266,8 +263,7 @@ func swiftVariantArch(s string) string {
 	return fields[0] + " " + fields[1]
 }
 
-// commandEntry mirrors JoinManifest's inner type; exported at package scope
-// so the helpers can take it as a parameter.
+// commandEntry is a described Command with what its manifest key encodes.
 type commandEntry struct {
 	manifestKey string
 	target      string
@@ -314,13 +310,9 @@ func deriveDependencies(entries []commandEntry, taskKeys map[string]string) []De
 	return deps
 }
 
-// stripInTargetSuffix peels off ` (in target 'X' from project 'Y')` and any
-// trailing whitespace. Activity-log signatures always carry the target
-// clause; manifest descriptions never do, so the stripped form is the lowest
-// common denominator for description matching.
+// stripInTargetSuffix peels off the ` (in target 'X' from project 'Y')`
+// clause log signatures add and manifest descriptions lack.
 func stripInTargetSuffix(key string) string {
-	// Strip the trailing (in target '…' from project '…') clause — one
-	// predictable suffix, cheaper to find by substring than regex.
 	if idx := strings.Index(key, " (in target '"); idx > 0 {
 		key = key[:idx]
 	}
@@ -409,13 +401,9 @@ func splitSwiftDriverCompilation(description string) (string, string) {
 	return rest[:cut], swiftVariantArch(rest[cut+1:])
 }
 
-// extractSwiftSubEventTarget returns the target name encoded in an
-// activity-log task key for a swift-driver sub-event (SwiftCompile,
-// SwiftEmitModule, SwiftDriverJobDiscovery). These rows have no separate
-// manifest entry — the swift driver emits them internally — so the join
-// attributes them to the parent `SwiftDriver Compilation <target> ...`
-// command via the target name lifted from the `in target '…'` suffix.
-// Empty when the key is not a swift sub-event or omits the suffix.
+// extractSwiftSubEventTarget returns the `in target '…'` name of a
+// swift-driver sub-event row (SwiftCompile, SwiftEmitModule,
+// SwiftDriverJobDiscovery); empty for any other row.
 func extractSwiftSubEventTarget(taskKey string) string {
 	switch {
 	case strings.HasPrefix(taskKey, "SwiftCompile "),

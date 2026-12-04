@@ -20,14 +20,13 @@ import (
 // `manifest.json`, not `manifest-*.xcbuild`. The structural shape under
 // `commands` still matches llbuild's model — each entry carries tool, inputs,
 // outputs, description, args, signature — but only shell/linker/compiler
-// commands populate every field. Orchestration commands (phony,
-// stale-file-removal, create-build-directory, phony aggregation nodes under
-// `<target-…>` keys) carry a bare `{tool, inputs?, outputs?}` subset.
+// commands populate every field. Orchestration commands (phony, Gate nodes
+// included, and stale-file-removal) carry a bare `{tool, inputs?, outputs?}`
+// subset.
 type Manifest struct {
-	// Commands is keyed by the stable llbuild command name — a string that
-	// typically begins with a priority prefix (`P0:::`, `P2:target-<guid>:Debug:`)
-	// followed by the same text llbuild emits in `description`. The map value
-	// carries the planned-task payload.
+	// Commands is keyed by the llbuild command name,
+	// `P<priority>:<configured target>:<configuration>:` then, on a described
+	// command, its description.
 	Commands map[string]ManifestCommand `json:"commands"`
 }
 

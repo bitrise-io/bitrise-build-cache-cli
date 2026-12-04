@@ -152,8 +152,8 @@ Top-level shape:
 ```
 
 - `commands` is a map keyed by llbuild's internal command name (usually a
-  priority prefix `P0:::` / `P2:target-<guid>:Debug:` followed by the same
-  text that lives in `description`).
+  priority prefix `P0:::` / `P2:target-<name>-<guid>-…:Debug:` followed by
+  the same text that lives in `description`).
 - `tool` is llbuild's internal label: `swift-driver-compilation`, `linker`,
   `shell`, `file-copy`, `phony`, `auxiliary-file`, `create-build-directory`,
   `stale-file-removal`, `embed-swift-stdlib`, etc. v1's JoinManifest uses
@@ -164,11 +164,10 @@ Top-level shape:
   the design doc's "signature preferred" is backward in practice: only a
   handful of `shell` commands (ClangStatCache, …) carry a `signature`, a
   32-hex hash that equals no activity-log section signature.
-- Orchestration commands (`phony`, `stale-file-removal`,
-  `create-build-directory`, target-dependency aggregation nodes) carry a
-  bare `{tool, inputs?, outputs?}` subset with no description. v1 skips
-  them, so its dependency edges are direct file edges between described
-  tasks.
+- Orchestration commands (`phony`, Gate aggregation nodes included, and
+  `stale-file-removal`) carry a bare `{tool, inputs?, outputs?}` subset
+  with no description. v1 skips them, so its dependency edges are direct
+  file edges between described tasks.
 
 The manifest is the authoritative "what Xcode planned to do" input.
 

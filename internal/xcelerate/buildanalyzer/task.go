@@ -8,7 +8,8 @@ import "time"
 // manifest-sourced Planned/Ran/Inputs/Outputs when a manifest join succeeds.
 type Task struct {
 	// Key is the section signature, e.g.
-	// `Ld /path/Foo.app/Foo normal (in target 'Foo' from project 'Foo')`.
+	// `Ld /path/Foo.app/Foo normal (in target 'Foo' from project 'Foo')`;
+	// on a planned-only Task, its Command's description.
 	Key string `json:"key"`
 	// Target is a best-effort extraction of the target name from the section
 	// signature; empty when the signature doesn't include a `in target 'X'`
@@ -24,13 +25,12 @@ type Task struct {
 	Duration  time.Duration `json:"duration"`
 	Errors    []string      `json:"errors,omitempty"`
 
-	// Planned is true when JoinManifest found a Command matching this Task's
-	// Key.
+	// Planned is true when JoinManifest matched this Task to a Command: by
+	// description and target, or, for a swift-driver sub-event row, to its
+	// target's `SwiftDriver Compilation`.
 	Planned bool `json:"planned,omitempty"`
-	// Ran is true when the Task appears in the activity log — i.e. every Task
-	// in Report.Tasks starts with Ran=true. The field exists so the renderer
-	// sees Planned-only Commands (synthesized Tasks with Ran=false) through
-	// the same code path.
+	// Ran is true when the Task appears in the activity log; the planned-only
+	// Tasks JoinManifest appends carry Ran=false.
 	Ran bool `json:"ran,omitempty"`
 	// Inputs / Outputs are llbuild-declared file paths from the matched
 	// Command. Empty when no manifest match is available.
@@ -43,9 +43,8 @@ type Task struct {
 	// so most joined Tasks come out with Args empty.
 	Args []string `json:"args,omitempty"`
 
-	// Priority is the llbuild scheduler priority parsed off the manifest key's
-	// `P<N>:` prefix (0 when the prefix is absent — phony / Gate / virtual
-	// nodes). Lower runs earlier.
+	// Priority is the manifest key's `P<N>:`, swift-build's TaskPriority: a
+	// higher one is scheduled first among ready tasks.
 	Priority int `json:"priority,omitempty"`
 	// ManifestKey is the matched Command's full llbuild key, `P<N>:` prefix
 	// included; Dependency edges reference Key, not this.
