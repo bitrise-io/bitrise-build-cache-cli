@@ -12,8 +12,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/resolver"
+	"google.golang.org/grpc/status"
 	"google.golang.org/grpc/test/bufconn"
 	"google.golang.org/protobuf/types/known/emptypb"
 
@@ -129,6 +131,9 @@ func Test_Proxy_SessionStatsErrorCounter(t *testing.T) {
 	}{
 		"cold cache counts a miss, not an error": {downloadErr: kv.ErrCacheNotFound, wantErrors: 0, wantMisses: 1},
 		"backend failure counts an error":        {downloadErr: errors.New("connection refused"), wantErrors: 1, wantMisses: 0},
+		"backend Canceled status with the client still connected counts an error": {
+			downloadErr: status.Error(codes.Canceled, "stream reset"), wantErrors: 1, wantMisses: 0,
+		},
 	}
 
 	for name, tc := range cases {
