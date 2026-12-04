@@ -4,6 +4,7 @@ package buildanalyzer_test
 
 import (
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
@@ -16,30 +17,27 @@ import (
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/buildanalyzer"
 )
 
-// synthManifest returns a minimal well-formed manifest.json body. The cases
-// use Compile Foo.swift / Ld Foo as the smallest-possible shell+linker pair
-// — enough to exercise description match and the input/output file-path
-// join that derives dependency edges.
+// synthManifest is a minimal manifest.json in the shape Xcode 26 writes.
 const synthManifest = `{
   "client": {"name":"basic","version":0},
   "targets": {"": ["<all>"]},
   "nodes": {},
   "commands": {
     "<all>": {"tool":"phony","inputs":["x"],"outputs":["<all>"]},
-    "P0:::CompileSwift": {
-      "tool":"swift-driver-compilation",
-      "description":"CompileSwift Foo.swift",
-      "signature":"abc123",
-      "inputs":["Foo.swift"],
-      "outputs":["Foo.o"],
-      "args":["swiftc","Foo.swift"]
+    "P0:::ClangStatCache /usr/bin/clang-stat-cache /sdk /dd/sdk.sdkstatcache": {
+      "tool":"shell",
+      "description":"ClangStatCache /usr/bin/clang-stat-cache /sdk /dd/sdk.sdkstatcache",
+      "signature":"7e9cb864660ca9fc5927a8824e2c1f3d",
+      "inputs":["/usr/bin/clang-stat-cache","/sdk"],
+      "outputs":["/dd/sdk.sdkstatcache"],
+      "args":["/usr/bin/clang-stat-cache","/sdk","-o","/dd/sdk.sdkstatcache"]
     },
-    "P2:target-X:Debug:Ld Foo": {
+    "P2:target-Nuke-3bebe025f6553e4f4763e06c2b1fbff0a44a791fbff50acbc3175a13e3689a81-SDKROOT:macosx27.2:SDK_VARIANT:macos:Debug:Ld /dd/Nuke normal": {
       "tool":"linker",
-      "description":"Ld /Foo normal arm64",
-      "inputs":["Foo.o"],
-      "outputs":["/Foo"],
-      "args":["ld","-o","/Foo"]
+      "description":"Ld /dd/Nuke normal",
+      "inputs":["/dd/Nuke.LinkFileList"],
+      "outputs":["/dd/Nuke"],
+      "args":["/usr/bin/clang","-o","/dd/Nuke"]
     }
   }
 }`
@@ -53,11 +51,12 @@ func TestReadManifest_DecodesCommands(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, m.Commands, 3)
 
-	cs := m.Commands["P0:::CompileSwift"]
-	assert.Equal(t, "swift-driver-compilation", cs.Tool)
-	assert.Equal(t, "CompileSwift Foo.swift", cs.Description)
-	assert.Equal(t, []string{"Foo.swift"}, cs.Inputs)
-	assert.Equal(t, []string{"Foo.o"}, cs.Outputs)
+	cs := m.Commands["P0:::ClangStatCache /usr/bin/clang-stat-cache /sdk /dd/sdk.sdkstatcache"]
+	assert.Equal(t, "shell", cs.Tool)
+	assert.Equal(t, "ClangStatCache /usr/bin/clang-stat-cache /sdk /dd/sdk.sdkstatcache", cs.Description)
+	assert.Equal(t, []string{"/usr/bin/clang-stat-cache", "/sdk"}, cs.Inputs)
+	assert.Equal(t, []string{"/dd/sdk.sdkstatcache"}, cs.Outputs)
+	assert.Equal(t, []string{"/usr/bin/clang-stat-cache", "/sdk", "-o", "/dd/sdk.sdkstatcache"}, cs.Args)
 
 	phony := m.Commands["<all>"]
 	assert.Equal(t, "phony", phony.Tool)
@@ -66,7 +65,7 @@ func TestReadManifest_DecodesCommands(t *testing.T) {
 
 func TestReadManifest_MissingFile(t *testing.T) {
 	_, err := buildanalyzer.ReadManifest(filepath.Join(t.TempDir(), "nope.json"))
-	require.Error(t, err)
+	require.ErrorIs(t, err, fs.ErrNotExist)
 }
 
 func TestReadManifest_BadJSON(t *testing.T) {

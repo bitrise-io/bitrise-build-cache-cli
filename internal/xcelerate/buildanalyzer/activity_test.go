@@ -755,27 +755,18 @@ func logKey(description, target string) string {
 }
 
 func TestJoinManifest_MatchesByDescription_OverridesTool_FillsIO(t *testing.T) {
-	// A Task in the activity log carries the signature-form key, which is
-	// `<description> (in target '<name>' from project '<name>')`. JoinManifest
-	// strips that suffix and matches against the manifest's description.
+	const ld = "Ld /dd/Build/Products/Debug/Nuke.framework/Versions/A/Nuke normal"
 	report := buildanalyzer.Report{
-		Build: buildanalyzer.BuildMeta{Title: "Build Foo"},
-		Tasks: []buildanalyzer.Task{
-			{
-				Key:  "Ld /Foo normal arm64 (in target 'Foo' from project 'Foo')",
-				Tool: "Ld", // first-word heuristic
-				Ran:  true,
-			},
-		},
+		Build: buildanalyzer.BuildMeta{Title: "Build Nuke"},
+		Tasks: []buildanalyzer.Task{{Key: logKey(ld, "Nuke"), Tool: "Ld", Ran: true}},
 	}
-
 	manifest := buildanalyzer.Manifest{
 		Commands: map[string]buildanalyzer.ManifestCommand{
-			"P2:target-X:Debug:Ld Foo": {
+			targetKey(2, "Nuke", ld): {
 				Tool:        "linker",
-				Description: "Ld /Foo normal arm64",
-				Inputs:      []string{"Foo.o"},
-				Outputs:     []string{"/Foo"},
+				Description: ld,
+				Inputs:      []string{"/dd/Nuke.LinkFileList"},
+				Outputs:     []string{"/dd/Build/Products/Debug/Nuke.framework/Versions/A/Nuke"},
 			},
 			"<all>": {Tool: "phony"},
 		},
@@ -783,23 +774,27 @@ func TestJoinManifest_MatchesByDescription_OverridesTool_FillsIO(t *testing.T) {
 
 	buildanalyzer.JoinManifest(&report, manifest)
 
-	require.Len(t, report.Tasks, 1, "no planned-only tasks appended; the only descripted command matched")
+	require.Len(t, report.Tasks, 1, "no planned-only tasks appended; the only described command matched")
 	assert.True(t, report.Tasks[0].Planned)
 	assert.True(t, report.Tasks[0].Ran)
 	assert.Equal(t, "linker", report.Tasks[0].Tool, "manifest tool wins over the first-word heuristic")
-	assert.Equal(t, []string{"Foo.o"}, report.Tasks[0].Inputs)
-	assert.Equal(t, []string{"/Foo"}, report.Tasks[0].Outputs)
+	assert.Equal(t, []string{"/dd/Nuke.LinkFileList"}, report.Tasks[0].Inputs)
+	assert.Equal(t, []string{"/dd/Build/Products/Debug/Nuke.framework/Versions/A/Nuke"}, report.Tasks[0].Outputs)
 }
 
 func TestJoinManifest_AppendsPlannedNotRanTasks(t *testing.T) {
+	const (
+		ld     = "Ld /dd/Nuke normal"
+		notRun = "ProcessInfoPlistFile /dd/Nuke.framework/Versions/A/Resources/Info.plist /src/Info.plist"
+	)
 	report := buildanalyzer.Report{
-		Tasks: []buildanalyzer.Task{{Key: "Ld /A (in target 'A' from project 'A')", Ran: true}},
+		Tasks: []buildanalyzer.Task{{Key: logKey(ld, "Nuke"), Ran: true}},
 	}
 	manifest := buildanalyzer.Manifest{
 		Commands: map[string]buildanalyzer.ManifestCommand{
-			"CmdLd":            {Tool: "linker", Description: "Ld /A"},
-			"CmdCompileNotRun": {Tool: "swift-driver-compilation", Description: "CompileSwift Unused.swift"},
-			"<orch>":           {Tool: "phony"}, // no description — skipped
+			targetKey(2, "Nuke", ld):                      {Tool: "linker", Description: ld},
+			targetKey(0, "Nuke", notRun):                  {Tool: "info-plist-processor", Description: notRun},
+			"P0:::Gate WorkspaceHeaderMapVFSFilesWritten": {Tool: "phony"},
 		},
 	}
 
@@ -809,44 +804,49 @@ func TestJoinManifest_AppendsPlannedNotRanTasks(t *testing.T) {
 	planned := report.Tasks[1]
 	assert.False(t, planned.Ran)
 	assert.True(t, planned.Planned)
-	assert.Equal(t, "CmdCompileNotRun", planned.Key)
-	assert.Equal(t, "swift-driver-compilation", planned.Tool)
+	assert.Equal(t, notRun, planned.Key)
+	assert.Equal(t, "info-plist-processor", planned.Tool)
 }
 
 func TestJoinManifest_DerivesDependencyEdgesFromFilePaths(t *testing.T) {
+	const (
+		writeA = "WriteAuxiliaryFile /dd/A.swiftconstvalues"
+		writeB = "WriteAuxiliaryFile /dd/B.swiftconstvalues"
+		ld     = "Ld /dd/Nuke normal"
+	)
 	report := buildanalyzer.Report{}
 	manifest := buildanalyzer.Manifest{
 		Commands: map[string]buildanalyzer.ManifestCommand{
-			"CompileA": {Tool: "swift-driver-compilation", Description: "Compile A.swift", Outputs: []string{"A.o"}},
-			"CompileB": {Tool: "swift-driver-compilation", Description: "Compile B.swift", Outputs: []string{"B.o"}},
-			"Ld":       {Tool: "linker", Description: "Ld /App", Inputs: []string{"A.o", "B.o"}, Outputs: []string{"/App"}},
+			targetKey(2, "Nuke", writeA): {Tool: "auxiliary-file", Description: writeA, Outputs: []string{"/dd/A.swiftconstvalues"}},
+			targetKey(2, "Nuke", writeB): {Tool: "auxiliary-file", Description: writeB, Outputs: []string{"/dd/B.swiftconstvalues"}},
+			targetKey(2, "Nuke", ld): {
+				Tool: "linker", Description: ld,
+				Inputs: []string{"/dd/A.swiftconstvalues", "/dd/B.swiftconstvalues"}, Outputs: []string{"/dd/Nuke"},
+			},
 		},
 	}
 
 	buildanalyzer.JoinManifest(&report, manifest)
 
-	// Two edges: CompileA -> Ld, CompileB -> Ld (sorted lexicographically on From).
-	require.Len(t, report.Dependencies, 2)
-	assert.Equal(t, "CompileA", report.Dependencies[0].From)
-	assert.Equal(t, "Ld", report.Dependencies[0].To)
-	assert.Equal(t, "CompileB", report.Dependencies[1].From)
-	assert.Equal(t, "Ld", report.Dependencies[1].To)
+	// Sorted on From.
+	assert.Equal(t, []buildanalyzer.Dependency{{From: writeA, To: ld}, {From: writeB, To: ld}}, report.Dependencies)
 }
 
 func TestJoinManifest_UnescapesBackslashSpace(t *testing.T) {
 	// SwiftDriver signatures carry `\ ` (backslash-space) in the activity log
 	// that the manifest description omits.
+	const desc = "SwiftDriver Compilation MinimalApp normal arm64 com.apple.xcode.tools.swift.compiler"
 	report := buildanalyzer.Report{
 		Tasks: []buildanalyzer.Task{{
-			Key: `SwiftDriver\ Compilation MinimalApp normal arm64 (in target 'X' from project 'X')`,
+			Key: logKey(`SwiftDriver\ Compilation MinimalApp normal arm64 com.apple.xcode.tools.swift.compiler`, "MinimalApp"),
 			Ran: true,
 		}},
 	}
 	manifest := buildanalyzer.Manifest{
 		Commands: map[string]buildanalyzer.ManifestCommand{
-			"CompReq": {
+			targetKey(0, "MinimalApp", desc): {
 				Tool:        "swift-driver-compilation",
-				Description: "SwiftDriver Compilation MinimalApp normal arm64",
+				Description: desc,
 				Outputs:     []string{"MinimalApp.swiftmodule"},
 			},
 		},
@@ -856,6 +856,7 @@ func TestJoinManifest_UnescapesBackslashSpace(t *testing.T) {
 
 	assert.True(t, report.Tasks[0].Planned, "backslash-space normalization should still match")
 	assert.Equal(t, "swift-driver-compilation", report.Tasks[0].Tool)
+	assert.Equal(t, []string{"MinimalApp.swiftmodule"}, report.Tasks[0].Outputs, "the driver's own row, not a sub-event")
 }
 
 func TestJoinManifest_UnescapesEveryBackslashEscape(t *testing.T) {
@@ -874,46 +875,43 @@ func TestJoinManifest_UnescapesEveryBackslashEscape(t *testing.T) {
 
 func TestJoinManifest_NormalizesEscapedSpacesOnManifestSide(t *testing.T) {
 	// Defensive — if a future Xcode starts emitting `\ ` in the manifest
-	// description too, the join should still land. Both sides pass through
-	// normalizeMatchKey.
+	// description too, the join should still land.
+	const desc = `CompileC /dd/foo\ bar.o /src/foo\ bar.m normal arm64 objective-c com.apple.compilers.llvm.clang.1_0.compiler`
 	report := buildanalyzer.Report{
 		Tasks: []buildanalyzer.Task{{
-			Key: `CompileC foo bar.m (in target 'X' from project 'X')`,
+			Key: logKey(`CompileC /dd/foo bar.o /src/foo bar.m normal arm64 objective-c com.apple.compilers.llvm.clang.1_0.compiler`, "Nuke"),
 			Ran: true,
 		}},
 	}
 	manifest := buildanalyzer.Manifest{
 		Commands: map[string]buildanalyzer.ManifestCommand{
-			"Cmd": {
-				Tool:        "clang-driver",
-				Description: `CompileC foo\ bar.m`,
-			},
+			targetKey(2, "Nuke", desc): {Tool: "ccompile", Description: desc},
 		},
 	}
 
 	buildanalyzer.JoinManifest(&report, manifest)
 
 	assert.True(t, report.Tasks[0].Planned, "both sides should normalize to the same form")
-	assert.Equal(t, "clang-driver", report.Tasks[0].Tool)
+	assert.Equal(t, "ccompile", report.Tasks[0].Tool)
 }
 
 func TestJoinManifest_AttachesSwiftSubEventsToParentDriver(t *testing.T) {
 	// Activity-log SwiftCompile / SwiftEmitModule / SwiftDriverJobDiscovery
 	// rows are sub-events of the swift driver with no separate manifest
-	// entry. JoinManifest attributes them to the parent driver command by
-	// target name so Planned=true and the Tool match.
+	// entry; they attach to their target's driver command.
+	const desc = "SwiftDriver Compilation MinimalApp normal arm64 com.apple.xcode.tools.swift.compiler"
 	report := buildanalyzer.Report{
 		Tasks: []buildanalyzer.Task{
-			{Key: `SwiftCompile normal arm64 Compiling\ App.swift /tmp/App.swift (in target 'MinimalApp' from project 'MinimalApp')`, Ran: true},
-			{Key: `SwiftEmitModule normal arm64 Emitting\ module\ for\ MinimalApp (in target 'MinimalApp' from project 'MinimalApp')`, Ran: true},
-			{Key: `SwiftDriverJobDiscovery normal arm64 Compiling App.swift (in target 'MinimalApp' from project 'MinimalApp')`, Ran: true},
+			{Key: logKey(`SwiftCompile normal arm64 Compiling\ App.swift /tmp/App.swift`, "MinimalApp"), Ran: true},
+			{Key: logKey(`SwiftEmitModule normal arm64 Emitting\ module\ for\ MinimalApp`, "MinimalApp"), Ran: true},
+			{Key: logKey(`SwiftDriverJobDiscovery normal arm64 Compiling App.swift`, "MinimalApp"), Ran: true},
 		},
 	}
 	manifest := buildanalyzer.Manifest{
 		Commands: map[string]buildanalyzer.ManifestCommand{
-			"P0:target-X:Debug:SwiftDriver Compilation MinimalApp normal arm64 com.apple.xcode.tools.swift.compiler": {
+			targetKey(0, "MinimalApp", desc): {
 				Tool:        "swift-driver-compilation",
-				Description: "SwiftDriver Compilation MinimalApp normal arm64 com.apple.xcode.tools.swift.compiler",
+				Description: desc,
 				Outputs:     []string{"MinimalApp.swiftmodule"},
 			},
 		},
@@ -934,13 +932,13 @@ func TestJoinManifest_DriverFileListsAreNotCopiedToEachSubEvent(t *testing.T) {
 	const desc = "SwiftDriver Compilation App normal arm64 com.apple.xcode.tools.swift.compiler"
 	report := buildanalyzer.Report{
 		Tasks: []buildanalyzer.Task{
-			{Key: `SwiftCompile normal arm64 /tmp/A.swift (in target 'App' from project 'App')`, Ran: true},
-			{Key: `SwiftDriver\ Compilation App normal arm64 com.apple.xcode.tools.swift.compiler (in target 'App' from project 'App')`, Ran: true},
-			{Key: `SwiftCompile normal arm64 /tmp/B.swift (in target 'App' from project 'App')`, Ran: true},
+			{Key: logKey(`SwiftCompile normal arm64 /tmp/A.swift`, "App"), Ran: true},
+			{Key: logKey(`SwiftDriver\ Compilation App normal arm64 com.apple.xcode.tools.swift.compiler`, "App"), Ran: true},
+			{Key: logKey(`SwiftCompile normal arm64 /tmp/B.swift`, "App"), Ran: true},
 		},
 	}
 	manifest := buildanalyzer.Manifest{Commands: map[string]buildanalyzer.ManifestCommand{
-		"P0:target-App:Debug:" + desc: {
+		targetKey(0, "App", desc): {
 			Tool: "swift-driver-compilation", Description: desc,
 			Inputs: []string{"/tmp/A.swift", "/tmp/B.swift"}, Outputs: []string{"/dd/A.o", "/dd/B.o"}, Args: []string{"swiftc"},
 		},
@@ -962,14 +960,14 @@ func TestJoinManifest_DriverFileListsAreNotCopiedToEachSubEvent(t *testing.T) {
 func TestJoinManifest_AttachesSwiftSubEventsToTheirArchsDriver(t *testing.T) {
 	report := buildanalyzer.Report{
 		Tasks: []buildanalyzer.Task{
-			{Key: `SwiftCompile normal arm64 /tmp/App.swift (in target 'App' from project 'App')`, Ran: true},
-			{Key: `SwiftCompile normal x86_64 /tmp/App.swift (in target 'App' from project 'App')`, Ran: true},
+			{Key: logKey(`SwiftCompile normal arm64 /tmp/App.swift`, "App"), Ran: true},
+			{Key: logKey(`SwiftCompile normal x86_64 /tmp/App.swift`, "App"), Ran: true},
 		},
 	}
 	manifest := buildanalyzer.Manifest{Commands: map[string]buildanalyzer.ManifestCommand{}}
 	for _, arch := range []string{"arm64", "x86_64"} {
 		desc := "SwiftDriver Compilation App normal " + arch + " com.apple.xcode.tools.swift.compiler"
-		manifest.Commands["P0:target-App:Release:"+desc] = buildanalyzer.ManifestCommand{Tool: "swift-driver-compilation", Description: desc}
+		manifest.Commands[targetKey(0, "App", desc)] = buildanalyzer.ManifestCommand{Tool: "swift-driver-compilation", Description: desc}
 	}
 
 	buildanalyzer.JoinManifest(&report, manifest)
@@ -999,17 +997,15 @@ func TestJoinManifest_AttachesSwiftSubEventsOfASpacedTargetName(t *testing.T) {
 }
 
 func TestJoinManifest_PopulatesArgs(t *testing.T) {
+	const ld = "Ld /dd/Nuke normal"
 	report := buildanalyzer.Report{
-		Tasks: []buildanalyzer.Task{{
-			Key: `Ld /Foo normal arm64 (in target 'Foo' from project 'Foo')`,
-			Ran: true,
-		}},
+		Tasks: []buildanalyzer.Task{{Key: logKey(ld, "Nuke"), Ran: true}},
 	}
 	manifest := buildanalyzer.Manifest{
 		Commands: map[string]buildanalyzer.ManifestCommand{
-			"P2:target-X:Debug:Ld Foo": {
+			targetKey(2, "Nuke", ld): {
 				Tool:        "linker",
-				Description: "Ld /Foo normal arm64",
+				Description: ld,
 				Args:        []string{"/usr/bin/clang", "-Xlinker", "-no_deduplicate"},
 			},
 		},
@@ -1034,12 +1030,13 @@ func TestJoinManifest_KeepsPriorityAndDescriptionOffTheManifestKey(t *testing.T)
 			targetKey(2, "Nuke", ld):         {Tool: "linker", Description: ld},
 			targetKey(0, "Nuke", cpResource): {Tool: "file-copy", Description: cpResource},
 			"P0:::" + createDir:              {Tool: "create-build-directory", Description: createDir},
+			"unprefixed":                     {Tool: "shell", Description: "not the key's tail"},
 		},
 	}
 
 	buildanalyzer.JoinManifest(&report, manifest)
 
-	require.Len(t, report.Tasks, 3)
+	require.Len(t, report.Tasks, 4)
 	ran := report.Tasks[0]
 	assert.Equal(t, logKey(ld, "Nuke"), ran.Key, "a ran Task keeps its log key")
 	assert.Equal(t, targetKey(2, "Nuke", ld), ran.ManifestKey)
@@ -1052,6 +1049,7 @@ func TestJoinManifest_KeepsPriorityAndDescriptionOffTheManifestKey(t *testing.T)
 	}
 	assert.Equal(t, cpResource, plannedOnly[targetKey(0, "Nuke", cpResource)].Key, "the SDKROOT specialization stays off the key")
 	assert.Equal(t, createDir, plannedOnly["P0:::"+createDir].Key)
+	assert.Equal(t, "unprefixed", plannedOnly["unprefixed"].Key, "a key that does not end in its description stays whole")
 	for _, task := range plannedOnly {
 		assert.Equal(t, 0, task.Priority)
 	}
