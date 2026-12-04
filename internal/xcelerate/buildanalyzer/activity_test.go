@@ -1494,7 +1494,6 @@ func TestJoinClassify_EndToEnd(t *testing.T) {
 	)
 	ldKey, compileKey := targetKey(2, "Foo", ld), targetKey(0, "Foo", compile)
 	cachingQuery := logKey("SwiftCachingKeyQuery 1a2b", "Foo")
-	// A ran row that joins its command, and one with no manifest command.
 	report := buildanalyzer.Report{
 		Build: buildanalyzer.BuildMeta{Title: "Build Foo"},
 		Tasks: []buildanalyzer.Task{
@@ -1508,7 +1507,6 @@ func TestJoinClassify_EndToEnd(t *testing.T) {
 		pngKey:     {Tool: "shell", Description: "CopyPNGFile Icon.png"},
 	}}
 	buildanalyzer.JoinManifest(&report, manifest)
-	// CopyPNGFile has no rule row.
 	snap := buildanalyzer.Snapshot{Iteration: 7, Rules: map[string]buildanalyzer.RuleResult{
 		"C" + ldKey:      {Key: "C" + ldKey, Iteration: 7, Signature: []byte{0x11, 0x22}},
 		"C" + compileKey: {Key: "C" + compileKey, Iteration: 2, Signature: []byte{0x33}},

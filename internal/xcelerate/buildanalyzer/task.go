@@ -47,14 +47,13 @@ type Task struct {
 	// included; Dependency edges reference Key, not this.
 	ManifestKey string `json:"manifestKey,omitempty"`
 
-	// ExecutionReason is populated by Classify from the build.db join; empty when no build.db was read
-	// or the task has no ManifestKey. A swift-driver sub-event shares its driver's ManifestKey, so it
-	// carries the driver rule's reason, Iteration and Signature.
+	// ExecutionReason is the build.db bucket; empty when no build.db was read or the task has no
+	// ManifestKey. A swift-driver sub-event shares its driver's ManifestKey, so it carries the driver
+	// rule's reason, Iteration and Signature.
 	ExecutionReason ExecutionReason `json:"executionReason,omitempty"`
-	// Iteration is the llbuild build-counter the rule row carries — equal to
-	// the snapshot's current iteration when the task ran this build, lower
-	// when its result was reused from an earlier build. Zero when no row was
-	// matched.
+	// Iteration is the llbuild build-counter the rule row carries: the snapshot's current iteration
+	// when the task ran this build, lower when its result was reused from an earlier build. Zero when
+	// no row was matched.
 	Iteration int64 `json:"iteration,omitempty"`
 	// Signature is the rule's llbuild signature, hex-encoded; llbuild reruns
 	// a rule whose signature changed. Empty when no build.db row matched.

@@ -9,8 +9,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestClassify_FourBuckets pins the ran-this-build, skipped-up-to-date, cold and
-// unclassified reasons, and the Iteration + Signature a matched row sets.
 func TestClassify_FourBuckets(t *testing.T) {
 	snap := Snapshot{
 		Iteration: 10,
@@ -97,8 +95,6 @@ func TestClassify_RowsUnderIterationZeroAreUnclassified(t *testing.T) {
 	assert.Equal(t, ReasonCold, report.Tasks[2].ExecutionReason)
 }
 
-// TestClassify_OnlyTheCommandRuleMatches: a task is classified only through
-// its `C` + ManifestKey rule — never by its Key, never without a ManifestKey.
 func TestClassify_OnlyTheCommandRuleMatches(t *testing.T) {
 	snap := Snapshot{
 		Iteration: 5,
@@ -128,8 +124,6 @@ func TestClassify_OnlyTheCommandRuleMatches(t *testing.T) {
 	assert.Empty(t, report.Tasks[2].Signature)
 }
 
-// TestClassify_RanUnlogged_WhenRanIsFalse: llbuild wrote the row this build,
-// so it ran the task, but no log section joined it.
 func TestClassify_RanUnlogged_WhenRanIsFalse(t *testing.T) {
 	snap := Snapshot{
 		Iteration: 7,

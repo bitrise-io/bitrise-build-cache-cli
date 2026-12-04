@@ -20,11 +20,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-// TestReadBuildDB_InMemoryJoin builds the llbuild table layout in a temp file,
-// inserts three key_names / rule_results rows and asserts ReadBuildDB joins
-// them cleanly. The reader pulls `start` (REAL) and `signature` (INTEGER)
-// alongside `built_at` (INTEGER iteration counter).
-func TestReadBuildDB_InMemoryJoin(t *testing.T) {
+func TestReadBuildDB_JoinsRuleResultsToKeyNames(t *testing.T) {
 	path := prepareTempDB(t, []insertRow{
 		{keyID: 1, key: "CP0:::Compile Foo.swift", builtAt: 5, start: 100.5, signature: 7750609086073513320},
 		{keyID: 2, key: "CP0:::Link Foo", builtAt: 4, computedAt: 2, start: 102.0, signature: 4762648219942629023},
@@ -120,13 +116,7 @@ func TestReadBuildDB_ReadsTheIDZeroInfoRow(t *testing.T) {
 	assert.Equal(t, int64(9), snap.ClientVersion)
 }
 
-// TestReadBuildDB_ParsesDependenciesBLOB decodes the little-endian, flag-tagged
-// uint64 slots of `rule_results.dependencies`: a Command rule pointing at a
-// Node, which itself points at an upstream Command, surfaces as two
-// Snapshot.Deps rows.
 func TestReadBuildDB_ParsesDependenciesBLOB(t *testing.T) {
-	// Command 1 reads Node 3. Node 3 is produced by Command 2. Command 2
-	// has no deps. The walker's `C -> N -> C` hop needs both halves.
 	path := prepareTempDB(t, []insertRow{
 		{keyID: 1, key: "CP0:::CompileFoo", builtAt: 5, start: 1, signature: 111, depIDs: []int64{3}},
 		{keyID: 2, key: "CP0:::EmitBar", builtAt: 5, start: 1, signature: 222},
@@ -185,15 +175,12 @@ func TestReadBuildDB_ListsEachDepOnce(t *testing.T) {
 	assert.Equal(t, []string{"N/a.o", "N/c.o", "N/b.o"}, snap.Deps["CP0:::Ld"], "first plain slot wins the order")
 }
 
-// TestLocateBuildDB_PresentAndAbsent exercises both the happy path and the
-// soft-fail `("", nil)` contract LocateManifest also honors.
 func TestLocateBuildDB_PresentAndAbsent(t *testing.T) {
 	dir := t.TempDir()
 	path, err := LocateBuildDB(dir)
 	require.NoError(t, err)
 	require.Empty(t, path)
 
-	// Lay a dummy file at the expected location.
 	target := filepath.Join(dir, "Build", "Intermediates.noindex", "XCBuildData", "build.db")
 	require.NoError(t, os.MkdirAll(filepath.Dir(target), 0o755))
 	require.NoError(t, os.WriteFile(target, nil, 0o600))
@@ -321,8 +308,7 @@ func TestWhileUnchanged_ReportsAStoppedReadAsStopped(t *testing.T) {
 
 // Private — test helpers.
 
-// insertRow mirrors a rule_results+key_names pair; signature is the raw int64
-// SQLite will treat as an INTEGER column, and a zero computedAt is builtAt.
+// insertRow mirrors a rule_results+key_names pair; a zero computedAt is builtAt.
 // The dependency BLOB holds depIDs as untagged slots, then depSlots as given.
 type insertRow struct {
 	keyID      int64
@@ -341,7 +327,6 @@ type srcRow struct {
 	key   string
 }
 
-// prepareTempDB writes a build.db holding rows under t.TempDir and returns its path.
 func prepareTempDB(t *testing.T, rows []insertRow, iteration int64) string {
 	t.Helper()
 
@@ -351,7 +336,6 @@ func prepareTempDB(t *testing.T, rows []insertRow, iteration int64) string {
 	return path
 }
 
-// writeLlbuildFixture writes a build.db at path whose rows were all built at iteration.
 func writeLlbuildFixture(t *testing.T, path string, iteration int64, rows []srcRow) {
 	t.Helper()
 
@@ -410,7 +394,6 @@ CREATE TABLE rule_results (key_id INTEGER PRIMARY KEY, value BLOB, signature INT
 	}
 }
 
-// execOn runs stmts against the DB at path.
 func execOn(t *testing.T, path string, stmts ...string) {
 	t.Helper()
 
@@ -432,7 +415,6 @@ func copyFile(t *testing.T, src, dst string) {
 	require.NoError(t, os.WriteFile(dst, data, 0o600))
 }
 
-// listTree returns every path under root, relative to it.
 func listTree(t *testing.T, root string) []string {
 	t.Helper()
 

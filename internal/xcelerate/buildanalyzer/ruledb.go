@@ -19,21 +19,19 @@ import (
 
 // RuleResult is one joined row from `key_names` × `rule_results`.
 //
-//   - Key is the raw llbuild rule-key, which for commands is the manifest
-//     command name prefixed with a one-byte rule-kind tag — `C` for a
-//     Command rule, `N` for a Node (file / virtual node) rule. The reader
-//     keeps the tag so callers decide their own matching strategy.
+//   - Key is the raw llbuild rule-key, its one-byte rule-kind tag kept:
+//     `C` + the manifest command name for a Command rule, `N` for a Node
+//     (file / virtual node) rule.
 //   - Iteration is the rule's `built_at`, the iteration the rule last ran:
 //     llbuild writes a row only when it runs the task.
 //   - ComputedAt is the rule's `computed_at`, the iteration its value last
 //     changed; a run that reproduces the same value leaves it behind.
-//   - BuiltAtStart is the `start` REAL column (mach-absolute-time-based
-//     seconds since boot, NOT CF absolute time; not comparable to
-//     xcactivitylog timestamps). Kept as raw seconds for callers that need
-//     per-rule ordering within a single build.
+//   - BuiltAtStart is the `start` column: mach-absolute-time-based seconds
+//     since boot, NOT CF absolute time; not comparable to xcactivitylog
+//     timestamps.
 //   - Signature is the rule's opaque llbuild signature: the INTEGER column's
 //     8 big-endian bytes.
-//   - Value is the opaque llbuild rule-value blob, not interpreted here.
+//   - Value is the opaque llbuild rule-value blob.
 type RuleResult struct {
 	Key          string
 	Iteration    int64
@@ -43,13 +41,11 @@ type RuleResult struct {
 	Value        []byte
 }
 
-// Snapshot is the fully-joined build.db contents. Rules is keyed by raw
-// rule-key. Iteration carries `info.iteration`, the current build's
-// monotonically-growing counter.
+// Snapshot is the joined build.db contents, Rules keyed by raw rule-key. Iteration is
+// `info.iteration`, the current build's monotonically-growing counter.
 //
-// Deps is the per-rule upstream adjacency — for each rule key, each once, the
-// inputs whose value change (an input's computed_at past the rule's built_at)
-// makes llbuild rerun it, decoded from `rule_results.dependencies` by
+// Deps maps each rule key to the inputs, each once, whose value change (an input's computed_at
+// past the rule's built_at) makes llbuild rerun it, decoded from `rule_results.dependencies` by
 // resolveDepBlob. Rules with no such edge have no Deps entry.
 type Snapshot struct {
 	Rules     map[string]RuleResult
@@ -230,11 +226,8 @@ func readInfo(ctx context.Context, db queryer) (Snapshot, error) {
 // buildDBSchemaVersion is the llbuild schema whose dependency slots resolveDepBlob decodes; v15/16 carry barriers.
 const buildDBSchemaVersion = 17
 
-// readRules returns (rules by key, adjacency by key).
-//
-// Two-pass: the first pass loads every row so the second can resolve each
-// `dependencies` BLOB's key_ids (see resolveDepBlob) back into string keys.
-// A dependency whose key has no `rule_results` row is dropped.
+// readRules loads every row before resolving the `dependencies` BLOBs' key_ids to keys; a
+// dependency whose key has no `rule_results` row is dropped.
 func readRules(ctx context.Context, db queryer) (map[string]RuleResult, map[string][]string, error) {
 	const q = `
 SELECT r.key_id, k.key, r.built_at, r.computed_at, r.start, r.signature, r.value, r.dependencies
@@ -305,7 +298,6 @@ JOIN key_names k ON k.id = r.key_id
 // resolveDepBlob decodes llbuild's dependency list: little-endian uint64 slots
 // of `key_id<<2 | singleUse<<1 | orderOnly` (SQLiteBuildDB.cpp). llbuild never
 // reruns a rule for an order-only or single-use input, so those are left out.
-// A BLOB whose length is not a multiple of 8 is malformed and dropped.
 func resolveDepBlob(raw []byte, keyByID map[int64]string, seen map[int64]struct{}) []string {
 	if len(raw)%8 != 0 {
 		return nil
