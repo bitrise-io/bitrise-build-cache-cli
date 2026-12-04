@@ -15,11 +15,8 @@ type Task struct {
 	// signature; empty when the signature doesn't include a `in target 'X'`
 	// clause (preparation / compute-graph sections).
 	Target string `json:"target,omitempty"`
-	// Tool is a best-effort first-word of the signature (`Ld`, `SwiftCompile`,
-	// `CompileC`, …). JoinManifest overrides this with the manifest's
-	// `tool` field when a Command match is found — that value is llbuild's
-	// internal tool label (`swift-driver-compilation`, `linker`, `shell`, …)
-	// and is more canonical than the signature prefix heuristic.
+	// Tool is the action, the first word of Key (`Ld`, `SwiftCompile`,
+	// `CompileC`, …); llbuild's tool label would call most of them `shell`.
 	Tool      string        `json:"tool,omitempty"`
 	StartedAt time.Time     `json:"startedAt"`
 	Duration  time.Duration `json:"duration"`

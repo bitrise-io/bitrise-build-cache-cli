@@ -754,7 +754,7 @@ func logKey(description, target string) string {
 	return fmt.Sprintf("%s (in target '%s' from project 'Nuke')", description, target)
 }
 
-func TestJoinManifest_MatchesByDescription_OverridesTool_FillsIO(t *testing.T) {
+func TestJoinManifest_MatchesByDescription_KeepsTool_FillsIO(t *testing.T) {
 	const ld = "Ld /dd/Build/Products/Debug/Nuke.framework/Versions/A/Nuke normal"
 	report := buildanalyzer.Report{
 		Build: buildanalyzer.BuildMeta{Title: "Build Nuke"},
@@ -777,7 +777,7 @@ func TestJoinManifest_MatchesByDescription_OverridesTool_FillsIO(t *testing.T) {
 	require.Len(t, report.Tasks, 1, "no planned-only tasks appended; the only described command matched")
 	assert.True(t, report.Tasks[0].Planned)
 	assert.True(t, report.Tasks[0].Ran)
-	assert.Equal(t, "linker", report.Tasks[0].Tool, "manifest tool wins over the first-word heuristic")
+	assert.Equal(t, "Ld", report.Tasks[0].Tool, "the action, not llbuild's tool label")
 	assert.Equal(t, []string{"/dd/Nuke.LinkFileList"}, report.Tasks[0].Inputs)
 	assert.Equal(t, []string{"/dd/Build/Products/Debug/Nuke.framework/Versions/A/Nuke"}, report.Tasks[0].Outputs)
 }
@@ -805,7 +805,7 @@ func TestJoinManifest_AppendsPlannedNotRanTasks(t *testing.T) {
 	assert.False(t, planned.Ran)
 	assert.True(t, planned.Planned)
 	assert.Equal(t, notRun, planned.Key)
-	assert.Equal(t, "info-plist-processor", planned.Tool)
+	assert.Equal(t, "ProcessInfoPlistFile", planned.Tool, "the description's first word, not llbuild's tool label")
 }
 
 func TestJoinManifest_DerivesDependencyEdgesFromFilePaths(t *testing.T) {
@@ -855,7 +855,6 @@ func TestJoinManifest_UnescapesBackslashSpace(t *testing.T) {
 	buildanalyzer.JoinManifest(&report, manifest)
 
 	assert.True(t, report.Tasks[0].Planned, "backslash-space normalization should still match")
-	assert.Equal(t, "swift-driver-compilation", report.Tasks[0].Tool)
 	assert.Equal(t, []string{"MinimalApp.swiftmodule"}, report.Tasks[0].Outputs, "the driver's own row, not a sub-event")
 }
 
@@ -892,7 +891,6 @@ func TestJoinManifest_NormalizesEscapedSpacesOnManifestSide(t *testing.T) {
 	buildanalyzer.JoinManifest(&report, manifest)
 
 	assert.True(t, report.Tasks[0].Planned, "both sides should normalize to the same form")
-	assert.Equal(t, "ccompile", report.Tasks[0].Tool)
 }
 
 func TestJoinManifest_AttachesSwiftSubEventsToParentDriver(t *testing.T) {
@@ -902,9 +900,9 @@ func TestJoinManifest_AttachesSwiftSubEventsToParentDriver(t *testing.T) {
 	const desc = "SwiftDriver Compilation MinimalApp normal arm64 com.apple.xcode.tools.swift.compiler"
 	report := buildanalyzer.Report{
 		Tasks: []buildanalyzer.Task{
-			{Key: logKey(`SwiftCompile normal arm64 Compiling\ App.swift /tmp/App.swift`, "MinimalApp"), Ran: true},
-			{Key: logKey(`SwiftEmitModule normal arm64 Emitting\ module\ for\ MinimalApp`, "MinimalApp"), Ran: true},
-			{Key: logKey(`SwiftDriverJobDiscovery normal arm64 Compiling App.swift`, "MinimalApp"), Ran: true},
+			{Key: logKey(`SwiftCompile normal arm64 Compiling\ App.swift /tmp/App.swift`, "MinimalApp"), Tool: "SwiftCompile", Ran: true},
+			{Key: logKey(`SwiftEmitModule normal arm64 Emitting\ module\ for\ MinimalApp`, "MinimalApp"), Tool: "SwiftEmitModule", Ran: true},
+			{Key: logKey(`SwiftDriverJobDiscovery normal arm64 Compiling App.swift`, "MinimalApp"), Tool: "SwiftDriverJobDiscovery", Ran: true},
 		},
 	}
 	manifest := buildanalyzer.Manifest{
@@ -921,7 +919,7 @@ func TestJoinManifest_AttachesSwiftSubEventsToParentDriver(t *testing.T) {
 
 	for i, task := range report.Tasks[:3] {
 		assert.True(t, task.Planned, "swift sub-event %d should attach to parent driver", i)
-		assert.Equal(t, "swift-driver-compilation", task.Tool, "sub-event %d inherits driver's tool", i)
+		assert.Equal(t, strings.Fields(task.Key)[0], task.Tool, "sub-event %d keeps its own action", i)
 	}
 	assert.Equal(t, []string{"MinimalApp.swiftmodule"}, report.Tasks[0].Outputs, "without a driver row, its first sub-event carries the lists")
 	assert.Empty(t, report.Tasks[1].Outputs)
@@ -1019,12 +1017,14 @@ func TestJoinManifest_JoinsTheRowsOfATargetNameWithAnApostrophe(t *testing.T) {
 	assert.Equal(t, targetKey(0, target, driver), report.Tasks[1].ManifestKey)
 }
 
-func TestReadReport_TargetOfTheSignature(t *testing.T) {
+func TestReadReport_TargetAndToolOfTheSignature(t *testing.T) {
 	const base = 812533954.0
-	signatures := map[string]string{
-		"ExtractAppIntentsMetadata (in target 'Lowe's' from project 'Store')": "Lowe's",
-		"ExtractAppIntentsMetadata (in target 'Store')":                       "Store",
-		"CreateBuildDirectory /dd/Build/Products":                             "",
+	type targetTool struct{ target, tool string }
+	signatures := map[string]targetTool{
+		"ExtractAppIntentsMetadata (in target 'Lowe's' from project 'Store')":                                                       {"Lowe's", "ExtractAppIntentsMetadata"},
+		"ExtractAppIntentsMetadata (in target 'Store')":                                                                             {"Store", "ExtractAppIntentsMetadata"},
+		`SwiftDriver\ Compilation Store normal arm64 com.apple.xcode.tools.swift.compiler (in target 'Store' from project 'Store')`: {"Store", "SwiftDriver"},
+		"CreateBuildDirectory /dd/Build/Products":                                                                                   {"", "CreateBuildDirectory"},
 	}
 
 	tasks := make([]synthTask, 0, len(signatures))
@@ -1038,7 +1038,8 @@ func TestReadReport_TargetOfTheSignature(t *testing.T) {
 
 	require.Len(t, report.Tasks, len(signatures))
 	for _, task := range report.Tasks {
-		assert.Equal(t, signatures[task.Key], task.Target, task.Key)
+		got := targetTool{task.Target, task.Tool}
+		assert.Equal(t, signatures[task.Key], got, task.Key)
 	}
 }
 

@@ -81,8 +81,8 @@ func MostRecentActivityLog(derivedData string) (string, error) {
 
 // JoinManifest extends report in place with manifest-sourced data:
 //   - matches each ran Task to the planned Command of its normalized
-//     description and target, and stamps Planned=true + overrides Tool +
-//     fills Inputs/Outputs/Args.
+//     description and target, and stamps Planned=true + fills
+//     Inputs/Outputs/Args.
 //   - appends a synthetic Task (Ran=false, Planned=true) for every Command
 //     that had no activity-log section.
 //   - derives Dependency edges from the manifest's input/output file-path
@@ -134,7 +134,6 @@ func JoinManifest(report *Report, manifest Manifest) {
 		task.Planned = true
 		task.ManifestKey = hit.manifestKey
 		task.Priority = hit.priority
-		task.Tool = hit.cmd.Tool
 
 		if !own {
 			subEvents = append(subEvents, i)
@@ -172,7 +171,7 @@ func JoinManifest(report *Report, manifest Manifest) {
 			Key:         key,
 			ManifestKey: entry.manifestKey,
 			Priority:    entry.priority,
-			Tool:        entry.cmd.Tool,
+			Tool:        extractTool(entry.cmd.Description),
 			Target:      entry.target,
 			Planned:     true,
 			Ran:         false,
@@ -718,18 +717,15 @@ func extractTarget(signature string) string {
 	return ""
 }
 
-// extractTool returns the signature's first word (`Ld`, `SwiftCompile`, …).
+// extractTool returns the signature's first word (`Ld`, `SwiftCompile`, …),
+// without the backslash a log signature escapes the next space with.
 func extractTool(signature string) string {
 	sig := strings.TrimSpace(signature)
-	if sig == "" {
-		return ""
-	}
-
 	if i := strings.IndexAny(sig, " \t"); i > 0 {
-		return sig[:i]
+		sig = sig[:i]
 	}
 
-	return sig
+	return strings.TrimSuffix(sig, `\`)
 }
 
 // extractErrors pulls the distinct `error:` lines out of a section's strings;
