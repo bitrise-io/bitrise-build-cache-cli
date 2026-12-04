@@ -141,9 +141,7 @@ func JoinManifest(report *Report, manifest Manifest) {
 			continue
 		}
 
-		if _, seen := taskKeys[hit.manifestKey]; !seen {
-			taskKeys[hit.manifestKey] = task.Key
-		}
+		taskKeys[hit.manifestKey] = task.Key
 		task.Inputs = hit.cmd.Inputs
 		task.Outputs = hit.cmd.Outputs
 		task.Args = hit.cmd.Args
@@ -212,15 +210,10 @@ func describedCommands(manifest Manifest) []commandEntry {
 	return entries
 }
 
-// pickCommand picks a row's Command among those sharing its description: one
-// of the row's own target, or any when the row or the Command has no target;
-// the first no earlier row matched, else the first.
+// pickCommand returns the first of cands no earlier row matched whose target
+// is the row's, an empty target on either side matching any; false when there
+// is none.
 func pickCommand(cands []commandEntry, target string, matched map[string]string) (commandEntry, bool) {
-	var (
-		first commandEntry
-		found bool
-	)
-
 	for _, c := range cands {
 		if c.target != target && c.target != "" && target != "" {
 			continue
@@ -229,13 +222,9 @@ func pickCommand(cands []commandEntry, target string, matched map[string]string)
 		if _, done := matched[c.manifestKey]; !done {
 			return c, true
 		}
-
-		if !found {
-			first, found = c, true
-		}
 	}
 
-	return first, found
+	return commandEntry{}, false
 }
 
 // matchSwiftDriver attributes a swift-driver sub-event row to its target's `SwiftDriver Compilation`, preferring its own arch's.

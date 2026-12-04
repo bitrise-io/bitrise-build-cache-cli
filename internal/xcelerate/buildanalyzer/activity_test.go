@@ -1210,6 +1210,21 @@ func TestJoinManifest_SameTargetTwiceTakesTheNextUnmatchedCommand(t *testing.T) 
 	assert.ElementsMatch(t, []string{macos, simulator}, []string{report.Tasks[0].ManifestKey, report.Tasks[1].ManifestKey})
 }
 
+func TestJoinManifest_ARowWhoseCommandsAreAllTakenStaysUnmatched(t *testing.T) {
+	const desc = "ExtractAppIntentsMetadata"
+	row := buildanalyzer.Task{Key: logKey(desc, "Nuke"), Ran: true}
+	report := buildanalyzer.Report{Tasks: []buildanalyzer.Task{row, row}}
+	manifest := buildanalyzer.Manifest{Commands: map[string]buildanalyzer.ManifestCommand{
+		targetKey(0, "Nuke", desc): {Tool: "shell", Description: desc, Args: []string{"appintentsmetadataprocessor"}, Outputs: []string{"/dd/Nuke.appintents"}},
+	}}
+
+	buildanalyzer.JoinManifest(&report, manifest)
+
+	require.Len(t, report.Tasks, 2, "the command ran, so it is not appended as planned-only")
+	assert.Equal(t, targetKey(0, "Nuke", desc), report.Tasks[0].ManifestKey)
+	assert.Equal(t, row, report.Tasks[1], "a command joins one row only")
+}
+
 func TestJoinManifest_PlannedOnlyKeyFallsBackToTheManifestKeyOnACollision(t *testing.T) {
 	const (
 		desc     = "ExtractAppIntentsMetadata"
