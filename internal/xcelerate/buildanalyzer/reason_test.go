@@ -174,3 +174,18 @@ func TestClassify_ReEvaluatedCached_WhenRanIsFalse(t *testing.T) {
 
 	assert.Equal(t, ReasonReEvaluatedCached, report.Tasks[0].ExecutionReason)
 }
+
+func TestClassify_RerunReplacesEarlierResults(t *testing.T) {
+	report := &Report{Tasks: []Task{{Key: "Ld X", ManifestKey: "P0:::Ld X", Ran: true}}}
+	first := Snapshot{Iteration: 2, Rules: map[string]RuleResult{
+		"CP0:::Ld X": {Key: "CP0:::Ld X", Iteration: 2, Signature: []byte{0xAB}},
+	}}
+	require.NoError(t, Classify(t.Context(), report, first))
+	require.Equal(t, "ab", report.Tasks[0].Signature)
+
+	require.NoError(t, Classify(t.Context(), report, Snapshot{Iteration: 3}))
+
+	assert.Equal(t, ReasonCold, report.Tasks[0].ExecutionReason)
+	assert.Zero(t, report.Tasks[0].Iteration)
+	assert.Empty(t, report.Tasks[0].Signature)
+}

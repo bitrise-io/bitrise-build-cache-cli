@@ -65,6 +65,8 @@ func Classify(ctx context.Context, report *Report, snap Snapshot) error {
 		}
 
 		task := &tasks[i]
+		task.ExecutionReason, task.Iteration, task.Signature = "", 0, ""
+
 		if task.ManifestKey == "" {
 			continue
 		}
