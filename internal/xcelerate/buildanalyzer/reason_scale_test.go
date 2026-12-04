@@ -11,43 +11,24 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// layeredBuild is a build where every command reads fanIn outputs of the layer below; ranEvery picks which ran.
-func layeredBuild(layers, width, fanIn, ranEvery int) (Report, Snapshot) {
+// ranBuild is a build of n tasks that all ran.
+func ranBuild(n int) (Report, Snapshot) {
 	const iteration = 2
 
-	snap := Snapshot{Iteration: iteration, Rules: map[string]RuleResult{}, Deps: map[string][]string{}}
-	report := Report{}
+	snap := Snapshot{Iteration: iteration, Rules: make(map[string]RuleResult, n)}
+	report := Report{Tasks: make([]Task, 0, n)}
 
-	for l := range layers {
-		for i := range width {
-			manifestKey := fmt.Sprintf("P0:target-T%d:Compile %d", l, i)
-			cmd := "C" + manifestKey
-			out := fmt.Sprintf("N/out/%d/%d.o", l, i)
-
-			ran := (l*width+i)%ranEvery == 0
-			builtAt := int64(iteration)
-			if !ran {
-				builtAt = iteration - 1
-			}
-
-			snap.Rules[cmd] = RuleResult{Key: cmd, Iteration: builtAt}
-			snap.Deps[out] = []string{cmd}
-
-			if l > 0 {
-				for j := range fanIn {
-					snap.Deps[cmd] = append(snap.Deps[cmd], fmt.Sprintf("N/out/%d/%d.o", l-1, (i*7+j*13)%width))
-				}
-			}
-
-			report.Tasks = append(report.Tasks, Task{Key: manifestKey, ManifestKey: manifestKey, Ran: ran})
-		}
+	for i := range n {
+		manifestKey := fmt.Sprintf("P0:target-T%d:Compile %d", i/100, i)
+		snap.Rules["C"+manifestKey] = RuleResult{Key: "C" + manifestKey, Iteration: iteration}
+		report.Tasks = append(report.Tasks, Task{Key: manifestKey, ManifestKey: manifestKey, Ran: true})
 	}
 
 	return report, snap
 }
 
 func TestClassify_StopsOnCancelledContext(t *testing.T) {
-	report, snap := layeredBuild(3, 10, 2, 1)
+	report, snap := ranBuild(30)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 
@@ -58,9 +39,9 @@ func TestClassify_StopsOnCancelledContext(t *testing.T) {
 }
 
 func BenchmarkClassify_CleanBuild(b *testing.B) {
-	for _, size := range []struct{ layers, width int }{{20, 100}, {70, 200}} {
-		b.Run(fmt.Sprintf("tasks=%d", size.layers*size.width), func(b *testing.B) {
-			base, snap := layeredBuild(size.layers, size.width, 3, 1)
+	for _, n := range []int{2000, 14000} {
+		b.Run(fmt.Sprintf("tasks=%d", n), func(b *testing.B) {
+			base, snap := ranBuild(n)
 
 			for b.Loop() {
 				report := base
@@ -88,7 +69,7 @@ func (c *stopAfter) Err() error {
 }
 
 func TestClassify_StoppedMidwayLeavesReportUntouched(t *testing.T) {
-	report, snap := layeredBuild(3, 10, 2, 1)
+	report, snap := ranBuild(30)
 
 	err := Classify(&stopAfter{Context: t.Context(), n: 20}, &report, snap)
 

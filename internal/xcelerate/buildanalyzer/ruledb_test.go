@@ -96,10 +96,10 @@ func TestReadBuildDB_RefusesASchemaItDoesNotDecode(t *testing.T) {
 	}
 }
 
-// TestReadBuildDB_ParsesDependenciesBLOB asserts the little-endian packed
-// int64 decode of the `rule_results.dependencies` column: a Command rule
-// pointing at a Node, which itself points at an upstream Command, should
-// surface as two Snapshot.Deps rows the attribution walker can traverse.
+// TestReadBuildDB_ParsesDependenciesBLOB decodes the little-endian, flag-tagged
+// uint64 slots of `rule_results.dependencies`: a Command rule pointing at a
+// Node, which itself points at an upstream Command, surfaces as two
+// Snapshot.Deps rows.
 func TestReadBuildDB_ParsesDependenciesBLOB(t *testing.T) {
 	// Command 1 reads Node 3. Node 3 is produced by Command 2. Command 2
 	// has no deps. The walker's `C -> N -> C` hop needs both halves.
@@ -118,20 +118,17 @@ func TestReadBuildDB_ParsesDependenciesBLOB(t *testing.T) {
 	require.NotContains(t, snap.Deps, "CP0:::EmitBar", "rules with no deps BLOB are absent from the adjacency")
 }
 
-// TestReadBuildDB_DropsUnknownDepIDs covers the robustness path: a deps BLOB
-// that references a key_id not present in `key_names` (should never happen
-// but could survive a partial DB truncation) is dropped silently — the dep
-// just doesn't surface.
+// TestReadBuildDB_DropsUnknownDepIDs: a dep whose key_id has no rule_results
+// row is dropped, even when key_names holds its key.
 func TestReadBuildDB_DropsUnknownDepIDs(t *testing.T) {
 	path := prepareTempDB(t, []insertRow{
-		{keyID: 1, key: "CA", builtAt: 1, start: 1, signature: 1, depIDs: []int64{999}},
+		{keyID: 1, key: "CA", builtAt: 1, start: 1, signature: 1, depIDs: []int64{2, 999}},
 	}, 1)
+	execOn(t, path, "INSERT INTO key_names(id, key) VALUES (2, 'N/never-built')")
 
 	snap, err := ReadBuildDB(t.Context(), path)
 	require.NoError(t, err)
-	// 999 isn't a known key, so the adjacency entry drops to empty →
-	// filtered out of the map entirely.
-	require.NotContains(t, snap.Deps, "CA")
+	require.NotContains(t, snap.Deps, "CA", "a rule left with no deps has no entry")
 }
 
 func TestReadBuildDB_DropsDepsThatCannotTriggerARerun(t *testing.T) {

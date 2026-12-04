@@ -9,9 +9,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestClassify_FourBuckets covers every branch of reasonForRule.
-// Each case pins a Task against a Snapshot with a known iteration and asserts
-// the ExecutionReason + Iteration + Signature derivation.
+// TestClassify_FourBuckets pins the ran-this-build, skipped-up-to-date, cold and
+// unclassified reasons, and the Iteration + Signature a matched row sets.
 func TestClassify_FourBuckets(t *testing.T) {
 	snap := Snapshot{
 		Iteration: 10,

@@ -34,10 +34,8 @@ import (
 //     seconds since boot, NOT CF absolute time; not comparable to
 //     xcactivitylog timestamps). Kept as raw seconds for callers that need
 //     per-rule ordering within a single build.
-//   - Signature is the rule's llbuild signature, an 8-byte opaque hash. The
-//     column is stored as SQLite INTEGER but the underlying bytes are the raw
-//     signature; we marshal to big-endian bytes so a hex string in the Task
-//     JSON renders consistently.
+//   - Signature is the rule's opaque llbuild signature: the INTEGER column's
+//     big-endian bytes, leading zero bytes dropped.
 //   - Value is the opaque llbuild rule-value blob, not interpreted here.
 type RuleResult struct {
 	Key          string
@@ -342,9 +340,8 @@ func resolveDepBlob(raw []byte, keyByID map[int64]string, seen map[int64]struct{
 // depFlags are a dependency slot's orderOnly and singleUse bits.
 const depFlags = 0b11
 
-// signatureBytes serializes the SQLite INTEGER signature to an 8-byte
-// big-endian blob. Big-endian keeps the hex rendering stable across hosts —
-// the raw bytes land in the Task JSON as a hex string via encoding/hex.
+// signatureBytes serializes the SQLite INTEGER signature big-endian, so its
+// hex rendering in the Task JSON is the same on every host.
 func signatureBytes(signature sql.NullInt64) []byte {
 	if !signature.Valid {
 		return nil

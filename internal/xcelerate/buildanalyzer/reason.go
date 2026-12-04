@@ -36,13 +36,6 @@ const (
 // no manifest command to look up and keep an empty ExecutionReason.
 // snap must be read from the build.db the report's own build left, before any later build.
 //
-// Classification compares rule.Iteration against snap.Iteration:
-//   - no row                                       → ReasonCold
-//   - rule.Iteration == snap.Iteration && Ran      → ReasonRanThisBuild
-//   - rule.Iteration == snap.Iteration && !Ran     → ReasonRanUnlogged
-//   - 0 < rule.Iteration < snap.Iteration && !Ran  → ReasonSkippedUpToDate
-//   - anything else                                → ReasonUnclassified
-//
 // A ctx error leaves report untouched.
 func Classify(ctx context.Context, report *Report, snap Snapshot) error {
 	if report == nil {
