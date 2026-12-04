@@ -13,6 +13,8 @@ import (
 	"time"
 
 	_ "modernc.org/sqlite" // pure-Go sqlite driver registration
+
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/paths"
 )
 
 // RuleResult is one joined row from `key_names` × `rule_results`.
@@ -69,7 +71,7 @@ type Snapshot struct {
 // Empty + nil error signals "no DB to read against" (clean project or wrong
 // DerivedData path) so the CLI can fall back to a report without execution reasons.
 func LocateBuildDB(derivedData string) (string, error) {
-	path := filepath.Join(derivedData, "Build", "Intermediates.noindex", "XCBuildData", "build.db")
+	path := filepath.Join(paths.XcodeBuildDataDir(derivedData), paths.XcodeBuildDBFileName)
 
 	info, err := os.Stat(path)
 	if err != nil {
