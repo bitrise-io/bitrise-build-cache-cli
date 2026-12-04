@@ -1550,6 +1550,32 @@ func TestReadJoinClassify_EndToEnd(t *testing.T) {
 	}, reasons)
 }
 
+func TestJoinClassify_ARowTakesItsOwnTargetsRule(t *testing.T) {
+	const desc = "ExtractAppIntentsMetadata"
+	foo, bar := targetKey(0, "Foo", desc), targetKey(0, "Bar", desc)
+	report := buildanalyzer.Report{Tasks: []buildanalyzer.Task{{Key: logKey(desc, "Foo"), Ran: true}}}
+	manifest := buildanalyzer.Manifest{Commands: map[string]buildanalyzer.ManifestCommand{
+		foo: {Tool: "shell", Description: desc},
+		bar: {Tool: "shell", Description: desc},
+	}}
+	buildanalyzer.JoinManifest(&report, manifest)
+	snap := buildanalyzer.Snapshot{Iteration: 7, Rules: map[string]buildanalyzer.RuleResult{
+		"C" + foo: {Key: "C" + foo, Iteration: 7},
+		"C" + bar: {Key: "C" + bar, Iteration: 3},
+	}}
+
+	require.NoError(t, buildanalyzer.Classify(t.Context(), &report, snap))
+
+	reasons := map[string]buildanalyzer.ExecutionReason{}
+	for _, task := range report.Tasks {
+		reasons[task.ManifestKey] = task.ExecutionReason
+	}
+	assert.Equal(t, map[string]buildanalyzer.ExecutionReason{
+		foo: buildanalyzer.ReasonRanThisBuild,
+		bar: buildanalyzer.ReasonSkippedUpToDate,
+	}, reasons)
+}
+
 func TestJoinClassify_SwiftSubEventsCarryTheirDriversRule(t *testing.T) {
 	const driver = "P0:target-X:Debug:SwiftDriver Compilation App normal arm64 com.apple.xcode.tools.swift.compiler"
 	report := buildanalyzer.Report{
