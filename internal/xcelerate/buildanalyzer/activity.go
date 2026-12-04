@@ -108,15 +108,15 @@ func JoinManifest(report *Report, manifest Manifest) {
 		}
 	}
 
-	// taskKeys maps a manifest key to the Task.Key that represents its Command.
-	taskKeys := make(map[string]string, len(entries))
+	// rows maps a manifest key to the index of the row that represents its Command.
+	rows := make(map[string]int, len(entries))
 	// A driver's file lists go on one task only: its own row, else its first sub-event.
 	var subEvents []int
 
 	for i := range report.Tasks {
 		task := &report.Tasks[i]
 
-		hit, own := pickCommand(byDescription[normalizeMatchKey(stripInTargetSuffix(task.Key))], extractTarget(task.Key), taskKeys)
+		hit, own := pickCommand(byDescription[normalizeMatchKey(stripInTargetSuffix(task.Key))], extractTarget(task.Key), rows)
 		if !own {
 			var ok bool
 			if hit, ok = matchSwiftDriver(report.Tasks, i, swiftDrivers); !ok {
@@ -134,7 +134,7 @@ func JoinManifest(report *Report, manifest Manifest) {
 			continue
 		}
 
-		taskKeys[hit.manifestKey] = task.Key
+		rows[hit.manifestKey] = i
 		task.Inputs = hit.cmd.Inputs
 		task.Outputs = hit.cmd.Outputs
 		task.Args = hit.cmd.Args
@@ -142,23 +142,35 @@ func JoinManifest(report *Report, manifest Manifest) {
 
 	for _, i := range subEvents {
 		task := &report.Tasks[i]
-		if _, done := taskKeys[task.ManifestKey]; done {
+		if _, done := rows[task.ManifestKey]; done {
 			continue
 		}
 
-		taskKeys[task.ManifestKey] = task.Key
+		rows[task.ManifestKey] = i
 		cmd := manifest.Commands[task.ManifestKey]
 		task.Inputs, task.Outputs, task.Args = cmd.Inputs, cmd.Outputs, cmd.Args
 	}
 
-	var plannedOnly []commandEntry
+	var ran, plannedOnly []commandEntry
 	for _, entry := range entries {
-		if _, done := taskKeys[entry.manifestKey]; !done {
+		if _, done := rows[entry.manifestKey]; done {
+			ran = append(ran, entry)
+		} else {
 			plannedOnly = append(plannedOnly, entry)
 		}
 	}
 
-	for i, key := range plannedTaskKeys(plannedOnly, report.Tasks) {
+	// taskKeys maps a manifest key to the Task.Key that represents its Command.
+	taskKeys := make(map[string]string, len(entries))
+	rowKey := func(entry commandEntry) string { return report.Tasks[rows[entry.manifestKey]].Key }
+
+	// A row with no Command is no edge's end, so it may share a ran row's key.
+	for i, key := range uniqueTaskKeys(ran, rowKey, nil) {
+		taskKeys[ran[i].manifestKey] = key
+		report.Tasks[rows[ran[i].manifestKey]].Key = key
+	}
+
+	for i, key := range uniqueTaskKeys(plannedOnly, plannedTaskKey, report.Tasks) {
 		entry := plannedOnly[i]
 		taskKeys[entry.manifestKey] = key
 		report.Tasks = append(report.Tasks, Task{
@@ -206,7 +218,7 @@ func describedCommands(manifest Manifest) []commandEntry {
 // pickCommand returns the first of cands no earlier row matched whose target
 // is the row's, an empty target on either side matching any; false when there
 // is none.
-func pickCommand(cands []commandEntry, target string, matched map[string]string) (commandEntry, bool) {
+func pickCommand(cands []commandEntry, target string, matched map[string]int) (commandEntry, bool) {
 	for _, c := range cands {
 		if c.target != target && c.target != "" && target != "" {
 			continue
@@ -358,24 +370,24 @@ func normalizeMatchKey(s string) string {
 	return b.String()
 }
 
-// plannedTaskKeys names each planned-only Command by plannedTaskKey, or by its
-// full manifest key where another row takes that name too: one target built
-// for several SDKs, same-named targets of two projects, a package's product
-// and target of one name.
-func plannedTaskKeys(plannedOnly []commandEntry, ran []Task) []string {
-	taken := make(map[string]int, len(ran)+len(plannedOnly))
-	for _, task := range ran {
-		taken[task.Key] = 1
+// uniqueTaskKeys names each of entries by name, or by its full manifest key
+// where another of entries, or a Task in taken, takes that name too: one
+// target built for several SDKs, same-named targets of two projects, a
+// package's product and target of one name.
+func uniqueTaskKeys(entries []commandEntry, name func(commandEntry) string, taken []Task) []string {
+	count := make(map[string]int, len(taken)+len(entries))
+	for _, task := range taken {
+		count[task.Key] = 1
 	}
 
-	keys := make([]string, len(plannedOnly))
-	for i, entry := range plannedOnly {
-		keys[i] = plannedTaskKey(entry)
-		taken[keys[i]]++
+	keys := make([]string, len(entries))
+	for i, entry := range entries {
+		keys[i] = name(entry)
+		count[keys[i]]++
 	}
 
-	for i, entry := range plannedOnly {
-		if taken[keys[i]] > 1 {
+	for i, entry := range entries {
+		if count[keys[i]] > 1 {
 			keys[i] = entry.manifestKey
 		}
 	}

@@ -1324,17 +1324,30 @@ func TestJoinManifest_SameTargetTwiceTakesTheNextUnmatchedCommand(t *testing.T) 
 	simulator := scope + "iphonesimulator27.2:SDK_VARIANT:iphonesimulator:Debug:" + desc
 	row := `SwiftDriver\ Compilation CasePathsMacros normal arm64 com.apple.xcode.tools.swift.compiler (in target 'CasePathsMacros' from project 'swift-case-paths')`
 	report := buildanalyzer.Report{
-		Tasks: []buildanalyzer.Task{{Key: row, Ran: true}, {Key: row, Ran: true}},
+		Tasks: []buildanalyzer.Task{{Key: row, Ran: true}, {Key: row, Ran: true}, {Key: row, Ran: true}},
 	}
 	manifest := buildanalyzer.Manifest{Commands: map[string]buildanalyzer.ManifestCommand{
-		macos:     {Tool: "swift-driver-compilation", Description: desc},
-		simulator: {Tool: "swift-driver-compilation", Description: desc},
+		macos:     {Tool: "swift-driver-compilation", Description: desc, Outputs: []string{"/dd/macos/CasePathsMacros"}},
+		simulator: {Tool: "swift-driver-compilation", Description: desc, Inputs: []string{"/dd/macos/CasePathsMacros"}},
 	}}
 
 	buildanalyzer.JoinManifest(&report, manifest)
 
-	require.Len(t, report.Tasks, 2, "both commands ran, so none is appended as planned-only")
+	require.Len(t, report.Tasks, 3, "both commands ran, so none is appended as planned-only")
 	assert.ElementsMatch(t, []string{macos, simulator}, []string{report.Tasks[0].ManifestKey, report.Tasks[1].ManifestKey})
+	assert.Equal(t, report.Tasks[0].ManifestKey, report.Tasks[0].Key, "two commands' rows of one signature take their manifest keys")
+	assert.Equal(t, report.Tasks[1].ManifestKey, report.Tasks[1].Key, "two commands' rows of one signature take their manifest keys")
+	assert.Equal(t, row, report.Tasks[2].Key, "a row with no command keeps its signature")
+	assert.Equal(t, []buildanalyzer.Dependency{{From: macos, To: simulator}}, report.Dependencies)
+
+	tasksByKey := map[string]int{}
+	for _, task := range report.Tasks {
+		tasksByKey[task.Key]++
+	}
+	for _, dep := range report.Dependencies {
+		assert.Equal(t, 1, tasksByKey[dep.From], "edge source %q names one task", dep.From)
+		assert.Equal(t, 1, tasksByKey[dep.To], "edge target %q names one task", dep.To)
+	}
 }
 
 func TestJoinManifest_ARowWhoseCommandsAreAllTakenStaysUnmatched(t *testing.T) {
