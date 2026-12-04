@@ -72,11 +72,9 @@ func TestClassify_FourBuckets(t *testing.T) {
 	require.Equal(t, ReasonUnclassified, report.Tasks[5].ExecutionReason, "a row with no iteration is not a reused one")
 }
 
-// TestClassify_IterationZeroFallback verifies the "snap.Iteration == 0" path
-// where the activity-log Ran flag is the only signal; rules get RanThisBuild
-// when Ran=true and SkippedUpToDate otherwise, and missing rows still trip
-// ReasonCold.
-func TestClassify_IterationZeroFallback(t *testing.T) {
+// TestClassify_RowsUnderIterationZeroAreUnclassified: llbuild writes no rows
+// before a build commits iteration 1, so rows under 0 contradict the DB.
+func TestClassify_RowsUnderIterationZeroAreUnclassified(t *testing.T) {
 	snap := Snapshot{
 		Iteration: 0,
 		Rules: map[string]RuleResult{
@@ -95,9 +93,9 @@ func TestClassify_IterationZeroFallback(t *testing.T) {
 
 	require.NoError(t, Classify(t.Context(), report, snap))
 
-	require.Equal(t, ReasonRanThisBuild, report.Tasks[0].ExecutionReason)
-	require.Equal(t, ReasonSkippedUpToDate, report.Tasks[1].ExecutionReason)
-	require.Equal(t, ReasonCold, report.Tasks[2].ExecutionReason)
+	assert.Equal(t, ReasonUnclassified, report.Tasks[0].ExecutionReason)
+	assert.Equal(t, ReasonUnclassified, report.Tasks[1].ExecutionReason)
+	assert.Equal(t, ReasonCold, report.Tasks[2].ExecutionReason)
 }
 
 // TestClassify_OnlyTheCommandRuleMatches: a task is classified only through

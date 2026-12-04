@@ -25,8 +25,8 @@ const (
 	// iteration, meaning llbuild reused the prior result. These are the
 	// "incremental skipped" tasks that make warm builds fast.
 	ReasonSkippedUpToDate ExecutionReason = "skipped-up-to-date"
-	// ReasonUnclassified — the row contradicts the snapshot or the log: its iteration is zero or newer
-	// than the snapshot's, or older although the log shows the task ran.
+	// ReasonUnclassified — the row contradicts the snapshot or the log: either iteration is zero, the row's is
+	// newer than the snapshot's, or older although the log shows the task ran.
 	ReasonUnclassified ExecutionReason = "unclassified"
 )
 
@@ -42,10 +42,6 @@ const (
 //   - rule.Iteration == snap.Iteration && !Ran     → ReasonReEvaluatedCached
 //   - 0 < rule.Iteration < snap.Iteration && !Ran  → ReasonSkippedUpToDate
 //   - anything else                                → ReasonUnclassified
-//
-// When snap.Iteration is zero (e.g. the info row was empty) we fall back to
-// activity-log Ran as the Ran/Skipped tiebreaker so warm-build output stays
-// usable; the cold bucket still trips cleanly on missing rows.
 //
 // A ctx error leaves report untouched.
 func Classify(ctx context.Context, report *Report, snap Snapshot) error {
@@ -95,17 +91,11 @@ func lookupRule(rules map[string]RuleResult, task *Task) (RuleResult, bool) {
 }
 
 // reasonForRule folds the iteration comparison and the log's Ran into a bucket.
-// With no info row (snap.Iteration == 0) Ran is the only signal left.
 func reasonForRule(rule RuleResult, iteration int64, ran bool) ExecutionReason {
-	if iteration == 0 {
-		if ran {
-			return ReasonRanThisBuild
-		}
-
-		return ReasonSkippedUpToDate
-	}
-
 	switch {
+	case iteration == 0:
+		// llbuild commits a build's rows with its iteration, which starts at 1.
+		return ReasonUnclassified
 	case rule.Iteration == iteration && ran:
 		return ReasonRanThisBuild
 	case rule.Iteration == iteration:
