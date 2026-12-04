@@ -1114,27 +1114,37 @@ func TestJoinManifest_SameTargetTwiceTakesTheNextUnmatchedCommand(t *testing.T) 
 	assert.ElementsMatch(t, []string{macos, simulator}, []string{report.Tasks[0].ManifestKey, report.Tasks[1].ManifestKey})
 }
 
-func TestJoinManifest_DependencyEdgesUseStrippedKeys(t *testing.T) {
-	// Two manifest commands with prefix; the derived dependency's endpoints
-	// must carry the stripped key form so a reader can grep the Dot output
-	// cleanly.
-	report := buildanalyzer.Report{}
-	manifest := buildanalyzer.Manifest{
-		Commands: map[string]buildanalyzer.ManifestCommand{
-			"P0:target-X:Debug:CompileA": {
-				Tool: "swift-driver-compilation", Description: "CompileA", Outputs: []string{"A.o"},
-			},
-			"P2:target-X:Debug:LdApp": {
-				Tool: "linker", Description: "LdApp", Inputs: []string{"A.o"}, Outputs: []string{"/App"},
-			},
-		},
+func TestJoinManifest_DependencyEndpointsAreTaskKeys(t *testing.T) {
+	const (
+		compile = "SwiftDriver Compilation Nuke normal arm64 com.apple.xcode.tools.swift.compiler"
+		ld      = "Ld /dd/Nuke.framework/Versions/A/Nuke normal"
+		sign    = "CodeSign /dd/Nuke.framework/Versions/A"
+	)
+	subEvent := logKey("SwiftCompile normal arm64 /src/Nuke/ImagePipeline.swift", "Nuke")
+	report := buildanalyzer.Report{
+		Tasks: []buildanalyzer.Task{{Key: subEvent, Ran: true}, {Key: logKey(ld, "Nuke"), Ran: true}},
 	}
+	manifest := buildanalyzer.Manifest{Commands: map[string]buildanalyzer.ManifestCommand{
+		targetKey(0, "Nuke", compile): {Tool: "swift-driver-compilation", Description: compile, Outputs: []string{"/dd/ImagePipeline.o"}},
+		targetKey(2, "Nuke", ld):      {Tool: "linker", Description: ld, Inputs: []string{"/dd/ImagePipeline.o"}, Outputs: []string{"/dd/Nuke"}},
+		targetKey(0, "Nuke", sign):    {Tool: "code-sign-task", Description: sign, Inputs: []string{"/dd/Nuke"}},
+	}}
 
 	buildanalyzer.JoinManifest(&report, manifest)
 
-	require.Len(t, report.Dependencies, 1)
-	assert.Equal(t, "CompileA", report.Dependencies[0].From, "edge uses stripped key, not P0:... prefix")
-	assert.Equal(t, "LdApp", report.Dependencies[0].To)
+	require.Len(t, report.Tasks, 3, "the codesign command is appended as planned-only")
+	keys := map[string]bool{}
+	for _, task := range report.Tasks {
+		keys[task.Key] = true
+	}
+	for _, dep := range report.Dependencies {
+		assert.True(t, keys[dep.From], "edge source %q is no Task.Key", dep.From)
+		assert.True(t, keys[dep.To], "edge target %q is no Task.Key", dep.To)
+	}
+	assert.ElementsMatch(t, []buildanalyzer.Dependency{
+		{From: subEvent, To: logKey(ld, "Nuke")},
+		{From: logKey(ld, "Nuke"), To: sign},
+	}, report.Dependencies)
 }
 
 // TestReadReport_RealSample reads the sibling xcactivitylog package's CasProbe

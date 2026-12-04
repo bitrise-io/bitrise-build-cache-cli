@@ -47,10 +47,8 @@ type Task struct {
 	// `P<N>:` prefix (0 when the prefix is absent — phony / Gate / virtual
 	// nodes). Lower runs earlier.
 	Priority int `json:"priority,omitempty"`
-	// ManifestKey preserves the full unparsed llbuild key (with the `P<N>:`
-	// prefix) so callers who need to correlate back to a specific manifest
-	// entry still can; the primary Key field holds the stripped form that
-	// Dependency edges reference.
+	// ManifestKey is the matched Command's full llbuild key, `P<N>:` prefix
+	// included; Dependency edges reference Key, not this.
 	ManifestKey string `json:"manifestKey,omitempty"`
 }
 
@@ -67,7 +65,7 @@ type BuildMeta struct {
 // Dependency is a directed edge in the task graph, derived from the
 // manifest commands' input/output file paths: when Command A lists file F as
 // an output and Command B lists F as an input, B depends on A and the join
-// emits `Dependency{From: A.Key, To: B.Key}`.
+// emits `Dependency{From, To}` holding the Task.Keys that represent A and B.
 type Dependency struct {
 	From string `json:"from"`
 	To   string `json:"to"`

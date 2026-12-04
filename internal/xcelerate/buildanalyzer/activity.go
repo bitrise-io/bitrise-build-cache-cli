@@ -86,20 +86,13 @@ func MostRecentActivityLog(derivedData string) (string, error) {
 //   - appends a synthetic Task (Ran=false, Planned=true) for every Command
 //     that had no activity-log section.
 //   - derives Dependency edges from the manifest's input/output file-path
-//     join: when Command A outputs file F and Command B inputs F, emit
-//     Dependency{From: A.Key, To: B.Key} — using the priority-stripped key
-//     on both ends so the edge strings read cleanly.
+//     join: when Command A outputs file F and Command B inputs F, emit an
+//     edge between the Task.Keys that represent A and B in the report.
 //
 // Commands with no description are orchestration artifacts (phony,
 // stale-file-removal, create-build-directory …) that never produce an
 // activity-log section; they're skipped entirely so the DAG stays readable.
 func JoinManifest(report *Report, manifest Manifest) {
-	// Index Commands by description. Each commandEntry carries
-	// BOTH the stripped key (used for Report-side identity + edges) and the
-	// original manifestKey (used for the matched-set bookkeeping), so a
-	// re-run on the same report stays idempotent and dependency emission
-	// uses the clean string.
-
 	entries := describedCommands(manifest)
 
 	byDescription := make(map[string][]commandEntry, len(entries))
@@ -125,14 +118,15 @@ func JoinManifest(report *Report, manifest Manifest) {
 		}
 	}
 
-	matched := make(map[string]struct{}, len(manifest.Commands))
+	// taskKeys maps a manifest key to the Task.Key that represents its Command.
+	taskKeys := make(map[string]string, len(entries))
 	// A driver's file lists go on one task only: its own row, else its first sub-event.
 	var subEvents []int
 
 	for i := range report.Tasks {
 		task := &report.Tasks[i]
 
-		hit, own := pickCommand(byDescription[normalizeMatchKey(stripInTargetSuffix(task.Key))], extractTarget(task.Key), matched)
+		hit, own := pickCommand(byDescription[normalizeMatchKey(stripInTargetSuffix(task.Key))], extractTarget(task.Key), taskKeys)
 		if !own {
 			var ok bool
 			if hit, ok = matchSwiftDriver(task.Key, swiftDriverCompilations); !ok {
@@ -151,7 +145,9 @@ func JoinManifest(report *Report, manifest Manifest) {
 			continue
 		}
 
-		matched[hit.manifestKey] = struct{}{}
+		if _, seen := taskKeys[hit.manifestKey]; !seen {
+			taskKeys[hit.manifestKey] = task.Key
+		}
 		task.Inputs = hit.cmd.Inputs
 		task.Outputs = hit.cmd.Outputs
 		task.Args = hit.cmd.Args
@@ -159,22 +155,24 @@ func JoinManifest(report *Report, manifest Manifest) {
 
 	for _, i := range subEvents {
 		task := &report.Tasks[i]
-		if _, done := matched[task.ManifestKey]; done {
+		if _, done := taskKeys[task.ManifestKey]; done {
 			continue
 		}
 
-		matched[task.ManifestKey] = struct{}{}
+		taskKeys[task.ManifestKey] = task.Key
 		cmd := manifest.Commands[task.ManifestKey]
 		task.Inputs, task.Outputs, task.Args = cmd.Inputs, cmd.Outputs, cmd.Args
 	}
 
 	for _, entry := range entries {
-		if _, done := matched[entry.manifestKey]; done {
+		if _, done := taskKeys[entry.manifestKey]; done {
 			continue
 		}
 
+		key := plannedTaskKey(entry.manifestKey, entry.cmd.Description)
+		taskKeys[entry.manifestKey] = key
 		report.Tasks = append(report.Tasks, Task{
-			Key:         entry.strippedKey,
+			Key:         key,
 			ManifestKey: entry.manifestKey,
 			Priority:    entry.priority,
 			Tool:        entry.cmd.Tool,
@@ -187,7 +185,7 @@ func JoinManifest(report *Report, manifest Manifest) {
 		})
 	}
 
-	report.Dependencies = deriveDependencies(manifest)
+	report.Dependencies = deriveDependencies(entries, taskKeys)
 }
 
 // describedCommands lists the Commands that carry a description, sorted by
@@ -201,7 +199,6 @@ func describedCommands(manifest Manifest) []commandEntry {
 
 		priority, target := parseManifestKey(key)
 		entries = append(entries, commandEntry{
-			strippedKey: plannedTaskKey(key, cmd.Description),
 			manifestKey: key,
 			target:      target,
 			priority:    priority,
@@ -217,7 +214,7 @@ func describedCommands(manifest Manifest) []commandEntry {
 // pickCommand picks a row's Command among those sharing its description:
 // never another target's, its own target's over a target-less one, and one
 // no earlier row matched over one a repeated row matches again.
-func pickCommand(cands []commandEntry, target string, matched map[string]struct{}) (commandEntry, bool) {
+func pickCommand(cands []commandEntry, target string, matched map[string]string) (commandEntry, bool) {
 	best, bestRank := commandEntry{}, -1
 	for _, c := range cands {
 		if c.target != target && c.target != "" && target != "" {
@@ -270,54 +267,36 @@ func swiftVariantArch(s string) string {
 // commandEntry mirrors JoinManifest's inner type; exported at package scope
 // so the helpers can take it as a parameter.
 type commandEntry struct {
-	strippedKey string
 	manifestKey string
 	target      string
 	priority    int
 	cmd         ManifestCommand
 }
 
-// deriveDependencies walks the manifest commands and emits one edge per
-// input/output file-path join. Orchestration commands (empty description) are
-// skipped on both sides so the DAG surfaces real tasks only. Edge endpoints
-// carry the priority-stripped key form to match Task.Key.
-func deriveDependencies(manifest Manifest) []Dependency {
-	// Index: file path -> list of stripped command keys that produce it.
-	producers := make(map[string][]string, len(manifest.Commands))
-
-	for key, cmd := range manifest.Commands {
-		if cmd.Description == "" {
-			continue
-		}
-
-		stripped := plannedTaskKey(key, cmd.Description)
-		for _, out := range cmd.Outputs {
-			producers[out] = append(producers[out], stripped)
+// deriveDependencies emits one edge per file a Command outputs and another
+// inputs, naming each Command by its Task.Key in taskKeys.
+func deriveDependencies(entries []commandEntry, taskKeys map[string]string) []Dependency {
+	producers := make(map[string][]string, len(entries))
+	for _, e := range entries {
+		for _, out := range e.cmd.Outputs {
+			producers[out] = append(producers[out], taskKeys[e.manifestKey])
 		}
 	}
 
-	seen := make(map[string]struct{}, len(manifest.Commands))
-	deps := make([]Dependency, 0, len(manifest.Commands))
+	seen := make(map[Dependency]struct{}, len(entries))
+	deps := make([]Dependency, 0, len(entries))
 
-	for consumerKey, cmd := range manifest.Commands {
-		if cmd.Description == "" {
-			continue
-		}
-
-		strippedConsumer := plannedTaskKey(consumerKey, cmd.Description)
-		for _, in := range cmd.Inputs {
-			for _, producerKey := range producers[in] {
-				if producerKey == strippedConsumer {
+	for _, e := range entries {
+		to := taskKeys[e.manifestKey]
+		for _, in := range e.cmd.Inputs {
+			for _, from := range producers[in] {
+				dep := Dependency{From: from, To: to}
+				if _, dup := seen[dep]; dup || from == to {
 					continue
 				}
+				seen[dep] = struct{}{}
 
-				edgeID := producerKey + "\x00" + strippedConsumer
-				if _, dup := seen[edgeID]; dup {
-					continue
-				}
-				seen[edgeID] = struct{}{}
-
-				deps = append(deps, Dependency{From: producerKey, To: strippedConsumer})
+				deps = append(deps, dep)
 			}
 		}
 	}
