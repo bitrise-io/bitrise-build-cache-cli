@@ -18,9 +18,9 @@ const (
 	// iteration counter AND the activity log confirmed the command actually
 	// executed. Set only when both signals line up.
 	ReasonRanThisBuild ExecutionReason = "ran-this-build"
-	// ReasonReEvaluatedCached — the task's rule row carries the current
-	// build's iteration but the activity log has no section for the task.
-	ReasonReEvaluatedCached ExecutionReason = "re-evaluated-cached"
+	// ReasonRanUnlogged — llbuild ran the task this build, but no activity-log section joined it: Xcode
+	// logs none for some tasks (e.g. `LinkAssetCatalogSignature`), or the join missed.
+	ReasonRanUnlogged ExecutionReason = "ran-unlogged"
 	// ReasonSkippedUpToDate — the task's rule row exists but carries an older
 	// iteration, meaning llbuild reused the prior result. These are the
 	// "incremental skipped" tasks that make warm builds fast.
@@ -39,7 +39,7 @@ const (
 // Classification compares rule.Iteration against snap.Iteration:
 //   - no row                                       → ReasonCold
 //   - rule.Iteration == snap.Iteration && Ran      → ReasonRanThisBuild
-//   - rule.Iteration == snap.Iteration && !Ran     → ReasonReEvaluatedCached
+//   - rule.Iteration == snap.Iteration && !Ran     → ReasonRanUnlogged
 //   - 0 < rule.Iteration < snap.Iteration && !Ran  → ReasonSkippedUpToDate
 //   - anything else                                → ReasonUnclassified
 //
@@ -99,7 +99,7 @@ func reasonForRule(rule RuleResult, iteration int64, ran bool) ExecutionReason {
 	case rule.Iteration == iteration && ran:
 		return ReasonRanThisBuild
 	case rule.Iteration == iteration:
-		return ReasonReEvaluatedCached
+		return ReasonRanUnlogged
 	case rule.Iteration > 0 && rule.Iteration < iteration && !ran:
 		return ReasonSkippedUpToDate
 	default:

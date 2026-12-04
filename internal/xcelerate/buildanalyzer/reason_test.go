@@ -129,11 +129,9 @@ func TestClassify_OnlyTheCommandRuleMatches(t *testing.T) {
 	assert.Empty(t, report.Tasks[2].Signature)
 }
 
-// TestClassify_ReEvaluatedCached_WhenRanIsFalse pins the new six-bucket
-// branch: a rule whose iteration matches the snapshot's but whose Task has
-// no activity-log section (Ran=false) reads as ReasonReEvaluatedCached —
-// llbuild touched the rule but did not invoke the underlying command.
-func TestClassify_ReEvaluatedCached_WhenRanIsFalse(t *testing.T) {
+// TestClassify_RanUnlogged_WhenRanIsFalse: llbuild wrote the row this build,
+// so it ran the task, but no log section joined it.
+func TestClassify_RanUnlogged_WhenRanIsFalse(t *testing.T) {
 	snap := Snapshot{
 		Iteration: 7,
 		Rules: map[string]RuleResult{
@@ -149,7 +147,7 @@ func TestClassify_ReEvaluatedCached_WhenRanIsFalse(t *testing.T) {
 
 	require.NoError(t, Classify(t.Context(), report, snap))
 
-	assert.Equal(t, ReasonReEvaluatedCached, report.Tasks[0].ExecutionReason)
+	assert.Equal(t, ReasonRanUnlogged, report.Tasks[0].ExecutionReason)
 }
 
 func TestClassify_RerunReplacesEarlierResults(t *testing.T) {
