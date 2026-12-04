@@ -266,10 +266,10 @@ func TestReadBuildDB_RefusesABuildInProgress(t *testing.T) {
 }
 
 func TestWhileUnchanged_RejectsAWriteDuringTheRead(t *testing.T) {
-	path := prepareTempDB(t, []insertRow{{keyID: 1, key: "CA", builtAt: 1}}, 1)
-
 	for name, readErr := range map[string]error{"read ok": nil, "torn read": assert.AnError} {
 		t.Run(name, func(t *testing.T) {
+			path := prepareTempDB(t, []insertRow{{keyID: 1, key: "CA", builtAt: 1}}, 1)
+
 			_, err := whileUnchanged(path, func() (int, error) {
 				later := time.Now().Add(time.Hour)
 
