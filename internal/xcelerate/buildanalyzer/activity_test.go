@@ -1,0 +1,766 @@
+//go:build unit
+
+package buildanalyzer_test
+
+import (
+	"bytes"
+	"compress/gzip"
+	"encoding/binary"
+	"encoding/hex"
+	"fmt"
+	"math"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/buildanalyzer"
+)
+
+// slfBuilder synthesizes an SLF payload token-by-token so the test suite has
+// a fixture that doesn't depend on a real Xcode run.
+type slfBuilder struct {
+	buf bytes.Buffer
+}
+
+func (b *slfBuilder) magic() *slfBuilder {
+	b.buf.WriteString("SLF0")
+
+	return b
+}
+
+func (b *slfBuilder) intTok(n int64) *slfBuilder {
+	fmt.Fprintf(&b.buf, "%d#", n)
+
+	return b
+}
+
+func (b *slfBuilder) strTok(s string) *slfBuilder {
+	fmt.Fprintf(&b.buf, "%d\"%s", len(s), s)
+
+	return b
+}
+
+func (b *slfBuilder) nilTok() *slfBuilder {
+	b.buf.WriteByte('-')
+
+	return b
+}
+
+func (b *slfBuilder) classNameTok(s string) *slfBuilder {
+	fmt.Fprintf(&b.buf, "%d%%%s", len(s), s)
+
+	return b
+}
+
+func (b *slfBuilder) classRefTok(idx int64) *slfBuilder {
+	fmt.Fprintf(&b.buf, "%d@", idx)
+
+	return b
+}
+
+func (b *slfBuilder) listHeader(n int64) *slfBuilder {
+	fmt.Fprintf(&b.buf, "%d(", n)
+
+	return b
+}
+
+func (b *slfBuilder) doubleTok(f float64) *slfBuilder {
+	raw := make([]byte, 8)
+	binary.LittleEndian.PutUint64(raw, math.Float64bits(f))
+	b.buf.WriteString(hex.EncodeToString(raw))
+	b.buf.WriteByte('^')
+
+	return b
+}
+
+func (b *slfBuilder) bytes() []byte { return b.buf.Bytes() }
+
+// buildSynthLog writes a gzipped SLF payload of one top-level section with
+// tasks as its subsections; times are CF absolute-time seconds.
+func buildSynthLog(t *testing.T, buildTitle string, buildStart, buildStop float64, tasks []synthTask) []byte {
+	t.Helper()
+
+	b := &slfBuilder{}
+	b.magic().intTok(13)                    // logFormatVersion
+	b.classNameTok("IDEActivityLogSection") // pool[1]
+	b.section(1, buildTitle, buildStart, buildStop).listHeader(int64(len(tasks)))
+	b.classNameTok("IDEActivityLogCommandInvocationSection") // pool[2]
+
+	for _, task := range tasks {
+		b.task(2, task)
+	}
+	b.sectionTail(synthTask{})
+
+	return gzipBody(t, b.bytes())
+}
+
+// section writes the fields ahead of a section's subsections.
+func (b *slfBuilder) section(classRef int64, title string, started, stopped float64) *slfBuilder {
+	b.classRefTok(classRef)
+	b.intTok(0)
+	b.strTok("Xcode.IDEActivityLogDomainType.BuildLog")
+	b.strTok(title)
+	b.strTok(title) // signature mirrors title for the enclosing section
+	b.doubleTok(started)
+	b.doubleTok(stopped)
+
+	return b
+}
+
+func (b *slfBuilder) task(classRef int64, task synthTask) *slfBuilder {
+	b.classRefTok(classRef)
+	b.intTok(2)
+	b.strTok("com.apple.dt.IDE.BuildLogSection")
+	b.strTok(task.title)
+	b.strTok(task.signature)
+	b.doubleTok(task.started)
+	b.doubleTok(task.stopped)
+	if len(task.children) > 0 {
+		b.listHeader(int64(len(task.children)))
+		for _, child := range task.children {
+			b.task(classRef, child)
+		}
+	} else {
+		b.nilTok()
+	}
+
+	return b.sectionTail(task)
+}
+
+// sectionTail writes the fields a section carries after its subsections.
+func (b *slfBuilder) sectionTail(task synthTask) *slfBuilder {
+	b.optStrTok(task.text)
+	b.nilTok()
+	b.intTok(0)
+	b.intTok(0)
+	b.intTok(0)
+	b.intTok(0)
+	b.nilTok()
+	b.nilTok()
+	b.optStrTok(task.commandDetail)
+	b.optStrTok(task.uuid)
+	b.nilTok()
+	b.optStrTok(task.xcbuildSignature)
+	b.listHeader(0)
+	b.intTok(0)
+
+	return b
+}
+
+func (b *slfBuilder) optStrTok(s string) *slfBuilder {
+	if s == "" {
+		return b.nilTok()
+	}
+
+	return b.strTok(s)
+}
+
+func gzipBody(t *testing.T, body []byte) []byte {
+	t.Helper()
+
+	var gz bytes.Buffer
+	gw := gzip.NewWriter(&gz)
+	_, err := gw.Write(body)
+	require.NoError(t, err)
+	require.NoError(t, gw.Close())
+
+	return gz.Bytes()
+}
+
+type synthTask struct {
+	title         string
+	signature     string
+	started       float64
+	stopped       float64
+	commandDetail string
+	uuid          string
+	text          string
+	// xcbuildSignature is the raw hex-encoded field; empty writes nil.
+	xcbuildSignature string
+	// children are written as subsections, ahead of the section's remaining fields.
+	children []synthTask
+}
+
+// createBuildDescriptionTask is the section that names hash as the build's build description.
+func createBuildDescriptionTask(hash string, at float64) synthTask {
+	return synthTask{
+		title:            "Create build description",
+		signature:        "CreateBuildDescription",
+		started:          at,
+		stopped:          at,
+		commandDetail:    "CreateBuildDescription",
+		uuid:             "0D0D0D0D-BBBB-CCCC-DDDD-EEEEEEEEEEEE",
+		xcbuildSignature: hex.EncodeToString(append([]byte{0x01}, hash...)),
+	}
+}
+
+func writeSynthLog(t *testing.T, name string, body []byte) string {
+	t.Helper()
+	dir := t.TempDir()
+	path := filepath.Join(dir, name)
+	require.NoError(t, os.WriteFile(path, body, 0o644))
+
+	return path
+}
+
+func TestReadReport_Synthesized_SingleOKTask(t *testing.T) {
+	const start = 812533954.0
+	const stop = 812533955.5
+
+	body := buildSynthLog(t, "Build CasProbe", start, stop+1, []synthTask{{
+		title:         "Compile Swift sources",
+		signature:     "SwiftCompile normal arm64 Foo.swift (in target 'CasProbe' from project 'CasProbe')",
+		started:       start,
+		stopped:       stop,
+		commandDetail: "builtin-SwiftDriver -- swiftc -module-name CasProbe Foo.swift",
+		uuid:          "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE",
+	}})
+	path := writeSynthLog(t, "synth.xcactivitylog", body)
+
+	report, err := buildanalyzer.ReadReport(path)
+	require.NoError(t, err)
+
+	require.Len(t, report.Tasks, 1)
+	task := report.Tasks[0]
+	assert.Equal(t, "SwiftCompile normal arm64 Foo.swift (in target 'CasProbe' from project 'CasProbe')", task.Key)
+	assert.Equal(t, "CasProbe", task.Target)
+	assert.Equal(t, "SwiftCompile", task.Tool)
+	assert.InDelta(t, 1500*time.Millisecond, task.Duration, float64(10*time.Millisecond))
+	assert.False(t, task.StartedAt.IsZero(), "StartedAt should decode from CF absolute time")
+	assert.Equal(t, "Build CasProbe", report.Build.Title)
+	assert.False(t, report.Build.StartedAt.IsZero())
+}
+
+func TestReadReport_Synthesized_MultipleTasks_PreservesOrder(t *testing.T) {
+	const base = 812533954.0
+
+	body := buildSynthLog(t, "Build Foo", base, base+10, []synthTask{
+		{
+			title:         "Compile A",
+			signature:     "SwiftCompile A (in target 'Foo' from project 'Foo')",
+			started:       base + 1,
+			stopped:       base + 2,
+			commandDetail: "swiftc A.swift",
+			uuid:          "11111111-1111-1111-1111-111111111111",
+		},
+		{
+			title:         "Link Foo",
+			signature:     "Ld /Foo.app/Foo normal arm64 (in target 'Foo' from project 'Foo')",
+			started:       base + 3,
+			stopped:       base + 4,
+			commandDetail: "clang -o Foo",
+			uuid:          "22222222-2222-2222-2222-222222222222",
+		},
+	})
+	path := writeSynthLog(t, "multi.xcactivitylog", body)
+
+	report, err := buildanalyzer.ReadReport(path)
+	require.NoError(t, err)
+
+	require.Len(t, report.Tasks, 2)
+	assert.Equal(t, "SwiftCompile", report.Tasks[0].Tool)
+	assert.Equal(t, "Ld", report.Tasks[1].Tool)
+	assert.Equal(t, "Foo", report.Tasks[0].Target)
+	assert.Equal(t, "Foo", report.Tasks[1].Target)
+}
+
+func TestReadReport_Synthesized_Errors(t *testing.T) {
+	const base = 812533954.0
+
+	body := buildSynthLog(t, "Build Foo", base, base+5, []synthTask{{
+		title:         "Compile Bad",
+		signature:     "SwiftCompile Bad.swift (in target 'Foo' from project 'Foo')",
+		started:       base + 1,
+		stopped:       base + 2,
+		commandDetail: "swiftc -module-name Foo -Onone -enable-testing -target arm64-apple-macos14.0 -sdk /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk -I /DD/Build/Products/Debug Bad.swift",
+		text:          "Bad.swift:12:5: error: cannot find 'nope' in scope\rBad.swift:13:1: warning: unused\nerror: compilation failed\nBad.swift:12:5: error: cannot find 'nope' in scope\n",
+		uuid:          "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE",
+	}})
+	path := writeSynthLog(t, "fail.xcactivitylog", body)
+
+	report, err := buildanalyzer.ReadReport(path)
+	require.NoError(t, err)
+
+	require.Len(t, report.Tasks, 1)
+	assert.Equal(t, []string{
+		"Bad.swift:12:5: error: cannot find 'nope' in scope",
+		"error: compilation failed",
+	}, report.Tasks[0].Errors, "the output's `error:` lines, deduped, even when the command line is longer")
+}
+
+func TestReadReport_Synthesized_Errors_TrailingTextLandsInLastOpenedSection(t *testing.T) {
+	const base = 812533954.0
+
+	link := synthTask{
+		title:         "Link Foo",
+		signature:     "Ld /Foo.app/Foo normal (in target 'Foo' from project 'Foo')",
+		started:       base + 1,
+		stopped:       base + 3,
+		commandDetail: "clang -o Foo",
+		text:          "clang: error: linker command failed with exit code 1\n",
+		uuid:          "11111111-1111-1111-1111-111111111111",
+		children: []synthTask{{
+			title:         "Write file list",
+			signature:     "WriteAuxiliaryFile /Foo.LinkFileList (in target 'Foo' from project 'Foo')",
+			started:       base + 1,
+			stopped:       base + 2,
+			commandDetail: "WriteAuxiliaryFile /Foo.LinkFileList",
+			text:          "error: cannot write /Foo.LinkFileList\n",
+			uuid:          "22222222-2222-2222-2222-222222222222",
+		}},
+	}
+
+	b := &slfBuilder{}
+	b.magic().intTok(13)
+	b.classNameTok("IDEActivityLogSection") // pool[1]
+	b.section(1, "Build Foo", base, base+5).listHeader(1)
+	b.classNameTok("IDEActivityLogCommandInvocationSection") // pool[2]
+	b.task(2, link).sectionTail(synthTask{text: "error: build failed\r"})
+	path := writeSynthLog(t, "nested-fail.xcactivitylog", gzipBody(t, b.bytes()))
+
+	report, err := buildanalyzer.ReadReport(path)
+	require.NoError(t, err)
+
+	require.Len(t, report.Tasks, 2)
+	assert.Empty(t, report.Tasks[0].Errors)
+	assert.Equal(t, []string{
+		"error: cannot write /Foo.LinkFileList",
+		"clang: error: linker command failed with exit code 1",
+		"error: build failed",
+	}, report.Tasks[1].Errors)
+}
+
+// A nil header string reads as empty rather than pulling a later string into its place.
+func TestReadReport_Synthesized_NilHeaderStrings(t *testing.T) {
+	const (
+		base      = 812533954.0
+		signature = "SwiftCompile A (in target 'Foo' from project 'Foo')"
+	)
+
+	b := &slfBuilder{}
+	b.magic().intTok(13)
+	b.classNameTok("IDEActivityLogSection") // pool[1]
+	b.classRefTok(1).intTok(0).nilTok().strTok("Build Foo").strTok("Build Foo signature").doubleTok(base).doubleTok(base + 5).listHeader(1)
+	b.classNameTok("IDEActivityLogCommandInvocationSection") // pool[2]
+	b.classRefTok(2).intTok(2).nilTok().nilTok().strTok(signature).doubleTok(base + 1).doubleTok(base + 2).nilTok()
+	b.sectionTail(synthTask{
+		text:          "Compiling A.swift\r",
+		commandDetail: "swiftc A.swift",
+		uuid:          "11111111-1111-1111-1111-111111111111",
+	})
+	path := writeSynthLog(t, "nil-header.xcactivitylog", gzipBody(t, b.bytes()))
+
+	report, err := buildanalyzer.ReadReport(path)
+	require.NoError(t, err)
+
+	assert.Equal(t, "Build Foo", report.Build.Title)
+	require.Len(t, report.Tasks, 1)
+	assert.Equal(t, signature, report.Tasks[0].Key)
+	assert.Equal(t, "Foo", report.Tasks[0].Target)
+	assert.InDelta(t, time.Second, report.Tasks[0].Duration, float64(time.Millisecond))
+}
+
+// A header missing a string is out of shape, so the section is skipped.
+func TestReadReport_Synthesized_CommandSectionWithTwoStrings_Skipped(t *testing.T) {
+	const base = 812533954.0
+
+	b := &slfBuilder{}
+	b.magic().intTok(13)
+	b.classNameTok("IDEActivityLogSection") // pool[1]
+	b.section(1, "Build Foo", base, base+5)
+	b.classNameTok("IDEActivityLogCommandInvocationSection") // pool[2]
+	b.classRefTok(2).intTok(2).strTok("Compile A").strTok("SwiftCompile A (in target 'Foo' from project 'Foo')").doubleTok(base + 1).doubleTok(base + 2)
+	path := writeSynthLog(t, "two-strings.xcactivitylog", gzipBody(t, b.bytes()))
+
+	report, err := buildanalyzer.ReadReport(path)
+	require.NoError(t, err)
+
+	assert.Equal(t, "Build Foo", report.Build.Title)
+	assert.Empty(t, report.Tasks)
+}
+
+// buildSynthLogMultiSection writes a gzipped SLF payload of consecutive
+// IDEActivityLogSections, each naming its own build description when hash is set.
+func buildSynthLogMultiSection(t *testing.T, builds []synthBuild) []byte {
+	t.Helper()
+
+	b := &slfBuilder{}
+	b.magic()
+	b.intTok(13)
+	b.classNameTok("IDEActivityLogSection")                  // pool[1]
+	b.classNameTok("IDEActivityLogCommandInvocationSection") // pool[2]
+
+	for _, build := range builds {
+		b.section(1, build.title, build.started, build.stopped)
+		if build.hash != "" {
+			b.task(2, createBuildDescriptionTask(build.hash, build.started))
+		}
+	}
+
+	return gzipBody(t, b.bytes())
+}
+
+type synthBuild struct {
+	title   string
+	started float64
+	stopped float64
+	hash    string
+}
+
+func TestReadReport_MultipleSections_PicksLongest(t *testing.T) {
+	const (
+		base      = 812533954.0
+		shortPlan = "11111111111111111111111111111111"
+		longPlan  = "22222222222222222222222222222222"
+	)
+
+	tests := []struct {
+		name         string
+		sections     []synthBuild
+		wantTitle    string
+		wantDuration time.Duration
+		wantHash     string
+	}{
+		{
+			name: "microsecond section first",
+			sections: []synthBuild{
+				{title: "Prepare packages", started: base, stopped: base + 0.0002, hash: shortPlan},
+				{title: "Build Nuke", started: base + 1, stopped: base + 6, hash: longPlan},
+			},
+			wantTitle:    "Build Nuke",
+			wantDuration: 5 * time.Second,
+			wantHash:     longPlan,
+		},
+		{
+			name: "longest section first",
+			sections: []synthBuild{
+				{title: "Build Nuke", started: base, stopped: base + 5, hash: longPlan},
+				{title: "Prepare packages", started: base + 6, stopped: base + 6.0002, hash: shortPlan},
+			},
+			wantTitle:    "Build Nuke",
+			wantDuration: 5 * time.Second,
+			wantHash:     longPlan,
+		},
+		{
+			name: "later section starts inside the earlier one and outlasts it",
+			sections: []synthBuild{
+				{title: "Prepare packages", started: base, stopped: base + 0.000113, hash: shortPlan},
+				{title: "Build Nuke", started: base + 0.0001, stopped: base + 21.9301, hash: longPlan},
+			},
+			wantTitle:    "Build Nuke",
+			wantDuration: 21930 * time.Millisecond,
+			wantHash:     longPlan,
+		},
+		{
+			name: "equal durations keep the first",
+			sections: []synthBuild{
+				{title: "Build A", started: base, stopped: base + 2},
+				{title: "Build B", started: base + 3, stopped: base + 5},
+			},
+			wantTitle:    "Build A",
+			wantDuration: 2 * time.Second,
+		},
+		{
+			name: "longest section names no plan",
+			sections: []synthBuild{
+				{title: "Prepare packages", started: base, stopped: base + 0.0002, hash: shortPlan},
+				{title: "Build Nuke", started: base + 1, stopped: base + 6},
+			},
+			wantTitle:    "Build Nuke",
+			wantDuration: 5 * time.Second,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			path := writeSynthLog(t, "multi.xcactivitylog", buildSynthLogMultiSection(t, tc.sections))
+
+			report, err := buildanalyzer.ReadReport(path)
+			require.NoError(t, err)
+
+			assert.Equal(t, tc.wantTitle, report.Build.Title)
+			assert.InDelta(t, tc.wantDuration, report.Build.Duration, float64(time.Millisecond))
+			assert.Equal(t, tc.wantHash, report.Build.BuildDescriptionHash)
+		})
+	}
+}
+
+// TestReadReport_CommandLineBuildLog mirrors an xcodebuild log: the top-level
+// section is an IDECommandLineBuildLog and IDEActivityLogSection only appears
+// nested, for the sub-millisecond package preparation.
+func TestReadReport_CommandLineBuildLog(t *testing.T) {
+	const (
+		base  = 817467066.12388
+		stop  = 817467125.972554
+		hash  = "7d51fd30678a682f67f3d160cb08c0bb"
+		title = "Building project Nuke with scheme Nuke and configuration Debug"
+	)
+
+	b := &slfBuilder{}
+	b.magic()
+	b.intTok(13)
+	b.classNameTok("IDECommandLineBuildLog") // pool[1]
+	b.section(1, title, base, stop)
+	b.classNameTok("IDEActivityLogCommandInvocationSection") // pool[2]
+	b.task(2, synthTask{
+		title:         "Compute target dependency graph for package preparation",
+		signature:     "ComputePackagePrebuildTargetDependencyGraph",
+		started:       base + 0.004,
+		stopped:       base + 0.009,
+		commandDetail: "ComputePackagePrebuildTargetDependencyGraph",
+		uuid:          "11111111-1111-1111-1111-111111111111",
+	})
+	b.classNameTok("IDEActivityLogSection") // pool[3]
+	b.section(3, "Prepare packages", base+0.0097, base+0.0100)
+	b.task(2, createBuildDescriptionTask(hash, base+0.05))
+
+	path := writeSynthLog(t, "cli.xcactivitylog", gzipBody(t, b.bytes()))
+
+	report, err := buildanalyzer.ReadReport(path)
+	require.NoError(t, err)
+
+	assert.Equal(t, title, report.Build.Title)
+	assert.InDelta(t, 59848674*time.Microsecond, report.Build.Duration, float64(time.Millisecond))
+	assert.Equal(t, time.Date(2026, 11, 27, 10, 12, 5, 972554000, time.UTC), report.Build.FinishedAt.Round(time.Microsecond))
+	assert.Equal(t, hash, report.Build.BuildDescriptionHash)
+	assert.Len(t, report.Tasks, 2)
+}
+
+// An IDEActivityLogMajorGroupSection opens its own buffer, so its text stays out of the task before it.
+func TestReadReport_MajorGroupSection(t *testing.T) {
+	const base = 812533954.0
+
+	b := &slfBuilder{}
+	b.magic().intTok(13)
+	b.classNameTok("IDEActivityLogSection") // pool[1]
+	b.section(1, "Build Foo", base, base+5).listHeader(2)
+	b.classNameTok("IDEActivityLogCommandInvocationSection") // pool[2]
+	b.task(2, synthTask{
+		title:         "Compile A",
+		signature:     "SwiftCompile A (in target 'Foo' from project 'Foo')",
+		started:       base + 1,
+		stopped:       base + 2,
+		commandDetail: "swiftc A.swift",
+		uuid:          "11111111-1111-1111-1111-111111111111",
+	})
+	b.classNameTok("IDEActivityLogMajorGroupSection") // pool[3]
+	// Spans the whole build, so the top-level section only wins as the first opened.
+	b.task(3, synthTask{title: "Build target Bar", signature: "Build target Bar", started: base, stopped: base + 5, text: "error: target Bar failed\r"})
+	b.sectionTail(synthTask{})
+	path := writeSynthLog(t, "major-group.xcactivitylog", gzipBody(t, b.bytes()))
+
+	report, err := buildanalyzer.ReadReport(path)
+	require.NoError(t, err)
+
+	require.Len(t, report.Tasks, 1)
+	assert.Empty(t, report.Tasks[0].Errors)
+	assert.Equal(t, "Build Foo", report.Build.Title)
+}
+
+func TestReadReport_BuildDescriptionHash(t *testing.T) {
+	const (
+		base = 812533954.0
+		hash = "aa9ccd877f32332a658e475ae8d30b1c"
+	)
+
+	// Other tasks carry the same 0x01+hash xcbuildSignature shape.
+	foreign := synthTask{
+		title:            "Validate CAS contents",
+		signature:        "ValidateCAS /cas",
+		started:          base,
+		stopped:          base + 1,
+		commandDetail:    "ValidateCAS /cas",
+		uuid:             "0E0E0E0E-BBBB-CCCC-DDDD-EEEEEEEEEEEE",
+		xcbuildSignature: hex.EncodeToString(append([]byte{0x01}, "dbb304def2c3664d6daf1ce09553476c"...)),
+	}
+
+	tests := []struct {
+		name  string
+		tasks []synthTask
+		want  string
+	}{
+		{name: "named by CreateBuildDescription", tasks: []synthTask{foreign, createBuildDescriptionTask(hash, base)}, want: hash},
+		{name: "no CreateBuildDescription section", tasks: []synthTask{foreign}},
+		{name: "unsigned CreateBuildDescription does not claim the next section's signature", tasks: []synthTask{func() synthTask {
+			task := createBuildDescriptionTask(hash, base)
+			task.xcbuildSignature = ""
+
+			return task
+		}(), foreign}},
+		{name: "signature not 0x01-prefixed", tasks: []synthTask{func() synthTask {
+			task := createBuildDescriptionTask(hash, base)
+			task.xcbuildSignature = hex.EncodeToString(append([]byte{0x02}, hash...))
+
+			return task
+		}()}},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			path := writeSynthLog(t, "build.xcactivitylog", buildSynthLog(t, "Build App", base, base+2, tc.tasks))
+
+			report, err := buildanalyzer.ReadReport(path)
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, report.Build.BuildDescriptionHash)
+		})
+	}
+}
+
+// In real logs CreateBuildDescription has subsections, so its own detail and
+// xcbuildSignature follow them and land in the last child's buffer.
+func TestReadReport_BuildDescriptionHash_AfterSubsections(t *testing.T) {
+	const (
+		base = 812533954.0
+		hash = "edd98fcade2eb33aa542593a7cd8b696"
+	)
+
+	cbd := createBuildDescriptionTask(hash, base+0.5)
+	cbd.stopped = base + 1.5
+	cbd.text = "Build description signature: " + hash + "\rBuild description path: /DD/Build/Intermediates.noindex/XCBuildData/" + hash + ".xcbuilddata\r"
+	cbd.children = []synthTask{{
+		title:            "Discovering version info for ld",
+		signature:        "ExecuteExternalTool /usr/bin/ld -version_details",
+		started:          base + 1,
+		stopped:          base + 1.2,
+		commandDetail:    "ExecuteExternalTool /usr/bin/ld -version_details",
+		uuid:             "D6C19A30-2DA5-41AD-9525-A3D1DC990406",
+		xcbuildSignature: hex.EncodeToString(append([]byte{0x01}, `["/usr/bin/ld", "-version_details"]`...)),
+	}}
+
+	path := writeSynthLog(t, "nested.xcactivitylog", buildSynthLog(t, "Build App", base, base+5, []synthTask{cbd}))
+
+	report, err := buildanalyzer.ReadReport(path)
+	require.NoError(t, err)
+
+	assert.Equal(t, hash, report.Build.BuildDescriptionHash)
+	require.Len(t, report.Tasks, 2)
+	assert.Equal(t, "CreateBuildDescription", report.Tasks[0].Key)
+}
+
+func TestReadReport_MissingFile(t *testing.T) {
+	_, err := buildanalyzer.ReadReport(filepath.Join(t.TempDir(), "nope.xcactivitylog"))
+	require.Error(t, err)
+}
+
+func TestReadReport_BadMagic(t *testing.T) {
+	var gz bytes.Buffer
+	gw := gzip.NewWriter(&gz)
+	_, err := gw.Write([]byte("NOTSLF-random"))
+	require.NoError(t, err)
+	require.NoError(t, gw.Close())
+
+	path := writeSynthLog(t, "badmagic.xcactivitylog", gz.Bytes())
+
+	_, err = buildanalyzer.ReadReport(path)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "bad magic")
+}
+
+func TestReadReport_TruncatedGzip(t *testing.T) {
+	body := buildSynthLog(t, "Build Foo", 812533954, 812533955, nil)
+	path := writeSynthLog(t, "trunc.xcactivitylog", body[:len(body)-8])
+
+	_, err := buildanalyzer.ReadReport(path)
+	require.ErrorContains(t, err, "read xcactivitylog body")
+}
+
+// writeLogsBuildEntry creates name under dir's Logs/Build with the given mtime;
+// a trailing slash makes a directory.
+func writeLogsBuildEntry(t *testing.T, dir, name string, mtime time.Time) string {
+	t.Helper()
+
+	logsBuild := filepath.Join(dir, "Logs", "Build")
+	require.NoError(t, os.MkdirAll(logsBuild, 0o755))
+
+	path := filepath.Join(logsBuild, name)
+	if strings.HasSuffix(name, "/") {
+		require.NoError(t, os.Mkdir(path, 0o755))
+	} else {
+		require.NoError(t, os.WriteFile(path, []byte("x"), 0o644))
+	}
+	require.NoError(t, os.Chtimes(path, mtime, mtime))
+
+	return path
+}
+
+func TestMostRecentActivityLog_PicksNewest(t *testing.T) {
+	dir := t.TempDir()
+	base := time.Date(2026, 11, 27, 10, 0, 0, 0, time.UTC)
+
+	writeLogsBuildEntry(t, dir, "a-older.xcactivitylog", base)
+	newer := writeLogsBuildEntry(t, dir, "b-newer.xcactivitylog", base.Add(time.Minute))
+	writeLogsBuildEntry(t, dir, "c-oldest.xcactivitylog", base.Add(-time.Minute))
+	writeLogsBuildEntry(t, dir, "LogStoreManifest.plist", base.Add(2*time.Minute))
+	writeLogsBuildEntry(t, dir, "dir.xcactivitylog/", base.Add(3*time.Minute))
+
+	path, err := buildanalyzer.MostRecentActivityLog(dir)
+	require.NoError(t, err)
+	assert.Equal(t, newer, path)
+}
+
+func TestMostRecentActivityLog_TieKeepsFirstByName(t *testing.T) {
+	dir := t.TempDir()
+	newest := time.Date(2026, 11, 27, 10, 0, 0, 0, time.UTC)
+
+	// Over 12 logs: below that sort.Slice is an insertion sort and keeps a tie's order.
+	var first string
+	for i := range 16 {
+		mtime := newest.Add(-time.Duration(i+1) * time.Minute)
+		if i%4 == 1 {
+			mtime = newest
+		}
+
+		path := writeLogsBuildEntry(t, dir, fmt.Sprintf("log-%02d.xcactivitylog", i), mtime)
+		if i == 1 {
+			first = path
+		}
+	}
+
+	path, err := buildanalyzer.MostRecentActivityLog(dir)
+	require.NoError(t, err)
+	assert.Equal(t, first, path)
+}
+
+func TestMostRecentActivityLog_NoMatch(t *testing.T) {
+	dir := t.TempDir()
+	logsBuild := filepath.Join(dir, "Logs", "Build")
+	require.NoError(t, os.MkdirAll(logsBuild, 0o755))
+
+	path, err := buildanalyzer.MostRecentActivityLog(dir)
+	require.NoError(t, err)
+	assert.Empty(t, path)
+}
+
+func TestMostRecentActivityLog_MissingDir(t *testing.T) {
+	_, err := buildanalyzer.MostRecentActivityLog(t.TempDir())
+	require.Error(t, err)
+}
+
+// TestReadReport_RealSample reads the sibling xcactivitylog package's CasProbe
+// fixture (logFormatVersion 13), shared to avoid committing a second real log.
+func TestReadReport_RealSample(t *testing.T) {
+	path := filepath.Join("..", "..", "xcactivitylog", "testdata", "sample.xcactivitylog")
+	require.FileExists(t, path)
+
+	report, err := buildanalyzer.ReadReport(path)
+	require.NoError(t, err)
+
+	assert.Equal(t, "Build CasProbe", report.Build.Title)
+	assert.False(t, report.Build.StartedAt.IsZero(), "top-level StartedAt decodes from CF absolute time")
+	assert.Positive(t, report.Build.Duration, "top-level build duration is positive")
+
+	assert.Equal(t, "edd98fcade2eb33aa542593a7cd8b696", report.Build.BuildDescriptionHash)
+	require.Len(t, report.Tasks, 340)
+	assert.Equal(t, "SwiftDriver CasProbe normal arm64 com.apple.xcode.tools.swift.compiler (in target 'CasProbe' from project 'CasProbe')", report.Tasks[314].Key)
+	assert.Equal(t, "CasProbe", report.Tasks[314].Target)
+	assert.Equal(t, "SwiftDriver", report.Tasks[314].Tool)
+
+	for _, task := range report.Tasks {
+		assert.NotEmpty(t, task.Key, "every task carries a signature")
+	}
+}
