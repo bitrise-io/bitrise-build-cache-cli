@@ -1,7 +1,8 @@
 package xcodeargs
 
 import (
-	"bufio"
+	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -19,6 +21,7 @@ import (
 	"github.com/bitrise-io/go-utils/v2/log"
 
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/config/xcelerate"
+	execpkg "github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/exec"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcactivitylog"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/xcodeversion"
 )
@@ -32,6 +35,14 @@ type RunStats struct {
 	XcodeVersion     string
 	XcodeBuildNumber string
 	CacheStats       CompCacheStats
+	// Signal killed xcodebuild; 0 if it exited or never started.
+	Signal syscall.Signal
+}
+
+// Exit ends the wrapper as xcodebuild ended, by its killing signal too: xcodebuild dies by SIGTERM but exits 75 on SIGINT.
+func (s *RunStats) Exit() {
+	execpkg.DieBy(s.Signal)
+	os.Exit(s.ExitCode)
 }
 
 type CompCacheStats struct {
@@ -44,10 +55,18 @@ type CompCacheStats struct {
 }
 
 type DefaultRunner struct {
-	logger  log.Logger
-	config  xcelerate.Config
-	logFile io.Writer
+	logger             log.Logger
+	config             xcelerate.Config
+	logFile            io.Writer
+	outputDrainTimeout time.Duration
 }
+
+// defaultOutputDrainTimeout bounds reading xcodebuild's output after it exits.
+const defaultOutputDrainTimeout = 5 * time.Second
+
+const shutdownGracePeriod = 15 * time.Second
+
+const maxLineSize = 10 * 1024 * 1024
 
 var casErrorLineRegex = regexp.MustCompile(`(?i)\bCAS error\b`)
 
@@ -81,28 +100,48 @@ func (runner *DefaultRunner) Run(ctx context.Context, args []string) RunStats {
 
 	capturer := runner.hitRateCapturer(&runStats)
 
+	var outputMu sync.Mutex
+	stdout := runner.newLineWriter(os.Stdout, &outputMu, capturer)
+	stderr := runner.newLineWriter(os.Stderr, &outputMu, capturer)
+
 	innerCmd := exec.CommandContext(ctx, xcodePath, args...)
 	innerCmd.Stdin = os.Stdin
-	var wg sync.WaitGroup
-	runner.setupOutputPipes(ctx, innerCmd, &wg, capturer)
+	innerCmd.Stdout = stdout
+	innerCmd.Stderr = stderr
+	innerCmd.WaitDelay = cmp.Or(runner.outputDrainTimeout, defaultOutputDrainTimeout)
 
-	interruptCtx, cancel := context.WithCancel(ctx)
-	runner.handleInterrupt(interruptCtx, innerCmd)
+	var waited time.Time
+	stopInterrupt, err := runner.startWithInterruptForwarding(ctx, innerCmd)
+	if err == nil {
+		err = innerCmd.Wait()
+		waited = time.Now()
+		stopInterrupt()
+		runner.logWaitAfterLastOutput(waited, stdout, stderr)
+	}
+	stdout.flush()
+	stderr.flush()
 
-	err := innerCmd.Run()
-	wg.Wait()
+	ended := time.Now()
+	if stdout.cut || stderr.cut {
+		runner.logger.Warnf("xcodebuild output still open %s after it exited; the rest was dropped", innerCmd.WaitDelay)
+	}
+	// The drain timer starts at xcodebuild's reaping; Wait reports it only on success, and an EOF racing it leaves no cut.
+	if stdout.cut || stderr.cut || errors.Is(err, exec.ErrWaitDelay) {
+		ended = waited.Add(-innerCmd.WaitDelay)
+	}
+	if errors.Is(err, exec.ErrWaitDelay) {
+		err = nil
+	}
 
-	cancel()
-	duration := time.Since(runStats.StartTime)
-
-	runStats.DurationMS = duration.Milliseconds()
+	runStats.DurationMS = ended.Sub(runStats.StartTime).Milliseconds()
 	if err != nil {
 		runStats.Error = err
 		runStats.Success = false
 
 		var exitError *exec.ExitError
 		if errors.As(err, &exitError) {
-			runStats.ExitCode = exitError.ExitCode()
+			runStats.ExitCode = execpkg.ShellExitCode(exitError.ProcessState)
+			runStats.Signal = execpkg.TermSignal(exitError.ProcessState)
 		} else {
 			runStats.ExitCode = 1
 		}
@@ -111,6 +150,20 @@ func (runner *DefaultRunner) Run(ctx context.Context, args []string) RunStats {
 	}
 
 	return runStats
+}
+
+// logWaitAfterLastOutput must run after Wait, which joins the output copiers that set lastWrite.
+func (runner *DefaultRunner) logWaitAfterLastOutput(waited time.Time, writers ...*lineWriter) {
+	var last time.Time
+	for _, w := range writers {
+		if w.lastWrite.After(last) {
+			last = w.lastWrite
+		}
+	}
+
+	if !last.IsZero() {
+		runner.logger.TDebugf("Finished waiting for xcodebuild %s after its last output", waited.Sub(last).Round(time.Millisecond))
+	}
 }
 
 func (runner *DefaultRunner) hitRateCapturer(runStats *RunStats) loglineCapturer {
@@ -142,78 +195,165 @@ func (runner *DefaultRunner) hitRateCapturer(runStats *RunStats) loglineCapturer
 	}
 }
 
-func (runner *DefaultRunner) setupOutputPipes(ctx context.Context,
-	cmd *exec.Cmd,
-	wg *sync.WaitGroup,
-	capturer loglineCapturer,
-) {
-	stdOutReader, err := cmd.StdoutPipe()
-	if err != nil {
-		runner.logger.Errorf("Failed to get stdout pipe: %v", err)
-		cmd.Stdout = os.Stdout
-	} else {
-		wg.Add(1)
-		go func() {
-			var out io.Writer
-			if runner.logFile != nil {
-				out = io.MultiWriter(os.Stdout, runner.logFile)
-			} else {
-				out = os.Stdout
-			}
-			runner.streamOutput(ctx, stdOutReader, out, capturer)
-			wg.Done()
-		}()
-	}
-	stdErrReader, err := cmd.StderrPipe()
-	if err != nil {
-		runner.logger.Errorf("Failed to get stderr pipe: %v", err)
-		cmd.Stderr = os.Stderr
-	} else {
-		wg.Add(1)
-		go func() {
-			var out io.Writer
-			if runner.logFile != nil {
-				out = io.MultiWriter(os.Stderr, runner.logFile)
-			} else {
-				out = os.Stderr
-			}
-			runner.streamOutput(ctx, stdErrReader, out, capturer)
-			wg.Done()
-		}()
+func (runner *DefaultRunner) newLineWriter(terminal io.Writer, mu *sync.Mutex, capture loglineCapturer) *lineWriter {
+	return &lineWriter{
+		terminal:   terminal,
+		logFile:    runner.logFile,
+		capture:    capture,
+		timestamps: runner.config.XcodebuildTimestamps && !runner.config.Silent,
+		mu:         mu,
 	}
 }
 
-func (runner *DefaultRunner) handleInterrupt(ctx context.Context, cmd *exec.Cmd) {
+// startWithInterruptForwarding starts cmd and forwards it the first termination signal until stop.
+func (runner *DefaultRunner) startWithInterruptForwarding(ctx context.Context, cmd *exec.Cmd) (func(), error) {
+	// Trapped before Start: a signal between Start and Notify would kill the wrapper and could orphan xcodebuild.
 	sig := make(chan os.Signal, 1)
-	signal.Notify(sig, syscall.SIGHUP, syscall.SIGINT, syscall.SIGTERM, syscall.SIGQUIT)
+	sigs := trappableSignals()
+	if len(sigs) > 0 {
+		signal.Notify(sig, sigs...)
+	}
+	signal.Stop(postRunQuit)
+
+	// Each hand-over overlaps, so a SIGQUIT during one never reaches Go's own handler.
+	restore := func() {
+		if slices.Contains(sigs, os.Signal(syscall.SIGQUIT)) {
+			exitOnPostRunQuit()
+		}
+		signal.Stop(sig)
+	}
+
+	if err := cmd.Start(); err != nil {
+		restore()
+
+		return nil, err //nolint:wrapcheck // reported as xcodebuild's own launch error
+	}
+
+	ctx, cancelForward := context.WithCancel(ctx)
+	done := make(chan struct{})
 	go func() {
-		code := <-sig
+		defer close(done)
 
-		// Shutdown signal with grace period of 15 seconds
-		shutdownCtx, _ := context.WithTimeout(ctx, 15*time.Second) //nolint: govet
+		runner.forwardSignals(ctx, cmd.Process, sig)
+	}()
 
-		go func() {
-			select {
-			case <-ctx.Done():
-				return
-			case <-shutdownCtx.Done():
+	return func() {
+		restore()
+		cancelForward()
+		<-done
+	}, nil
+}
+
+// trappableSignals leaves out a signal the wrapper started ignoring, as SIGHUP under nohup, so xcodebuild inherits the ignore.
+func trappableSignals() []os.Signal {
+	var sigs []os.Signal
+	for _, s := range []os.Signal{syscall.SIGHUP, syscall.SIGINT, syscall.SIGTERM, syscall.SIGQUIT} {
+		if !signal.Ignored(s) {
+			sigs = append(sigs, s)
+		}
+	}
+
+	return sigs
+}
+
+// forwardSignals forwards the first signal to process, drops later ones while it lives, and re-raises one on the wrapper once it is reaped.
+func (runner *DefaultRunner) forwardSignals(ctx context.Context, process *os.Process, sig chan os.Signal) {
+	forwarded := false
+	for {
+		code, ok := nextSignal(ctx, sig)
+		if !ok {
+			return
+		}
+
+		probe := code
+		if forwarded {
+			probe = syscall.Signal(0)
+		}
+
+		err := process.Signal(probe)
+		if errors.Is(err, os.ErrProcessDone) {
+			// A first signal lands here too if xcodebuild was reaped first, ending the wrapper before its post-run work.
+			signal.Stop(sig)
+			if s, ok := code.(syscall.Signal); ok {
+				reraise(s)
 			}
 
-			if errors.Is(shutdownCtx.Err(), context.DeadlineExceeded) {
-				runner.logger.Errorf("Graceful shutdown timed out... forcing exit.")
-				killErr := cmd.Process.Kill()
-				if killErr != nil {
-					runner.logger.Errorf("Failed to kill process: %+v", killErr)
-				}
-			}
-		}()
+			return
+		}
+
+		if forwarded {
+			continue
+		}
+		forwarded = true
+
+		go runner.killAfterGracePeriod(ctx, process)
 
 		runner.logger.TInfof("Signalling xcodebuild to terminate with code: %s", code.String())
-		err := cmd.Process.Signal(code)
 		if err != nil {
 			runner.logger.Errorf("Graceful shutdown failed: %+v", err)
 		}
-	}()
+	}
+}
+
+// reraise ends the wrapper by s, or with a shell's 128+s where it cannot die by s.
+func reraise(s syscall.Signal) {
+	execpkg.DieBy(s)
+	os.Exit(128 + int(s))
+}
+
+//nolint:gochecknoglobals
+var (
+	postRunQuit     = make(chan os.Signal, 1)
+	postRunQuitOnce sync.Once
+)
+
+// exitOnPostRunQuit ends the wrapper by 131 on a SIGQUIT after a run, which Go's own handler would turn into a dump and exit 2.
+func exitOnPostRunQuit() {
+	postRunQuitOnce.Do(func() {
+		go func() {
+			<-postRunQuit
+			reraise(syscall.SIGQUIT)
+		}()
+	})
+	signal.Notify(postRunQuit, syscall.SIGQUIT)
+}
+
+// nextSignal prefers a pending signal over cancellation, so one caught while stop runs still ends the wrapper.
+func nextSignal(ctx context.Context, sig <-chan os.Signal) (os.Signal, bool) {
+	select {
+	case code := <-sig:
+		return code, true
+	case <-ctx.Done():
+	}
+
+	select {
+	case code := <-sig:
+		return code, true
+	default:
+		return nil, false
+	}
+}
+
+func (runner *DefaultRunner) killAfterGracePeriod(ctx context.Context, process *os.Process) {
+	grace := time.NewTimer(shutdownGracePeriod)
+	defer grace.Stop()
+
+	select {
+	case <-ctx.Done():
+		return
+	case <-grace.C:
+	}
+
+	// Stop comes only after the output drain, so the process may be long reaped.
+	err := process.Kill()
+	if errors.Is(err, os.ErrProcessDone) {
+		return
+	}
+
+	runner.logger.Errorf("Graceful shutdown timed out... forcing exit.")
+	if err != nil {
+		runner.logger.Errorf("Failed to kill process: %+v", err)
+	}
 }
 
 func (runner *DefaultRunner) determineXcodeVersionAndBuildNumber(ctx context.Context, xcodebuild string, runStats *RunStats) error {
@@ -236,43 +376,85 @@ func (runner *DefaultRunner) determineXcodeVersionAndBuildNumber(ctx context.Con
 	return nil
 }
 
-func (runner *DefaultRunner) streamOutput(ctx context.Context,
-	reader io.ReadCloser,
-	writer io.Writer,
-	capturer loglineCapturer,
-) {
-	scanner := bufio.NewScanner(reader)
-	const maxTokenSize = 10 * 1024 * 1024
-	buf := make([]byte, 0, 64*1024)
-	scanner.Buffer(buf, maxTokenSize)
-	for scanner.Scan() {
-		select {
-		case <-ctx.Done():
-			return
-		default:
+type lineWriter struct {
+	terminal   io.Writer
+	logFile    io.Writer
+	capture    loglineCapturer
+	timestamps bool
+	// mu, shared with the other stream's writer, guards only capture and logFile, so a stalled terminal stalls just its own stream.
+	mu        *sync.Mutex
+	buf       []byte
+	lastWrite time.Time
+	// cut is set when the WaitDelay closed the pipe before EOF.
+	cut bool
+	// forcedBreak marks a line emitted at maxLineSize, so its own newline is not taken for a blank line.
+	forcedBreak bool
+}
+
+// ReadFrom sees the pipe closed under the output copier, which Wait reports only for a successful run.
+func (w *lineWriter) ReadFrom(r io.Reader) (int64, error) {
+	n, err := io.Copy(struct{ io.Writer }{w}, r)
+	w.cut = errors.Is(err, os.ErrClosed)
+
+	return n, err //nolint:wrapcheck // stands in for the copier's own io.Copy
+}
+
+func (w *lineWriter) Write(p []byte) (int, error) {
+	w.lastWrite = time.Now()
+	n := len(p)
+	if w.forcedBreak && n > 0 {
+		if rest, ok := bytes.CutPrefix(p, []byte("\r\n")); ok {
+			p = rest
+		} else {
+			p = bytes.TrimPrefix(p, []byte{'\n'})
+		}
+		w.forcedBreak = false
+	}
+	w.buf = append(w.buf, p...)
+
+	rest := w.buf
+	for {
+		i := bytes.IndexByte(rest, '\n')
+		if i < 0 {
+			break
 		}
 
-		line := scanner.Text()
-
-		capturer(line)
-
-		if runner.config.XcodebuildTimestamps && !runner.config.Silent {
-			timestamp := time.Now().Format("15:04:05")
-			line = fmt.Sprintf("[%s] %s", timestamp, line)
-		}
-
-		//nolint: errcheck
-		fmt.Fprintf(writer, "%s\n", line)
+		w.emit(rest[:i])
+		rest = rest[i+1:]
 	}
 
-	// ignore error from scanner.Err()
-	// when upstream reader is closed, scanner will return an error
-	// which is not relevant in this context (command will close them on finish)
-	//
-	if err := scanner.Err(); err != nil &&
-		!errors.Is(err, io.EOF) &&
-		!errors.Is(err, context.Canceled) &&
-		!errors.Is(err, os.ErrClosed) {
-		runner.logger.Errorf("Failed to read from output stream: %v", err)
+	if len(rest) >= maxLineSize {
+		w.emit(rest)
+		rest = nil
+		w.forcedBreak = true
 	}
+
+	w.buf = append(w.buf[:0], rest...)
+
+	return n, nil
+}
+
+// flush emits an unterminated last line.
+func (w *lineWriter) flush() {
+	if len(w.buf) > 0 {
+		w.emit(w.buf)
+		w.buf = w.buf[:0]
+	}
+}
+
+func (w *lineWriter) emit(raw []byte) {
+	line := string(bytes.TrimSuffix(raw, []byte{'\r'}))
+	text := line + "\n"
+	if w.timestamps {
+		text = fmt.Sprintf("[%s] %s\n", time.Now().Format("15:04:05"), line)
+	}
+
+	w.mu.Lock()
+	w.capture(line)
+	if w.logFile != nil {
+		_, _ = io.WriteString(w.logFile, text)
+	}
+	w.mu.Unlock()
+
+	_, _ = io.WriteString(w.terminal, text)
 }
