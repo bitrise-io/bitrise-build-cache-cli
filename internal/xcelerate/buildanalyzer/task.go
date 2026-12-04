@@ -28,8 +28,7 @@ type Task struct {
 
 	// Planned is true when JoinManifest matched this Task to a Command: by
 	// description and target, or, for a swift-driver sub-event row, to its
-	// target's driver for its arch, `SwiftDriver Compilation Requirements` for
-	// the emit-module job's rows and `SwiftDriver Compilation` for the rest.
+	// target's driver.
 	Planned bool `json:"planned,omitempty"`
 	// Ran is true when the Task appears in the activity log; the planned-only
 	// Tasks JoinManifest appends carry Ran=false.

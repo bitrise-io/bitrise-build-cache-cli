@@ -254,7 +254,6 @@ func matchSwiftDriver(tasks []Task, i int, swiftDrivers map[swiftDriver]commandE
 	return entry, found
 }
 
-// The actions of the swift-driver sub-event rows.
 const (
 	swiftCompileAction      = "SwiftCompile"
 	swiftEmitModuleAction   = "SwiftEmitModule"
