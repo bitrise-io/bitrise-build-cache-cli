@@ -21,6 +21,14 @@ func PanickingSessionForTest() *Session {
 	return &Session{s: &redactor.Session{}}
 }
 
+func PanickingLogSessionForTest() *LogSession {
+	return &LogSession{s: &redactor.Session{}}
+}
+
 func (s *Session) PlaceholderForTest(v string) string {
+	return s.s.Placeholder(v)
+}
+
+func (s *LogSession) PlaceholderForTest(v string) string {
 	return s.s.Placeholder(v)
 }

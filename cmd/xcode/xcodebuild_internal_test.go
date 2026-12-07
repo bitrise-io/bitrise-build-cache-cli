@@ -757,7 +757,7 @@ func TestLogFile_MasksDeclaredSecrets(t *testing.T) {
 func TestLogFile_NoFileWhenRedactorUnavailable(t *testing.T) {
 	buildErr := errors.New("no signatures")
 	orig := newLogSession
-	newLogSession = func(map[string]string, string) (*redaction.Session, error) { return nil, buildErr }
+	newLogSession = func(map[string]string, string) (*redaction.LogSession, error) { return nil, buildErr }
 	t.Cleanup(func() { newLogSession = orig })
 	deployDir := t.TempDir()
 

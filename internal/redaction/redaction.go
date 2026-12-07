@@ -27,7 +27,7 @@ func buildRedactor() (*redactor.Redactor, error) {
 	}
 
 	err = fmt.Errorf("build secret redactor: %w", err)
-	stderrLogger().Warnf("Secret redaction unavailable, redactable invocation fields are sent empty: %v", err)
+	stderrLogger().Warnf("Secret redaction unavailable, redactable invocation fields are sent empty and redacted log files are not written: %v", err)
 
 	return nil, err
 }
@@ -107,8 +107,13 @@ func recovering[T any](warning string, redact func() T) (T, bool) {
 	return out, ok
 }
 
+// LogSession is the only source of a LineWriter, so an uploaded log cannot be workspace-keyed.
+type LogSession struct {
+	s *redactor.Session
+}
+
 // NewLogSession uses the per-process random key, since the log is uploaded and a guessable slug would let readers check guesses offline; it also registers each line of a multi-line secret.
-func NewLogSession(envs map[string]string, token string) (*Session, error) {
+func NewLogSession(envs map[string]string, token string) (*LogSession, error) {
 	r, err := sharedRedactor()
 	if err != nil {
 		return nil, err
@@ -117,7 +122,7 @@ func NewLogSession(envs map[string]string, token string) (*Session, error) {
 	s := r.NewSession()
 	s.AddSecrets(logSecrets(envs, token)...)
 
-	return &Session{s: s}, nil
+	return &LogSession{s: s}, nil
 }
 
 const minSecretLineLen = 8
@@ -138,8 +143,14 @@ func logSecrets(envs map[string]string, token string) []string {
 
 		lf := strings.ReplaceAll(core, "\r\n", "\n")
 		secrets = append(secrets, lf, strings.ReplaceAll(lf, "\n", `\n`))
+		var lines []string
 		for line := range strings.SplitSeq(lf, "\n") {
-			if line = strings.TrimSpace(line); len(line) >= minSecretLineLen {
+			if line = strings.TrimSpace(line); line != "" {
+				lines = append(lines, line)
+			}
+		}
+		for _, line := range lines {
+			if len(lines) == 1 || len(line) >= minSecretLineLen {
 				secrets = append(secrets, line)
 			}
 		}
@@ -149,13 +160,13 @@ func logSecrets(envs map[string]string, token string) []string {
 }
 
 // LineWriter redacts whole lines, holding a partial one until its newline or Close; Close closes w.
-func (s *Session) LineWriter(w io.WriteCloser) io.WriteCloser {
-	return &lineWriter{session: s, w: w}
+func (s *LogSession) LineWriter(w io.WriteCloser) io.WriteCloser {
+	return &lineWriter{session: s.s, w: w}
 }
 
 type lineWriter struct {
 	mu      sync.Mutex
-	session *Session
+	session *redactor.Session
 	w       io.WriteCloser
 	pending []byte
 	dropped bool
@@ -188,7 +199,7 @@ func (l *lineWriter) flush(end int) error {
 
 	chunk := string(l.pending[:end])
 	out, ok := recovering("Secret redaction failed, the rest of the log file is dropped", func() string {
-		return l.session.s.RedactBySecretValues(chunk)
+		return l.session.RedactBySecretValues(chunk)
 	})
 	if !ok {
 		l.dropped, l.pending = true, nil

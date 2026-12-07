@@ -132,11 +132,17 @@ func ph(t *testing.T, v string) string {
 	return redactiontest.Placeholder(t, workspaceID, v)
 }
 
-func TestLogSession_PlaceholdersAreNotWorkspaceKeyed(t *testing.T) {
-	s, err := redaction.NewLogSession(rawEnvs(), cliToken)
+func TestLogSession_PlaceholdersUseTheRedactorsRandomKey(t *testing.T) {
+	envs := rawEnvs()
+	envs["BITRISE_APP_SLUG"] = "app-slug-1"
+	envs["BITRISE_BUILD_CACHE_WORKSPACE_ID"] = workspaceID
+	s, err := redaction.NewLogSession(envs, cliToken)
 	require.NoError(t, err)
 
-	assert.NotEqual(t, ph(t, declared), s.PlaceholderForTest(declared))
+	got := s.PlaceholderForTest(declared)
+
+	assert.Equal(t, redaction.NewSession("", nil, "").PlaceholderForTest(declared), got)
+	assert.NotEqual(t, ph(t, declared), got)
 }
 
 func TestLogWriter_MasksMultiLineSecretInterleavedWithOtherOutput(t *testing.T) {
@@ -192,6 +198,8 @@ func TestLogWriter_TrimsTrailingLineBreaksOfSecrets(t *testing.T) {
 		"trailing CR":               {"abcdefghij\r", "abcdefghij", []string{"t=abcdefghij"}, "t=%s\n"},
 		"short with LF, mid-line":   {"pass12\n", "pass12", []string{"P=pass12 U=x"}, "P=%s U=x\n"},
 		"long with LF, keeps lines": {"my-long-password\n", "my-long-password", []string{"t=my-long-password", "next"}, "t=%s\nnext\n"},
+		"short with leading LF":     {"\npass12", "pass12", []string{"P=", "pass12 U=x"}, "P=\n%s U=x\n"},
+		"short with blank tail":     {"pass12\n \n", "pass12", []string{"P=pass12"}, "P=%s\n"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			w, out, ph := newLogWriter(t, declaredEnvs(tc.secret), "")
@@ -271,7 +279,7 @@ func TestNewLogSession_FailsWhenRedactorUnavailable(t *testing.T) {
 func TestLogWriter_DropsRestOfLogWhenRedactionPanics(t *testing.T) {
 	stderr := captureStderr(t)
 	out := &closeRecorder{}
-	w := redaction.PanickingSessionForTest().LineWriter(out)
+	w := redaction.PanickingLogSessionForTest().LineWriter(out)
 
 	assert.NotPanics(t, func() { writeLines(t, w, "SECRET="+declared, "second", "third") })
 	require.NoError(t, w.Close())
