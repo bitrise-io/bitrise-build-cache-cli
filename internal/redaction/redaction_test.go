@@ -190,6 +190,26 @@ func TestLogWriter_MasksTrimmedLinesOfMultiLineSecret(t *testing.T) {
 	assert.Equal(t, "{\n  "+ph(keyLine)+"\n  \"n\": 1\n}\n\t"+ph(keyLine)+"\n", out.String())
 }
 
+func TestLogWriter_MasksEveryLineOfMultiLineSecretWithOnlyShortLines(t *testing.T) {
+	for name, lines := range map[string][]string{
+		"two short lines": {"c7mF9xA", "j3qR2zB"},
+		"recovery codes":  {"1234", "5678", "9012"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w, out, ph := newLogWriter(t, declaredEnvs(strings.Join(lines, "\n")), "")
+
+			writeLines(t, w, lines...)
+			require.NoError(t, w.Close())
+
+			var want strings.Builder
+			for _, l := range lines {
+				want.WriteString(ph(l) + "\n")
+			}
+			assert.Equal(t, want.String(), out.String())
+		})
+	}
+}
+
 func TestLogWriter_MasksSecretsWithoutTheirLineBreaks(t *testing.T) {
 	for name, tc := range map[string]struct {
 		secret, masked string

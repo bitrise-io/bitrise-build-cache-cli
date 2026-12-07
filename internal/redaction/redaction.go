@@ -143,13 +143,15 @@ func logSecrets(envs map[string]string, token string) []string {
 		lf := strings.ReplaceAll(core, "\r\n", "\n")
 		secrets = append(secrets, lf, strings.ReplaceAll(lf, "\n", `\n`))
 		var lines []string
+		anyLong := false
 		for line := range strings.SplitSeq(lf, "\n") {
 			if line = strings.TrimSpace(line); line != "" {
 				lines = append(lines, line)
+				anyLong = anyLong || len(line) >= minSecretLineLen
 			}
 		}
 		for _, line := range lines {
-			if len(lines) == 1 || len(line) >= minSecretLineLen {
+			if !anyLong || len(line) >= minSecretLineLen {
 				secrets = append(secrets, line)
 			}
 		}
