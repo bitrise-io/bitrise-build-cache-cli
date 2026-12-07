@@ -2,6 +2,7 @@
 package redaction
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -10,7 +11,6 @@ import (
 	"sync"
 
 	"github.com/bitrise-io/go-utils/v2/log"
-	"github.com/bitrise-io/go-utils/v2/redactwriter"
 	"github.com/bitrise-io/redactor"
 )
 
@@ -100,24 +100,85 @@ func failClosed[T any](redact func() T) T {
 	return out
 }
 
-// NewLogWriter masks declared secrets and token like bitrise CLI's stdout filter, multi-line ones included; Close closes w.
-func NewLogWriter(envs map[string]string, token string, w io.WriteCloser) io.WriteCloser {
-	var secrets []string
-	for _, v := range append(redactor.ExtractSecretValues(envs), token) {
-		if strings.TrimSpace(v) != "" {
-			secrets = append(secrets, v)
+// NewLogSession masks declared secrets and token line by line, so interleaved or CRLF multi-line secrets are still caught.
+func NewLogSession(workspaceID string, envs map[string]string, token string) (*Session, error) {
+	r, err := sharedRedactor()
+	if err != nil {
+		return nil, err
+	}
+
+	s := r.NewSession(redactor.WithKey(workspaceID))
+	s.AddSecrets(logSecrets(envs, token)...)
+
+	return &Session{s: s}, nil
+}
+
+const minSecretLineLen = 8
+
+func logSecrets(envs map[string]string, token string) []string {
+	values := append(redactor.ExtractSecretValues(envs), token)
+	secrets := make([]string, 0, len(values))
+	for _, v := range values {
+		if strings.TrimSpace(v) == "" {
+			continue
+		}
+
+		secrets = append(secrets, v)
+		if !strings.Contains(v, "\n") {
+			continue
+		}
+
+		lf := strings.ReplaceAll(v, "\r\n", "\n")
+		secrets = append(secrets, lf, strings.ReplaceAll(lf, "\n", `\n`))
+		for line := range strings.SplitSeq(v, "\n") {
+			if line = strings.TrimSuffix(line, "\r"); len(strings.TrimSpace(line)) >= minSecretLineLen {
+				secrets = append(secrets, line)
+			}
 		}
 	}
 
-	return &logWriter{Writer: redactwriter.New(secrets, w, stderrLogger()), target: w}
+	return secrets
 }
 
-type logWriter struct {
-	*redactwriter.Writer
-
-	target io.Closer
+// LineWriter redacts whole lines, holding a partial one until its newline or Close; Close closes w.
+func (s *Session) LineWriter(w io.WriteCloser) io.WriteCloser {
+	return &lineWriter{session: s, w: w}
 }
 
-func (l *logWriter) Close() error {
-	return errors.Join(l.Writer.Close(), l.target.Close())
+type lineWriter struct {
+	mu      sync.Mutex
+	session *Session
+	w       io.WriteCloser
+	pending []byte
+}
+
+func (l *lineWriter) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	l.pending = append(l.pending, p...)
+
+	return len(p), l.flush(bytes.LastIndexByte(l.pending, '\n') + 1)
+}
+
+func (l *lineWriter) Close() error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	return errors.Join(l.flush(len(l.pending)), l.w.Close())
+}
+
+func (l *lineWriter) flush(end int) error {
+	if end == 0 {
+		return nil
+	}
+
+	out := l.session.Values(string(l.pending[:end]))
+	l.pending = append(l.pending[:0], l.pending[end:]...)
+
+	if _, err := io.WriteString(l.w, out); err != nil {
+		return fmt.Errorf("write redacted log: %w", err)
+	}
+
+	return nil
 }
