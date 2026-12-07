@@ -3,7 +3,6 @@ package redaction
 
 import (
 	"bytes"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -107,12 +106,12 @@ func recovering[T any](warning string, redact func() T) (T, bool) {
 	return out, ok
 }
 
-// LogSession is the only source of a LineWriter, so an uploaded log cannot be workspace-keyed.
+// LogSession is the only source of a LineWriter, so a LineWriter's own placeholders cannot be workspace-keyed.
 type LogSession struct {
 	s *redactor.Session
 }
 
-// NewLogSession uses the per-process random key, since the log is uploaded and a guessable slug would let readers check guesses offline; it also registers each line of a multi-line secret.
+// NewLogSession uses the per-process random key, since the log is uploaded and a guessable slug would let readers check guesses offline.
 func NewLogSession(envs map[string]string, token string) (*LogSession, error) {
 	r, err := sharedRedactor()
 	if err != nil {
@@ -181,20 +180,26 @@ func (l *lineWriter) Write(p []byte) (int, error) {
 	}
 
 	l.pending = append(l.pending, p...)
+	l.flush(bytes.LastIndexByte(l.pending, '\n') + 1)
 
-	return len(p), l.flush(bytes.LastIndexByte(l.pending, '\n') + 1)
+	return len(p), nil
 }
 
 func (l *lineWriter) Close() error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
-	return errors.Join(l.flush(len(l.pending)), l.w.Close())
+	l.flush(len(l.pending))
+	if err := l.w.Close(); err != nil {
+		return fmt.Errorf("close log file: %w", err)
+	}
+
+	return nil
 }
 
-func (l *lineWriter) flush(end int) error {
+func (l *lineWriter) flush(end int) {
 	if end == 0 {
-		return nil
+		return
 	}
 
 	chunk := string(l.pending[:end])
@@ -204,13 +209,13 @@ func (l *lineWriter) flush(end int) error {
 	if !ok {
 		l.dropped, l.pending = true, nil
 
-		return nil
+		return
 	}
 	l.pending = append(l.pending[:0], l.pending[end:]...)
 
+	// An error would make the go-utils logger print the raw message to stdout.
 	if _, err := io.WriteString(l.w, out); err != nil {
-		return fmt.Errorf("write redacted log: %w", err)
+		l.dropped, l.pending = true, nil
+		stderrLogger().Warnf("Writing the log file failed, the rest of the log file is dropped: %v", err)
 	}
-
-	return nil
 }

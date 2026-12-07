@@ -36,9 +36,17 @@ func TestPutInvocation_SendsRedactedEnvsAndLogsNone(t *testing.T) {
 	c, err := analytics.NewClient(srv.URL, func() string { return "token" }, log.NewLogger(log.WithOutput(&out), log.WithDebugLog(true)))
 	require.NoError(t, err)
 
-	meta := common.CacheConfigMetadata{Envs: map[string]string{"BITRISE_BUILD_CACHE_AUTH_TOKEN": secret}}
+	meta := common.CacheConfigMetadata{
+		Envs:        map[string]string{"BITRISE_BUILD_CACHE_AUTH_TOKEN": secret},
+		GitMetadata: common.GitMetadata{RepoURL: "https://" + secret + "@example.com/app.git"},
+	}
 	inv := analytics.NewInvocation(
-		analytics.InvocationRunStats{InvocationID: "x", FullCommand: "xcodebuild TOKEN=" + secret},
+		analytics.InvocationRunStats{
+			InvocationID: "x",
+			Command:      "build " + secret,
+			FullCommand:  "xcodebuild TOKEN=" + secret,
+			Error:        errors.New("failed: " + secret),
+		},
 		auth.Credential{WorkspaceID: "ws", Token: secret},
 		meta,
 	)
@@ -55,6 +63,7 @@ func TestPutInvocation_SendsRedactedEnvsAndLogsNone(t *testing.T) {
 	// scripts/assert_cache_blob_stats.sh extracts the payload with grep -o '{"invocationId".*}'.
 	assert.Contains(t, out.String(), `Payload: {"invocationId":"x"`)
 	assert.NotContains(t, out.String(), secret)
+	assert.NotContains(t, out.String(), "hmac@")
 }
 
 func TestNewInvocation_MasksDeclaredSecretsInFreeTextFields(t *testing.T) {

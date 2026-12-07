@@ -5,6 +5,7 @@ package multiplatform_test
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -138,9 +139,17 @@ func TestPut_SendsRedactedEnvsAndLogsNone(t *testing.T) {
 	c, err := multiplatform.NewClient(srv.URL, "token", log.NewLogger(log.WithOutput(&out), log.WithDebugLog(true)))
 	require.NoError(t, err)
 
-	meta := common.CacheConfigMetadata{Envs: map[string]string{"BITRISE_BUILD_CACHE_AUTH_TOKEN": secret}}
+	meta := common.CacheConfigMetadata{
+		Envs:        map[string]string{"BITRISE_BUILD_CACHE_AUTH_TOKEN": secret},
+		GitMetadata: common.GitMetadata{RepoURL: "https://" + secret + "@example.com/app.git"},
+	}
 	inv := multiplatform.NewInvocation(
-		multiplatform.InvocationRunStats{InvocationID: "x"},
+		multiplatform.InvocationRunStats{
+			InvocationID: "x",
+			Command:      "assemble " + secret,
+			FullCommand:  "gradle assemble -Ptoken=" + secret,
+			Error:        errors.New("failed: " + secret),
+		},
 		auth.Credential{WorkspaceID: "ws", Token: secret},
 		meta,
 	)
@@ -155,6 +164,7 @@ func TestPut_SendsRedactedEnvsAndLogsNone(t *testing.T) {
 	assert.Contains(t, out.String(), `"invocationId": "x"`, "the rest of the body must still be logged")
 	assert.NotContains(t, out.String(), `"envs"`)
 	assert.NotContains(t, out.String(), secret)
+	assert.NotContains(t, out.String(), "hmac@")
 }
 
 func TestPut_DebugLogOmitsNonObjectBody(t *testing.T) {

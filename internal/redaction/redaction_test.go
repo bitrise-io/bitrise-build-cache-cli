@@ -189,11 +189,11 @@ func TestLogWriter_MasksTrimmedLinesOfMultiLineSecret(t *testing.T) {
 	assert.Equal(t, "{\n  "+ph(keyLine)+"\n  \"n\": 1\n}\n\t"+ph(keyLine)+"\n", out.String())
 }
 
-func TestLogWriter_TrimsTrailingLineBreaksOfSecrets(t *testing.T) {
+func TestLogWriter_MasksSecretsWithoutTheirLineBreaks(t *testing.T) {
 	for name, tc := range map[string]struct {
-		secret, core string
-		lines        []string
-		want         string
+		secret, masked string
+		lines          []string
+		want           string
 	}{
 		"trailing CR":               {"abcdefghij\r", "abcdefghij", []string{"t=abcdefghij"}, "t=%s\n"},
 		"short with LF, mid-line":   {"pass12\n", "pass12", []string{"P=pass12 U=x"}, "P=%s U=x\n"},
@@ -207,7 +207,7 @@ func TestLogWriter_TrimsTrailingLineBreaksOfSecrets(t *testing.T) {
 			writeLines(t, w, tc.lines...)
 			require.NoError(t, w.Close())
 
-			assert.Equal(t, fmt.Sprintf(tc.want, ph(tc.core)), out.String())
+			assert.Equal(t, fmt.Sprintf(tc.want, ph(tc.masked)), out.String())
 		})
 	}
 }
@@ -287,6 +287,40 @@ func TestLogWriter_DropsRestOfLogWhenRedactionPanics(t *testing.T) {
 	assert.Empty(t, out.String())
 	assert.True(t, out.closed)
 	assert.Equal(t, 1, strings.Count(stderr(), "Secret redaction failed"))
+}
+
+type failingWriter struct {
+	writes int
+	closed bool
+}
+
+func (f *failingWriter) Write([]byte) (int, error) {
+	f.writes++
+
+	return 0, errors.New("no space left on device")
+}
+
+func (f *failingWriter) Close() error {
+	f.closed = true
+
+	return nil
+}
+
+func TestLogWriter_DropsRestOfLogWhenWriteFails(t *testing.T) {
+	stderr := captureStderr(t)
+	out := &failingWriter{}
+	s, err := redaction.NewLogSession(rawEnvs(), cliToken)
+	require.NoError(t, err)
+	w := s.LineWriter(out)
+
+	writeLines(t, w, "SECRET="+declared, "second", "third")
+	require.NoError(t, w.Close())
+
+	assert.Equal(t, 1, out.writes)
+	assert.True(t, out.closed)
+	got := stderr()
+	assert.Equal(t, 1, strings.Count(got, "Writing the log file failed"))
+	assert.NotContains(t, got, declared)
 }
 
 func captureStderr(t *testing.T) func() string {

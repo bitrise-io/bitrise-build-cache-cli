@@ -86,9 +86,9 @@ func (c *Client) PutInvocation(inv Invocation) error {
 		return fmt.Errorf("failed to marshal invocation: %w", err)
 	}
 
-	// Envs stay out of logs even redacted. CI: assert_cache_blob_stats.sh greps this line for one-line JSON.
+	// Session-routed fields stay out of logs: their placeholders are workspace-keyed. CI: assert_cache_blob_stats.sh greps this line for one-line JSON.
 	logged := inv
-	logged.Envs = nil
+	logged.Envs, logged.Command, logged.FullCommand, logged.RepositoryURL, logged.Error = nil, "", "", "", ""
 	if loggedPayload, err := json.Marshal(logged); err == nil {
 		c.logger.Debugf("Payload: %s", loggedPayload)
 	}

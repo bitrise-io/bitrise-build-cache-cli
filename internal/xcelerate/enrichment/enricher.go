@@ -227,7 +227,7 @@ func (e *Enricher) Enrich(manifestPath string, group ManifestEntryGroup) {
 		e.OnEmit(invocationID, buildDescriptionHash, group, sidecarBlob)
 	}
 
-	logger.Infof("Enriched invocation PUT %s (wrapperless scheme=%s cmd=%s entries=%d)", invocationID, group.SchemeName(), inv.Command, len(group.Entries))
+	logger.Infof("Enriched invocation PUT %s (wrapperless scheme=%s cmd=%s entries=%d)", invocationID, group.SchemeName(), command, len(group.Entries))
 	logger.Infof("Invocation saved. Visit 👉 %s", VisitURL(invocationID))
 
 	e.appendLocalLog(invocationID, group, runStats, inv)
