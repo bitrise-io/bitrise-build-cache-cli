@@ -138,7 +138,7 @@ func TestPut_DebugLogOmitsEnvs(t *testing.T) {
 	inv := multiplatform.NewInvocation(
 		multiplatform.InvocationRunStats{InvocationID: "x"},
 		auth.Credential{},
-		common.CacheConfigMetadata{RedactedEnvs: map[string]string{"BITRISE_BUILD_CACHE_AUTH_TOKEN": secret}},
+		common.CacheConfigMetadata{Envs: map[string]string{"BITRISE_BUILD_CACHE_AUTH_TOKEN": secret}},
 	)
 	require.NoError(t, c.PutInvocation(*inv))
 

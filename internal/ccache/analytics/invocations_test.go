@@ -306,7 +306,7 @@ func TestPutCcacheInvocation_DebugLogOmitsEnvs(t *testing.T) {
 	c, err := NewClient(srv.URL, "token", log.NewLogger(log.WithOutput(&out), log.WithDebugLog(true)))
 	require.NoError(t, err)
 
-	meta := common.CacheConfigMetadata{RedactedEnvs: map[string]string{"BITRISE_BUILD_CACHE_AUTH_TOKEN": secret}}
+	meta := common.CacheConfigMetadata{Envs: map[string]string{"BITRISE_BUILD_CACHE_AUTH_TOKEN": secret}}
 	inv := NewCcacheInvocation("child-1", "parent-1", time.Now(), CcacheStats{}, 0, 0, nil, authpkg.Credential{}, meta)
 	require.NoError(t, c.PutCcacheInvocation(*inv))
 

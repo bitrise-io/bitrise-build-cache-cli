@@ -36,7 +36,7 @@ func TestPutInvocation_DebugLogOmitsEnvs(t *testing.T) {
 	inv := analytics.NewInvocation(
 		analytics.InvocationRunStats{InvocationID: "x"},
 		auth.Credential{},
-		common.CacheConfigMetadata{RedactedEnvs: map[string]string{"BITRISE_BUILD_CACHE_AUTH_TOKEN": secret}},
+		common.CacheConfigMetadata{Envs: map[string]string{"BITRISE_BUILD_CACHE_AUTH_TOKEN": secret}},
 	)
 	require.NoError(t, c.PutInvocation(*inv))
 

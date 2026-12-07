@@ -59,7 +59,7 @@ func NewInvocation(runStats InvocationRunStats, authMetadata auth.Credential, co
 		WorkflowName:         commonMetadata.BitriseWorkflowName,
 		ProviderID:           commonMetadata.CIProvider,
 		CLIVersion:           commonMetadata.CLIVersion,
-		Envs:                 commonMetadata.RedactedEnvs,
+		Envs:                 commonMetadata.Envs,
 		OS:                   commonMetadata.HostMetadata.OS,
 		HwCPUCores:           commonMetadata.HostMetadata.CPUCores,
 		HwMemSize:            commonMetadata.HostMetadata.MemSize,
