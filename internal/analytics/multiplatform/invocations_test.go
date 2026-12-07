@@ -41,3 +41,11 @@ func TestNewInvocation_MasksDeclaredSecretsInFreeTextFields(t *testing.T) {
 	assert.Equal(t, "feature/login", inv.Envs["BITRISE_GIT_BRANCH"])
 	assert.Equal(t, declared, meta.Envs["DEPLOY_SECRET"])
 }
+
+func TestNewInvocation_MasksSecretPrintedWithoutTrailingLineBreak(t *testing.T) {
+	meta := common.CacheConfigMetadata{Envs: map[string]string{"BITRISE_SECRET_ENV_KEY_LIST": "SECRET", "SECRET": "pass12\n"}}
+
+	inv := multiplatform.NewInvocation(multiplatform.InvocationRunStats{FullCommand: "./gradlew assembleRelease -Pkey=pass12"}, auth.Credential{WorkspaceID: "ws"}, meta)
+
+	assert.Equal(t, "./gradlew assembleRelease -Pkey="+redactiontest.Placeholder(t, "ws", "pass12"), inv.FullCommand)
+}

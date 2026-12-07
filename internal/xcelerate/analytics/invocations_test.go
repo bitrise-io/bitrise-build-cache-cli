@@ -92,3 +92,11 @@ func TestNewInvocation_MasksDeclaredSecretsInFreeTextFields(t *testing.T) {
 	assert.Equal(t, "feature/login", inv.Envs["BITRISE_GIT_BRANCH"])
 	assert.Equal(t, declared, meta.Envs["DEPLOY_SECRET"])
 }
+
+func TestNewInvocation_MasksSecretPrintedWithoutTrailingLineBreak(t *testing.T) {
+	meta := common.CacheConfigMetadata{Envs: map[string]string{"BITRISE_SECRET_ENV_KEY_LIST": "SECRET", "SECRET": "pass12\n"}}
+
+	inv := analytics.NewInvocation(analytics.InvocationRunStats{FullCommand: "xcodebuild -scheme App CANARY=pass12 build"}, auth.Credential{WorkspaceID: "ws"}, meta)
+
+	assert.Equal(t, "xcodebuild -scheme App CANARY="+redactiontest.Placeholder(t, "ws", "pass12")+" build", inv.FullCommand)
+}

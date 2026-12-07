@@ -52,8 +52,23 @@ func NewSession(workspaceID string, envs map[string]string, token string) *Sessi
 	s := r.NewSession(redactor.WithKey(workspaceID))
 	s.AddSecretsFromEnvs(envs)
 	s.AddSecrets(token)
+	for _, v := range append(redactor.ExtractSecretValues(envs), token) {
+		if core, lf := printedForms(v); core != "" {
+			s.AddSecrets(core, lf)
+		}
+	}
 
 	return &Session{s: s}
+}
+
+// printedForms is v without trailing line breaks, as command substitution prints it, and that LF-normalised; empty when v is whitespace-only.
+func printedForms(v string) (string, string) {
+	core := strings.TrimRight(v, "\r\n")
+	if strings.TrimSpace(core) == "" {
+		return "", ""
+	}
+
+	return core, strings.ReplaceAll(core, "\r\n", "\n")
 }
 
 func (s *Session) Err() error {
@@ -130,8 +145,8 @@ func logSecrets(envs map[string]string, token string) []string {
 	values := append(redactor.ExtractSecretValues(envs), token)
 	secrets := make([]string, 0, len(values))
 	for _, v := range values {
-		core := strings.TrimRight(v, "\r\n")
-		if strings.TrimSpace(core) == "" {
+		core, lf := printedForms(v)
+		if core == "" {
 			continue
 		}
 
@@ -140,7 +155,6 @@ func logSecrets(envs map[string]string, token string) []string {
 			continue
 		}
 
-		lf := strings.ReplaceAll(core, "\r\n", "\n")
 		secrets = append(secrets, lf, strings.ReplaceAll(lf, "\n", `\n`))
 		var lines []string
 		anyLong := false

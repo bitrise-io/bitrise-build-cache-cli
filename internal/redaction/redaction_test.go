@@ -44,6 +44,21 @@ func TestSession_ValuesMasksDeclaredSecretsWithWorkspaceKeyedPlaceholders(t *tes
 	assert.Equal(t, "xcodebuild SECRET="+ph(t, declared)+" TOKEN="+ph(t, cliToken), got)
 }
 
+func TestSession_ValuesMasksSecretsPrintedWithoutTheirLineBreaks(t *testing.T) {
+	s := redaction.NewSession(workspaceID, declaredEnvs("pass12\n"), "bitpat_tok\r\n")
+
+	assert.Equal(t, "xcodebuild CANARY="+ph(t, "pass12")+" TOKEN="+ph(t, "bitpat_tok")+" build",
+		s.Values("xcodebuild CANARY=pass12 TOKEN=bitpat_tok build"))
+	assert.Equal(t, "echo "+ph(t, "pass12\n"), s.Values("echo pass12\n"))
+}
+
+func TestSession_ValuesMasksCRLFSecretPrintedWithLF(t *testing.T) {
+	s := redaction.NewSession(workspaceID, declaredEnvs("line-one\r\nline-two"), "")
+
+	assert.Equal(t, "run "+ph(t, "line-one\nline-two")+" done", s.Values("run line-one\nline-two done"))
+	assert.Equal(t, "run "+ph(t, "line-one\r\nline-two")+" done", s.Values("run line-one\r\nline-two done"))
+}
+
 func TestSession_ValuesLeavesUndeclaredLabelledValues(t *testing.T) {
 	s := redaction.NewSession(workspaceID, rawEnvs(), cliToken)
 
