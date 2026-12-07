@@ -37,7 +37,7 @@ func stderrLogger() log.Logger {
 	return log.NewLogger(log.WithOutput(os.Stderr))
 }
 
-// Session fails closed: when the redactor cannot be built, Err says why and every method returns empty output.
+// Session fails closed: when the redactor cannot be built, every method returns empty output.
 type Session struct {
 	s   *redactor.Session
 	err error
@@ -70,7 +70,7 @@ func (s *Session) Values(str string) string {
 	return failClosed(func() string { return s.s.RedactBySecretValues(str) })
 }
 
-// Envs returns a redacted copy; envs itself is never changed.
+// Envs returns a redacted copy.
 func (s *Session) Envs(envs map[string]string) map[string]string {
 	if s.s == nil || envs == nil {
 		return nil
