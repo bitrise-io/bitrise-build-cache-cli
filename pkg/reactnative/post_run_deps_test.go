@@ -210,3 +210,18 @@ func TestPostRunDeps_run_flushesXcodeBeforeAggregating(t *testing.T) {
 	require.Len(t, client.PutInvocationCalls(), 1)
 	assert.InDelta(t, 0.8, client.PutInvocationCalls()[0].Inv.HitRate, 0.001)
 }
+
+func TestPostRunDeps_sendAndLogInvocation_localLogGetsRedactedCommand(t *testing.T) {
+	const declared = "decl4red-s3cret-value"
+	deps, logger := depsForLocalLogTest(t)
+	client := &invocationClientMock{PutInvocationFunc: func(multiplatform.Invocation) error { return nil }}
+	deps.client = client
+	metadata := common.CacheConfigMetadata{Envs: map[string]string{"BITRISE_SECRET_ENV_KEY_LIST": "S", "S": declared}}
+
+	deps.sendAndLogInvocation(context.Background(), multiplatform.InvocationRunStats{InvocationID: "inv-1", Command: "yarn " + declared}, metadata, childstats.Summary{}, time.Second, nil)
+
+	require.Len(t, logger.AppendCalls(), 1)
+	got := logger.AppendCalls()[0].Rec.Command
+	assert.NotContains(t, got, declared)
+	assert.Equal(t, client.PutInvocationCalls()[0].Inv.Command, got)
+}
