@@ -737,7 +737,7 @@ func TestLogFile_MasksDeclaredSecrets(t *testing.T) {
 		"CANARY":                      declared,
 	}
 
-	w, logPath, err := logFile("inv-1", utils.DefaultOsProxy{}, envs, authpkg.Credential{WorkspaceID: "ws", Token: token})
+	w, logPath, err := logFile("inv-1", utils.DefaultOsProxy{}, envs, token)
 	require.NoError(t, err)
 	assert.Equal(t, filepath.Join(deployDir, "xcelerate-inv-1.log"), logPath)
 
@@ -747,7 +747,5 @@ func TestLogFile_MasksDeclaredSecrets(t *testing.T) {
 
 	content, err := os.ReadFile(logPath)
 	require.NoError(t, err)
-	assert.NotContains(t, string(content), declared)
-	assert.NotContains(t, string(content), token)
-	assert.Contains(t, string(content), "Running xcodebuild command: xcodebuild CANARY_SETTING=<hmac@")
+	assert.Equal(t, "Running xcodebuild command: xcodebuild CANARY_SETTING=[REDACTED] TOKEN=[REDACTED]\n", string(content))
 }

@@ -2,13 +2,14 @@
 package redaction
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"sync"
 
 	"github.com/bitrise-io/go-utils/v2/log"
+	"github.com/bitrise-io/go-utils/v2/redactwriter"
 	"github.com/bitrise-io/redactor"
 )
 
@@ -25,9 +26,14 @@ func buildRedactor() (*redactor.Redactor, error) {
 	}
 
 	err = fmt.Errorf("build secret redactor: %w", err)
-	log.NewLogger().Warnf("Secret redaction unavailable, redactable analytics fields are sent empty: %v", err)
+	stderrLogger().Warnf("Secret redaction unavailable, redactable invocation fields are sent empty: %v", err)
 
 	return nil, err
+}
+
+// stderrLogger keeps warnings off stdout, which carries xcodebuild output piped into formatters.
+func stderrLogger() log.Logger {
+	return log.NewLogger(log.WithOutput(os.Stderr))
 }
 
 // Session fails closed: when the redactor cannot be built, Err says why and every method returns empty output.
@@ -36,7 +42,7 @@ type Session struct {
 	err error
 }
 
-// NewSession keys placeholders by workspaceID, as the backends do; envs must be raw, before any redaction.
+// NewSession keys placeholders by workspaceID, as the backends do (empty means a random per-process key); envs must be raw.
 func NewSession(workspaceID string, envs map[string]string, token string) *Session {
 	r, err := sharedRedactor()
 	if err != nil {
@@ -54,7 +60,7 @@ func (s *Session) Err() error {
 	return s.err
 }
 
-// Values masks declared secrets only, leaving the rest of s intact.
+// Values masks declared secrets only; signature rules would mangle command lines.
 func (s *Session) Values(str string) string {
 	if s.s == nil {
 		return ""
@@ -69,60 +75,30 @@ func (s *Session) Envs(envs map[string]string) map[string]string {
 		return nil
 	}
 
-	out := make(map[string]string, len(envs))
+	redacted := make(map[string]string, len(envs))
 	for k, v := range envs {
-		out[k] = s.s.RedactKeyValue(k, v)
+		redacted[k] = s.s.RedactKeyValue(k, v)
 	}
 
-	return out
+	return redacted
 }
 
-// NewLineWriter masks declared secrets per whole line; a partial line waits for its newline or Close.
-func NewLineWriter(s *Session, w io.WriteCloser) io.WriteCloser {
-	return &lineWriter{session: s, w: w}
-}
-
-type lineWriter struct {
-	mu      sync.Mutex
-	session *Session
-	w       io.WriteCloser
-	pending []byte
-}
-
-func (l *lineWriter) Write(p []byte) (int, error) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-
-	l.pending = append(l.pending, p...)
-
-	end := bytes.LastIndexByte(l.pending, '\n') + 1
-	if end == 0 {
-		return len(p), nil
+// NewLogWriter masks declared secrets and token like bitrise CLI's stdout filter, multi-line ones included; Close closes w.
+func NewLogWriter(envs map[string]string, token string, w io.WriteCloser) io.WriteCloser {
+	secrets := redactor.ExtractSecretValues(envs)
+	if token != "" {
+		secrets = append(secrets, token)
 	}
 
-	err := l.flush(end)
-
-	return len(p), err
+	return &logWriter{Writer: redactwriter.New(secrets, w, stderrLogger()), target: w}
 }
 
-func (l *lineWriter) Close() error {
-	l.mu.Lock()
-	defer l.mu.Unlock()
+type logWriter struct {
+	*redactwriter.Writer
 
-	return errors.Join(l.flush(len(l.pending)), l.w.Close())
+	target io.Closer
 }
 
-func (l *lineWriter) flush(end int) error {
-	if end == 0 {
-		return nil
-	}
-
-	out := l.session.Values(string(l.pending[:end]))
-	l.pending = append(l.pending[:0], l.pending[end:]...)
-
-	if _, err := io.WriteString(l.w, out); err != nil {
-		return fmt.Errorf("write redacted log: %w", err)
-	}
-
-	return nil
+func (l *logWriter) Close() error {
+	return errors.Join(l.Writer.Close(), l.target.Close())
 }

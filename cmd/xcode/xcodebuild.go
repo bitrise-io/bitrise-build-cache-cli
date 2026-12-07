@@ -202,7 +202,7 @@ func runXcodebuildWrapper(ctx context.Context, argv []string, cobraCmd *cobra.Co
 	if isBuildAction {
 		envs := utils.AllEnvs()
 		var logErr error
-		logFileWC, logPath, logErr = logFile(invocationID, osProxy, envs, config.AuthConfig)
+		logFileWC, logPath, logErr = logFile(invocationID, osProxy, envs, config.AuthConfig.Token)
 		if logErr != nil && !config.Silent {
 			fmt.Fprintf(os.Stderr, "Failed to create log file: %v\n", logErr)
 		}
@@ -296,12 +296,7 @@ func init() {
 }
 
 // logFile masks declared secrets: on Bitrise it lands in the deploy dir, which the Deploy step uploads as an artifact.
-func logFile(invocationID string, osProxy utils.OsProxy, envs map[string]string, cred authpkg.Credential) (io.WriteCloser, string, error) {
-	redact := redaction.NewSession(cred.WorkspaceID, envs, cred.Token)
-	if err := redact.Err(); err != nil {
-		return nil, "", fmt.Errorf("redact log file: %w", err)
-	}
-
+func logFile(invocationID string, osProxy utils.OsProxy, envs map[string]string, token string) (io.WriteCloser, string, error) {
 	deployDir := envs["BITRISE_DEPLOY_DIR"]
 	var logDir string
 	if deployDir != "" {
@@ -320,7 +315,7 @@ func logFile(invocationID string, osProxy utils.OsProxy, envs map[string]string,
 		return nil, "", fmt.Errorf("failed to create log file: %w", err)
 	}
 
-	return redaction.NewLineWriter(redact, f), logPath, nil
+	return redaction.NewLogWriter(envs, token, f), logPath, nil
 }
 
 func wrapperLogWriter(logFile io.Writer, logFilePath string, silent bool) io.Writer {

@@ -10,11 +10,13 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/bitrise-io/go-utils/v2/redactwriter"
 	"github.com/bitrise-io/redactor"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/redaction"
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/redaction/redactiontest"
 )
 
 const (
@@ -31,24 +33,14 @@ func rawEnvs() map[string]string {
 	}
 }
 
-func placeholder(t *testing.T, value string) string {
-	t.Helper()
-
-	cfg, err := redactor.DefaultConfig()
-	require.NoError(t, err)
-	r, err := redactor.New(cfg)
-	require.NoError(t, err)
-
-	return r.NewSession(redactor.WithKey(workspaceID)).Placeholder(value)
-}
-
 func TestSession_ValuesMasksDeclaredSecretsWithWorkspaceKeyedPlaceholders(t *testing.T) {
 	s := redaction.NewSession(workspaceID, rawEnvs(), cliToken)
 	require.NoError(t, s.Err())
 
 	got := s.Values("xcodebuild SECRET=" + declared + " TOKEN=" + cliToken)
 
-	assert.Equal(t, "xcodebuild SECRET="+placeholder(t, declared)+" TOKEN="+placeholder(t, cliToken), got)
+	ph := func(v string) string { return redactiontest.Placeholder(t, workspaceID, v) }
+	assert.Equal(t, "xcodebuild SECRET="+ph(declared)+" TOKEN="+ph(cliToken), got)
 }
 
 func TestSession_ValuesLeavesUndeclaredLabelledValues(t *testing.T) {
@@ -72,8 +64,8 @@ func TestSession_EnvsReturnsRedactedCopy(t *testing.T) {
 
 	got := s.Envs(envs)
 
-	assert.Equal(t, placeholder(t, declared), got["DEPLOY_SECRET"])
-	assert.Equal(t, placeholder(t, cliToken), got["BITRISE_BUILD_CACHE_AUTH_TOKEN"])
+	assert.Equal(t, redactiontest.Placeholder(t, workspaceID, declared), got["DEPLOY_SECRET"])
+	assert.Equal(t, redactiontest.Placeholder(t, workspaceID, cliToken), got["BITRISE_BUILD_CACHE_AUTH_TOKEN"])
 	assert.Equal(t, "feature/login", got["BITRISE_GIT_BRANCH"])
 	assert.Equal(t, declared, envs["DEPLOY_SECRET"], "the caller's map must not be touched")
 	assert.Nil(t, s.Envs(nil))
@@ -88,18 +80,7 @@ func TestSession_FailsClosedWhenRedactorUnavailable(t *testing.T) {
 	require.ErrorIs(t, s.Err(), buildErr)
 	assert.Empty(t, s.Values("xcodebuild SECRET="+declared))
 	assert.Nil(t, s.Envs(rawEnvs()))
-
-	var out bytes.Buffer
-	w := redaction.NewLineWriter(s, nopCloser{&out})
-	_, err := w.Write([]byte("SECRET=" + declared + "\n"))
-	require.NoError(t, err)
-	require.NoError(t, w.Close())
-	assert.Empty(t, out.String())
 }
-
-type nopCloser struct{ *bytes.Buffer }
-
-func (nopCloser) Close() error { return nil }
 
 type closeRecorder struct {
 	bytes.Buffer
@@ -113,29 +94,27 @@ func (c *closeRecorder) Close() error {
 	return nil
 }
 
-func TestLineWriter_RedactsSecretSplitAcrossWrites(t *testing.T) {
-	s := redaction.NewSession(workspaceID, rawEnvs(), cliToken)
+func TestLogWriter_MasksMultiLineSecretWrittenLineByLine(t *testing.T) {
+	const first, second = "-----BEGIN PRIVATE KEY-----", "MIIEvQIBADANBgkqhkiG9w0BAQEFAASC"
+	envs := map[string]string{"BITRISE_SECRET_ENV_KEY_LIST": "SIGNING_KEY", "SIGNING_KEY": first + "\n" + second}
 	out := &closeRecorder{}
-	w := redaction.NewLineWriter(s, out)
+	w := redaction.NewLogWriter(envs, cliToken, out)
 
-	half := len(declared) / 2
-	_, err := w.Write([]byte("first line\nSECRET=" + declared[:half]))
+	_, err := fmt.Fprintf(w, "key: %s\n", first)
 	require.NoError(t, err)
-	assert.Equal(t, "first line\n", out.String(), "a partial line must be held back")
-
-	_, err = w.Write([]byte(declared[half:] + " done\ntail " + declared))
+	_, err = fmt.Fprintf(w, "%s token=%s\n", second, cliToken)
 	require.NoError(t, err)
 	require.NoError(t, w.Close())
 
-	ph := placeholder(t, declared)
-	assert.Equal(t, "first line\nSECRET="+ph+" done\ntail "+ph, out.String())
+	assert.NotContains(t, out.String(), first)
+	assert.NotContains(t, out.String(), second)
+	assert.NotContains(t, out.String(), cliToken)
 	assert.True(t, out.closed)
 }
 
-func TestLineWriter_ConcurrentWriters(t *testing.T) {
-	s := redaction.NewSession(workspaceID, rawEnvs(), cliToken)
+func TestLogWriter_ConcurrentWriters(t *testing.T) {
 	out := &closeRecorder{}
-	w := redaction.NewLineWriter(s, out)
+	w := redaction.NewLogWriter(rawEnvs(), cliToken, out)
 
 	const writers, lines = 8, 200
 	var wg sync.WaitGroup
@@ -151,19 +130,5 @@ func TestLineWriter_ConcurrentWriters(t *testing.T) {
 
 	got := out.String()
 	assert.NotContains(t, got, declared)
-	assert.Equal(t, writers*lines, strings.Count(got, placeholder(t, declared)+"\n"))
-}
-
-func BenchmarkLineWriter(b *testing.B) {
-	s := redaction.NewSession(workspaceID, rawEnvs(), cliToken)
-	line := []byte("CompileSwift normal arm64 /Users/vagrant/git/App/Sources/Feature/View.swift (in target 'App' from project 'App')\n")
-
-	b.ReportAllocs()
-	for b.Loop() {
-		w := redaction.NewLineWriter(s, nopCloser{&bytes.Buffer{}})
-		for range 100_000 {
-			_, _ = w.Write(line)
-		}
-		_ = w.Close()
-	}
+	assert.Equal(t, writers*lines, strings.Count(got, redactwriter.RedactStr+"\n"))
 }

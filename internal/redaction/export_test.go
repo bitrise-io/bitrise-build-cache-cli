@@ -15,3 +15,4 @@ func SetSharedRedactorForTest(t *testing.T, build func() (*redactor.Redactor, er
 	sharedRedactor = build
 	t.Cleanup(func() { sharedRedactor = orig })
 }
+
