@@ -94,7 +94,7 @@ func (c *Client) Put(path string, payload any) error {
 	return nil
 }
 
-// loggableBody drops the top-level "envs" key, which holds raw tokens, from a JSON object body.
+// loggableBody drops the top-level "envs" key from a JSON object body; envs stay out of logs even redacted.
 func loggableBody(data []byte) string {
 	var fields map[string]json.RawMessage
 	if json.Unmarshal(data, &fields) == nil {

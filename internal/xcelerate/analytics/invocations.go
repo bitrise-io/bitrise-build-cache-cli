@@ -11,6 +11,7 @@ import (
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/auth"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/blobstats"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/config/common"
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/redaction"
 )
 
 type InvocationRunStats struct {
@@ -34,6 +35,8 @@ func NewInvocation(runStats InvocationRunStats, authMetadata auth.Credential, co
 		errorStr = runStats.Error.Error()
 	}
 
+	redact := redaction.NewSession(authMetadata.WorkspaceID, commonMetadata.Envs, authMetadata.Token)
+
 	return &Invocation{
 		InvocationID:         runStats.InvocationID,
 		InvocationDate:       runStats.InvocationDate,
@@ -45,21 +48,21 @@ func NewInvocation(runStats InvocationRunStats, authMetadata auth.Credential, co
 		Username:             commonMetadata.HostMetadata.Username,
 		CommitHash:           commonMetadata.GitMetadata.CommitHash,
 		Branch:               commonMetadata.GitMetadata.Branch,
-		RepositoryURL:        commonMetadata.GitMetadata.RepoURL,
+		RepositoryURL:        redact.Values(commonMetadata.GitMetadata.RepoURL),
 		CommitEmail:          commonMetadata.GitMetadata.CommitEmail,
-		Command:              runStats.Command,
-		FullCommand:          runStats.FullCommand,
+		Command:              redact.Values(runStats.Command),
+		FullCommand:          redact.Values(runStats.FullCommand),
 		DurationMs:           runStats.Duration,
 		HitRate:              runStats.HitRate,
 		Success:              runStats.Success,
 		Cancelled:            runStats.Cancelled,
-		Error:                errorStr,
+		Error:                redact.Values(errorStr),
 		XcodeVersion:         runStats.XcodeVersion,
 		ToolBuildNumber:      runStats.XcodeBuildNumber,
 		WorkflowName:         commonMetadata.BitriseWorkflowName,
 		ProviderID:           commonMetadata.CIProvider,
 		CLIVersion:           commonMetadata.CLIVersion,
-		Envs:                 commonMetadata.Envs,
+		Envs:                 redact.Envs(commonMetadata.Envs),
 		OS:                   commonMetadata.HostMetadata.OS,
 		HwCPUCores:           commonMetadata.HostMetadata.CPUCores,
 		HwMemSize:            commonMetadata.HostMetadata.MemSize,
@@ -83,7 +86,7 @@ func (c *Client) PutInvocation(inv Invocation) error {
 		return fmt.Errorf("failed to marshal invocation: %w", err)
 	}
 
-	// Envs hold raw tokens. CI: assert_cache_blob_stats.sh greps this line for one-line JSON.
+	// Envs stay out of logs even redacted. CI: assert_cache_blob_stats.sh greps this line for one-line JSON.
 	logged := inv
 	logged.Envs = nil
 	if loggedPayload, err := json.Marshal(logged); err == nil {

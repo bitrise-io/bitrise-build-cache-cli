@@ -4,13 +4,16 @@ package analytics
 
 import (
 	"bytes"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/bitrise-io/go-utils/v2/log"
+	"github.com/bitrise-io/redactor"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -291,7 +294,7 @@ func TestNewCcacheInvocation_PopulatesTopLevelMetadata(t *testing.T) {
 }
 
 // The envs come in through the embedded multiplatform.Invocation; the log must still drop them.
-func TestPutCcacheInvocation_DebugLogOmitsEnvs(t *testing.T) {
+func TestPutCcacheInvocation_SendsRedactedEnvsAndLogsNone(t *testing.T) {
 	const secret = "s3cr3t-build-cache-token"
 	bodies := make(chan []byte, 1)
 
@@ -307,10 +310,15 @@ func TestPutCcacheInvocation_DebugLogOmitsEnvs(t *testing.T) {
 	require.NoError(t, err)
 
 	meta := common.CacheConfigMetadata{Envs: map[string]string{"BITRISE_BUILD_CACHE_AUTH_TOKEN": secret}}
-	inv := NewCcacheInvocation("child-1", "parent-1", time.Now(), CcacheStats{}, 0, 0, nil, authpkg.Credential{}, meta)
+	inv := NewCcacheInvocation("child-1", "parent-1", time.Now(), CcacheStats{}, 0, 0, nil, authpkg.Credential{WorkspaceID: "ws", Token: secret}, meta)
 	require.NoError(t, c.PutCcacheInvocation(*inv))
 
-	assert.Contains(t, string(<-bodies), secret, "the PUT must still send the raw envs")
+	body := <-bodies
+	assert.NotContains(t, string(body), secret)
+	var sent CcacheInvocation
+	require.NoError(t, json.Unmarshal(body, &sent))
+	assert.True(t, strings.HasPrefix(sent.Envs["BITRISE_BUILD_CACHE_AUTH_TOKEN"], redactor.RedactedMarker))
+	assert.Equal(t, secret, meta.Envs["BITRISE_BUILD_CACHE_AUTH_TOKEN"], "the caller's envs must not be touched")
 	assert.Contains(t, out.String(), `"parentInvocationId": "parent-1"`, "the rest of the body must still be logged")
 	assert.NotContains(t, out.String(), `"envs"`)
 	assert.NotContains(t, out.String(), secret)

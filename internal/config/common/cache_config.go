@@ -35,7 +35,7 @@ type CacheConfigMetadata struct {
 	BenchmarkPhase string
 }
 
-// String omits the envs, which are sent unredacted for the analytics backends to redact on ingest.
+// String omits the envs, which stay raw until an invocation constructor redacts them.
 func (m CacheConfigMetadata) String() string {
 	type plain CacheConfigMetadata
 	m.Envs = nil

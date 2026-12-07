@@ -6,6 +6,7 @@ import (
 
 	authpkg "github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/auth"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/config/common"
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/redaction"
 )
 
 // Invocation is the analytics payload for a run command, sent for every execution.
@@ -74,6 +75,8 @@ func NewInvocation(runStats InvocationRunStats, authMetadata authpkg.Credential,
 		errorStr = runStats.Error.Error()
 	}
 
+	redact := redaction.NewSession(authMetadata.WorkspaceID, commonMetadata.Envs, authMetadata.Token)
+
 	return &Invocation{
 		InvocationID:         runStats.InvocationID,
 		InvocationDate:       runStats.InvocationDate,
@@ -85,18 +88,18 @@ func NewInvocation(runStats InvocationRunStats, authMetadata authpkg.Credential,
 		Username:             commonMetadata.HostMetadata.Username,
 		CommitHash:           commonMetadata.GitMetadata.CommitHash,
 		Branch:               commonMetadata.GitMetadata.Branch,
-		RepositoryURL:        commonMetadata.GitMetadata.RepoURL,
+		RepositoryURL:        redact.Values(commonMetadata.GitMetadata.RepoURL),
 		CommitEmail:          commonMetadata.GitMetadata.CommitEmail,
-		Command:              runStats.Command,
-		FullCommand:          runStats.FullCommand,
+		Command:              redact.Values(runStats.Command),
+		FullCommand:          redact.Values(runStats.FullCommand),
 		DurationMs:           runStats.Duration.Milliseconds(),
 		HitRate:              runStats.HitRate,
 		Success:              runStats.Success,
-		Error:                errorStr,
+		Error:                redact.Values(errorStr),
 		WorkflowName:         commonMetadata.BitriseWorkflowName,
 		ProviderID:           commonMetadata.CIProvider,
 		CLIVersion:           commonMetadata.CLIVersion,
-		Envs:                 commonMetadata.Envs,
+		Envs:                 redact.Envs(commonMetadata.Envs),
 		OS:                   commonMetadata.HostMetadata.OS,
 		HwCPUCores:           commonMetadata.HostMetadata.CPUCores,
 		HwMemSize:            commonMetadata.HostMetadata.MemSize,
