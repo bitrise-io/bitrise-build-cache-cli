@@ -103,24 +103,6 @@ func (c *closeRecorder) Close() error {
 	return nil
 }
 
-func TestLogWriter_MasksMultiLineSecretWrittenLineByLine(t *testing.T) {
-	const first, second = "-----BEGIN PRIVATE KEY-----", "MIIEvQIBADANBgkqhkiG9w0BAQEFAASC"
-	envs := map[string]string{"BITRISE_SECRET_ENV_KEY_LIST": "SIGNING_KEY", "SIGNING_KEY": first + "\n" + second}
-	out := &closeRecorder{}
-	w := redaction.NewLogWriter(envs, cliToken, out)
-
-	_, err := fmt.Fprintf(w, "key: %s\n", first)
-	require.NoError(t, err)
-	_, err = fmt.Fprintf(w, "%s token=%s\n", second, cliToken)
-	require.NoError(t, err)
-	require.NoError(t, w.Close())
-
-	assert.NotContains(t, out.String(), first)
-	assert.NotContains(t, out.String(), second)
-	assert.NotContains(t, out.String(), cliToken)
-	assert.True(t, out.closed)
-}
-
 func TestLogWriter_CloseFlushesHeldLine(t *testing.T) {
 	const first, second = "-----BEGIN PRIVATE KEY-----", "MIIEvQIBADANBgkqhkiG9w0BAQEFAASC"
 	envs := map[string]string{"BITRISE_SECRET_ENV_KEY_LIST": "SIGNING_KEY", "SIGNING_KEY": first + "\n" + second}
@@ -134,6 +116,19 @@ func TestLogWriter_CloseFlushesHeldLine(t *testing.T) {
 
 	r := redactwriter.RedactStr
 	assert.Equal(t, "key: "+r+"\n"+r+" token="+r+"\nnext: "+first+"\n", out.String())
+	assert.True(t, out.closed)
+}
+
+func TestLogWriter_SkipsWhitespaceOnlySecrets(t *testing.T) {
+	envs := map[string]string{"BITRISE_SECRET_ENV_KEY_LIST": "BLANK,NL", "BLANK": " ", "NL": "\n"}
+	out := &closeRecorder{}
+	w := redaction.NewLogWriter(envs, "", out)
+
+	_, err := fmt.Fprint(w, "a b\n")
+	require.NoError(t, err)
+	require.NoError(t, w.Close())
+
+	assert.Equal(t, "a b\n", out.String())
 }
 
 func TestLogWriter_ConcurrentWriters(t *testing.T) {

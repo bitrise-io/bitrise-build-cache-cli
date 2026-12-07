@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 	"sync"
 
 	"github.com/bitrise-io/go-utils/v2/log"
@@ -101,9 +102,11 @@ func failClosed[T any](redact func() T) T {
 
 // NewLogWriter masks declared secrets and token like bitrise CLI's stdout filter, multi-line ones included; Close closes w.
 func NewLogWriter(envs map[string]string, token string, w io.WriteCloser) io.WriteCloser {
-	secrets := redactor.ExtractSecretValues(envs)
-	if token != "" {
-		secrets = append(secrets, token)
+	var secrets []string
+	for _, v := range append(redactor.ExtractSecretValues(envs), token) {
+		if strings.TrimSpace(v) != "" {
+			secrets = append(secrets, v)
+		}
 	}
 
 	return &logWriter{Writer: redactwriter.New(secrets, w, stderrLogger()), target: w}
