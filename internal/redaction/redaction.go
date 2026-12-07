@@ -87,27 +87,34 @@ func (s *Session) Envs(envs map[string]string) map[string]string {
 }
 
 func failClosed[T any](redact func() T) T {
-	var out T
-	func() {
-		defer func() {
-			if r := recover(); r != nil {
-				stderrLogger().Warnf("Secret redaction failed, the field is sent empty: %v", r)
-			}
-		}()
-		out = redact()
-	}()
+	out, _ := recovering("Secret redaction failed, the field is sent empty", redact)
 
 	return out
 }
 
-// NewLogSession masks declared secrets and token line by line, so interleaved or CRLF multi-line secrets are still caught.
-func NewLogSession(workspaceID string, envs map[string]string, token string) (*Session, error) {
+func recovering[T any](warning string, redact func() T) (T, bool) {
+	var out T
+	ok := false
+	func() {
+		defer func() {
+			if r := recover(); r != nil {
+				stderrLogger().Warnf("%s: %v", warning, r)
+			}
+		}()
+		out, ok = redact(), true
+	}()
+
+	return out, ok
+}
+
+// NewLogSession uses the per-process random key, since the log is uploaded and a guessable slug would let readers check guesses offline; it also registers each line of a multi-line secret.
+func NewLogSession(envs map[string]string, token string) (*Session, error) {
 	r, err := sharedRedactor()
 	if err != nil {
 		return nil, err
 	}
 
-	s := r.NewSession(redactor.WithKey(workspaceID))
+	s := r.NewSession()
 	s.AddSecrets(logSecrets(envs, token)...)
 
 	return &Session{s: s}, nil
@@ -119,19 +126,20 @@ func logSecrets(envs map[string]string, token string) []string {
 	values := append(redactor.ExtractSecretValues(envs), token)
 	secrets := make([]string, 0, len(values))
 	for _, v := range values {
-		if strings.TrimSpace(v) == "" {
+		core := strings.TrimRight(v, "\r\n")
+		if strings.TrimSpace(core) == "" {
 			continue
 		}
 
-		secrets = append(secrets, v)
-		if !strings.Contains(v, "\n") {
+		secrets = append(secrets, core)
+		if !strings.Contains(core, "\n") {
 			continue
 		}
 
-		lf := strings.ReplaceAll(v, "\r\n", "\n")
+		lf := strings.ReplaceAll(core, "\r\n", "\n")
 		secrets = append(secrets, lf, strings.ReplaceAll(lf, "\n", `\n`))
-		for line := range strings.SplitSeq(v, "\n") {
-			if line = strings.TrimSuffix(line, "\r"); len(strings.TrimSpace(line)) >= minSecretLineLen {
+		for line := range strings.SplitSeq(lf, "\n") {
+			if line = strings.TrimSpace(line); len(line) >= minSecretLineLen {
 				secrets = append(secrets, line)
 			}
 		}
@@ -150,11 +158,16 @@ type lineWriter struct {
 	session *Session
 	w       io.WriteCloser
 	pending []byte
+	dropped bool
 }
 
 func (l *lineWriter) Write(p []byte) (int, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+
+	if l.dropped {
+		return len(p), nil
+	}
 
 	l.pending = append(l.pending, p...)
 
@@ -173,7 +186,15 @@ func (l *lineWriter) flush(end int) error {
 		return nil
 	}
 
-	out := l.session.Values(string(l.pending[:end]))
+	chunk := string(l.pending[:end])
+	out, ok := recovering("Secret redaction failed, the rest of the log file is dropped", func() string {
+		return l.session.s.RedactBySecretValues(chunk)
+	})
+	if !ok {
+		l.dropped, l.pending = true, nil
+
+		return nil
+	}
 	l.pending = append(l.pending[:0], l.pending[end:]...)
 
 	if _, err := io.WriteString(l.w, out); err != nil {

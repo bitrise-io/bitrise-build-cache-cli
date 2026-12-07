@@ -20,3 +20,7 @@ func SetSharedRedactorForTest(t *testing.T, build func() (*redactor.Redactor, er
 func PanickingSessionForTest() *Session {
 	return &Session{s: &redactor.Session{}}
 }
+
+func (s *Session) PlaceholderForTest(v string) string {
+	return s.s.Placeholder(v)
+}

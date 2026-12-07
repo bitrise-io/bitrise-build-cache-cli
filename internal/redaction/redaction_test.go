@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -102,14 +103,14 @@ func (c *closeRecorder) Close() error {
 	return nil
 }
 
-func newLogWriter(t *testing.T, envs map[string]string, token string) (io.WriteCloser, *closeRecorder) {
+func newLogWriter(t *testing.T, envs map[string]string, token string) (io.WriteCloser, *closeRecorder, func(string) string) {
 	t.Helper()
 
-	s, err := redaction.NewLogSession(workspaceID, envs, token)
+	s, err := redaction.NewLogSession(envs, token)
 	require.NoError(t, err)
 	out := &closeRecorder{}
 
-	return s.LineWriter(out), out
+	return s.LineWriter(out), out, s.PlaceholderForTest
 }
 
 func writeLines(t *testing.T, w io.Writer, lines ...string) {
@@ -131,48 +132,89 @@ func ph(t *testing.T, v string) string {
 	return redactiontest.Placeholder(t, workspaceID, v)
 }
 
+func TestLogSession_PlaceholdersAreNotWorkspaceKeyed(t *testing.T) {
+	s, err := redaction.NewLogSession(rawEnvs(), cliToken)
+	require.NoError(t, err)
+
+	assert.NotEqual(t, ph(t, declared), s.PlaceholderForTest(declared))
+}
+
 func TestLogWriter_MasksMultiLineSecretInterleavedWithOtherOutput(t *testing.T) {
 	const begin, body, end = "-----BEGIN PRIVATE KEY-----", "MIIEvQIBADANBgkqhkiG9w0BAQEFAASC", "-----END PRIVATE KEY-----"
-	w, out := newLogWriter(t, declaredEnvs(begin+"\n"+body+"\n"+end), "")
+	w, out, ph := newLogWriter(t, declaredEnvs(begin+"\n"+body+"\n"+end), "")
 
 	writeLines(t, w, "key: "+begin, "warning: unrelated", body, end, `"key":"`+begin+`\n`+body+`\n`+end+`"`)
 	require.NoError(t, w.Close())
 
 	escaped := begin + `\n` + body + `\n` + end
-	assert.Equal(t, "key: "+ph(t, begin)+"\nwarning: unrelated\n"+ph(t, body)+"\n"+ph(t, end)+"\n"+`"key":"`+ph(t, escaped)+`"`+"\n", out.String())
+	assert.Equal(t, "key: "+ph(begin)+"\nwarning: unrelated\n"+ph(body)+"\n"+ph(end)+"\n"+`"key":"`+ph(escaped)+`"`+"\n", out.String())
 }
 
 func TestLogWriter_MasksCRLFMultiLineSecretPrintedWithLF(t *testing.T) {
 	const first, second = "first-secret-line", "second-secret-line"
-	w, out := newLogWriter(t, declaredEnvs(first+"\r\n"+second+"\r\n"), "")
+	w, out, ph := newLogWriter(t, declaredEnvs(first+"\r\n"+second+"\r\n"), "")
 
 	writeLines(t, w, first, second)
 	require.NoError(t, w.Close())
 
-	assert.Equal(t, ph(t, first)+"\n"+ph(t, second)+"\n", out.String())
+	assert.Equal(t, ph(first)+"\n"+ph(second)+"\n", out.String())
 }
 
-func TestLogWriter_LeavesShortLinesOfMultiLineSecret(t *testing.T) {
-	const keyLine = `  "api_key": "abcd1234efgh",`
-	w, out := newLogWriter(t, declaredEnvs("{\n"+keyLine+"\n  \"n\": 1\n}"), "")
+func TestLogWriter_MasksMultiLineSecretWrittenInOneWrite(t *testing.T) {
+	const first, second = "first-secret-line", "second-secret-line"
+	w, out, ph := newLogWriter(t, declaredEnvs(first+"\r\n"+second), "")
 
-	writeLines(t, w, "{", keyLine, `  "n": 1`, "}")
+	_, err := io.WriteString(w, "argv K="+first+"\r\n"+second+" X\n")
+	require.NoError(t, err)
+	_, err = io.WriteString(w, "k="+first+"\n"+second+" X\n")
+	require.NoError(t, err)
 	require.NoError(t, w.Close())
 
-	assert.Equal(t, "{\n"+ph(t, keyLine)+"\n  \"n\": 1\n}\n", out.String())
+	assert.Equal(t, "argv K="+ph(first+"\r\n"+second)+" X\nk="+ph(first+"\n"+second)+" X\n", out.String())
+}
+
+func TestLogWriter_MasksTrimmedLinesOfMultiLineSecret(t *testing.T) {
+	const keyLine = `"api_key": "abcd1234efgh",`
+	w, out, ph := newLogWriter(t, declaredEnvs("{\n  "+keyLine+"\n  \"n\": 1\n}"), "")
+
+	writeLines(t, w, "{", "  "+keyLine, `  "n": 1`, "}", "\t"+keyLine)
+	require.NoError(t, w.Close())
+
+	assert.Equal(t, "{\n  "+ph(keyLine)+"\n  \"n\": 1\n}\n\t"+ph(keyLine)+"\n", out.String())
+}
+
+func TestLogWriter_TrimsTrailingLineBreaksOfSecrets(t *testing.T) {
+	for name, tc := range map[string]struct {
+		secret, core string
+		lines        []string
+		want         string
+	}{
+		"trailing CR":               {"abcdefghij\r", "abcdefghij", []string{"t=abcdefghij"}, "t=%s\n"},
+		"short with LF, mid-line":   {"pass12\n", "pass12", []string{"P=pass12 U=x"}, "P=%s U=x\n"},
+		"long with LF, keeps lines": {"my-long-password\n", "my-long-password", []string{"t=my-long-password", "next"}, "t=%s\nnext\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w, out, ph := newLogWriter(t, declaredEnvs(tc.secret), "")
+
+			writeLines(t, w, tc.lines...)
+			require.NoError(t, w.Close())
+
+			assert.Equal(t, fmt.Sprintf(tc.want, ph(tc.core)), out.String())
+		})
+	}
 }
 
 func TestLogWriter_MasksShortSingleLineSecretAndToken(t *testing.T) {
-	w, out := newLogWriter(t, declaredEnvs("abc"), "tok")
+	w, out, ph := newLogWriter(t, declaredEnvs("abc"), "tok")
 
 	writeLines(t, w, "xabcx tok")
 	require.NoError(t, w.Close())
 
-	assert.Equal(t, "x"+ph(t, "abc")+"x "+ph(t, "tok")+"\n", out.String())
+	assert.Equal(t, "x"+ph("abc")+"x "+ph("tok")+"\n", out.String())
 }
 
 func TestLogWriter_SkipsWhitespaceOnlySecrets(t *testing.T) {
-	w, out := newLogWriter(t, map[string]string{"BITRISE_SECRET_ENV_KEY_LIST": "BLANK,NL", "BLANK": " ", "NL": "\n"}, "")
+	w, out, _ := newLogWriter(t, map[string]string{"BITRISE_SECRET_ENV_KEY_LIST": "BLANK,NL", "BLANK": " ", "NL": "\n"}, "")
 
 	writeLines(t, w, "a b")
 	require.NoError(t, w.Close())
@@ -181,7 +223,7 @@ func TestLogWriter_SkipsWhitespaceOnlySecrets(t *testing.T) {
 }
 
 func TestLogWriter_HoldsPartialLineUntilNewlineOrClose(t *testing.T) {
-	w, out := newLogWriter(t, rawEnvs(), cliToken)
+	w, out, ph := newLogWriter(t, rawEnvs(), cliToken)
 
 	_, err := io.WriteString(w, "first "+declared[:4])
 	require.NoError(t, err)
@@ -189,16 +231,16 @@ func TestLogWriter_HoldsPartialLineUntilNewlineOrClose(t *testing.T) {
 
 	_, err = io.WriteString(w, declared[4:]+"\nsecond "+cliToken)
 	require.NoError(t, err)
-	assert.Equal(t, "first "+ph(t, declared)+"\n", out.String())
+	assert.Equal(t, "first "+ph(declared)+"\n", out.String())
 	assert.False(t, out.closed)
 
 	require.NoError(t, w.Close())
-	assert.Equal(t, "first "+ph(t, declared)+"\nsecond "+ph(t, cliToken), out.String())
+	assert.Equal(t, "first "+ph(declared)+"\nsecond "+ph(cliToken), out.String())
 	assert.True(t, out.closed)
 }
 
 func TestLogWriter_ConcurrentWriters(t *testing.T) {
-	w, out := newLogWriter(t, rawEnvs(), cliToken)
+	w, out, ph := newLogWriter(t, rawEnvs(), cliToken)
 
 	const writers, lines = 8, 200
 	var wg sync.WaitGroup
@@ -214,24 +256,49 @@ func TestLogWriter_ConcurrentWriters(t *testing.T) {
 
 	got := out.String()
 	assert.NotContains(t, got, declared)
-	assert.Equal(t, writers*lines, strings.Count(got, " "+ph(t, declared)+"\n"))
+	assert.Equal(t, writers*lines, strings.Count(got, " "+ph(declared)+"\n"))
 }
 
 func TestNewLogSession_FailsWhenRedactorUnavailable(t *testing.T) {
 	buildErr := errors.New("no signatures")
 	redaction.SetSharedRedactorForTest(t, func() (*redactor.Redactor, error) { return nil, buildErr })
 
-	_, err := redaction.NewLogSession(workspaceID, rawEnvs(), cliToken)
+	_, err := redaction.NewLogSession(rawEnvs(), cliToken)
 
 	require.ErrorIs(t, err, buildErr)
 }
 
-func TestLogWriter_FailsClosedWhenRedactionPanics(t *testing.T) {
+func TestLogWriter_DropsRestOfLogWhenRedactionPanics(t *testing.T) {
+	stderr := captureStderr(t)
 	out := &closeRecorder{}
 	w := redaction.PanickingSessionForTest().LineWriter(out)
 
-	assert.NotPanics(t, func() { writeLines(t, w, "SECRET="+declared) })
+	assert.NotPanics(t, func() { writeLines(t, w, "SECRET="+declared, "second", "third") })
 	require.NoError(t, w.Close())
 
 	assert.Empty(t, out.String())
+	assert.True(t, out.closed)
+	assert.Equal(t, 1, strings.Count(stderr(), "Secret redaction failed"))
+}
+
+func captureStderr(t *testing.T) func() string {
+	t.Helper()
+
+	r, w, err := os.Pipe()
+	require.NoError(t, err)
+	orig := os.Stderr
+	os.Stderr = w
+	t.Cleanup(func() {
+		os.Stderr = orig
+		_ = r.Close()
+	})
+
+	return func() string {
+		os.Stderr = orig
+		require.NoError(t, w.Close())
+		b, err := io.ReadAll(r)
+		require.NoError(t, err)
+
+		return string(b)
+	}
 }

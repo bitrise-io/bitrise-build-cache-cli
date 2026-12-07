@@ -202,7 +202,7 @@ func runXcodebuildWrapper(ctx context.Context, argv []string, cobraCmd *cobra.Co
 	if isBuildAction {
 		envs := utils.AllEnvs()
 		var logErr error
-		logFileWC, logPath, logErr = logFile(invocationID, osProxy, envs, config.AuthConfig)
+		logFileWC, logPath, logErr = logFile(invocationID, osProxy, envs, config.AuthConfig.Token)
 		if logErr != nil && !config.Silent {
 			fmt.Fprintf(os.Stderr, "Failed to create log file: %v\n", logErr)
 		}
@@ -299,8 +299,8 @@ func init() {
 var newLogSession = redaction.NewLogSession
 
 // logFile masks declared secrets: on Bitrise it lands in the deploy dir, which the Deploy step uploads as an artifact.
-func logFile(invocationID string, osProxy utils.OsProxy, envs map[string]string, cred authpkg.Credential) (io.WriteCloser, string, error) {
-	session, err := newLogSession(cred.WorkspaceID, envs, cred.Token)
+func logFile(invocationID string, osProxy utils.OsProxy, envs map[string]string, token string) (io.WriteCloser, string, error) {
+	session, err := newLogSession(envs, token)
 	if err != nil {
 		return nil, "", err
 	}
