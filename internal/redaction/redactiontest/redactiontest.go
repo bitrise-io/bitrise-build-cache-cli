@@ -2,10 +2,16 @@
 package redactiontest
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/bitrise-io/redactor"
 )
+
+// MarkerBody is redactor.RedactedMarker without the '<' that JSON escapes.
+func MarkerBody() string {
+	return strings.TrimPrefix(redactor.RedactedMarker, "<")
+}
 
 func Placeholder(t *testing.T, workspaceID, value string) string {
 	t.Helper()

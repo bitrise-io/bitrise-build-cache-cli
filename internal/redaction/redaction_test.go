@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -321,6 +322,27 @@ func TestLogWriter_DropsRestOfLogWhenWriteFails(t *testing.T) {
 	got := stderr()
 	assert.Equal(t, 1, strings.Count(got, "Writing the log file failed"))
 	assert.NotContains(t, got, declared)
+}
+
+func TestLogWriter_SwallowsWritesAfterClose(t *testing.T) {
+	stderr := captureStderr(t)
+	path := filepath.Join(t.TempDir(), "log")
+	f, err := os.Create(path)
+	require.NoError(t, err)
+	s, err := redaction.NewLogSession(rawEnvs(), cliToken)
+	require.NoError(t, err)
+	w := s.LineWriter(f)
+
+	writeLines(t, w, "first")
+	require.NoError(t, w.Close())
+	n, err := io.WriteString(w, "late\n")
+
+	require.NoError(t, err)
+	assert.Equal(t, len("late\n"), n)
+	got, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, "first\n", string(got))
+	assert.Empty(t, stderr())
 }
 
 func captureStderr(t *testing.T) func() string {

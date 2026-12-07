@@ -63,7 +63,7 @@ func TestPutInvocation_SendsRedactedEnvsAndLogsNone(t *testing.T) {
 	// scripts/assert_cache_blob_stats.sh extracts the payload with grep -o '{"invocationId".*}'.
 	assert.Contains(t, out.String(), `Payload: {"invocationId":"x"`)
 	assert.NotContains(t, out.String(), secret)
-	assert.NotContains(t, out.String(), "hmac@")
+	assert.NotContains(t, out.String(), redactiontest.MarkerBody())
 }
 
 func TestNewInvocation_MasksDeclaredSecretsInFreeTextFields(t *testing.T) {

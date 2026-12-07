@@ -14,6 +14,7 @@ import (
 
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/config/common"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/invocations"
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/redaction/redactiontest"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/analytics"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/enrichment"
 )
@@ -72,5 +73,5 @@ func TestEnricher_AppendsWrapperlessToLocalLog(t *testing.T) {
 	assert.Equal(t, mock.PutInvocationCalls()[0].Inv.Command, rec.Command)
 	assert.Equal(t, 0, rec.ExitCode)
 	assert.Contains(t, logs.String(), "Enriched invocation PUT")
-	assert.NotContains(t, logs.String(), "hmac@")
+	assert.NotContains(t, logs.String(), redactiontest.MarkerBody())
 }

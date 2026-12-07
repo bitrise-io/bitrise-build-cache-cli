@@ -23,6 +23,7 @@ import (
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/analytics/multiplatform"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/auth"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/config/common"
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/redaction/redactiontest"
 )
 
 func newTestLogger() *utilsMocks.Logger {
@@ -164,7 +165,7 @@ func TestPut_SendsRedactedEnvsAndLogsNone(t *testing.T) {
 	assert.Contains(t, out.String(), `"invocationId": "x"`, "the rest of the body must still be logged")
 	assert.NotContains(t, out.String(), `"envs"`)
 	assert.NotContains(t, out.String(), secret)
-	assert.NotContains(t, out.String(), "hmac@")
+	assert.NotContains(t, out.String(), redactiontest.MarkerBody())
 }
 
 func TestPut_DebugLogOmitsNonObjectBody(t *testing.T) {

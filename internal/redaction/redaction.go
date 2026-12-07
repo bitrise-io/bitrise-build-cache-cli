@@ -190,6 +190,7 @@ func (l *lineWriter) Close() error {
 	defer l.mu.Unlock()
 
 	l.flush(len(l.pending))
+	l.dropped = true
 	if err := l.w.Close(); err != nil {
 		return fmt.Errorf("close log file: %w", err)
 	}
