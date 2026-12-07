@@ -82,6 +82,15 @@ func TestSession_FailsClosedWhenRedactorUnavailable(t *testing.T) {
 	assert.Nil(t, s.Envs(rawEnvs()))
 }
 
+func TestSession_FailsClosedWhenRedactionPanics(t *testing.T) {
+	s := redaction.PanickingSessionForTest()
+
+	assert.NotPanics(t, func() {
+		assert.Empty(t, s.Values("xcodebuild SECRET="+declared))
+		assert.Nil(t, s.Envs(rawEnvs()))
+	})
+}
+
 type closeRecorder struct {
 	bytes.Buffer
 

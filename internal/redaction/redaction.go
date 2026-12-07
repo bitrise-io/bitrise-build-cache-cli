@@ -66,7 +66,7 @@ func (s *Session) Values(str string) string {
 		return ""
 	}
 
-	return s.s.RedactBySecretValues(str)
+	return failClosed(func() string { return s.s.RedactBySecretValues(str) })
 }
 
 // Envs returns a redacted copy; envs itself is never changed.
@@ -75,12 +75,28 @@ func (s *Session) Envs(envs map[string]string) map[string]string {
 		return nil
 	}
 
-	redacted := make(map[string]string, len(envs))
-	for k, v := range envs {
-		redacted[k] = s.s.RedactKeyValue(k, v)
-	}
+	return failClosed(func() map[string]string {
+		redacted := make(map[string]string, len(envs))
+		for k, v := range envs {
+			redacted[k] = s.s.RedactKeyValue(k, v)
+		}
 
-	return redacted
+		return redacted
+	})
+}
+
+func failClosed[T any](redact func() T) T {
+	var out T
+	func() {
+		defer func() {
+			if r := recover(); r != nil {
+				stderrLogger().Warnf("Secret redaction failed, the field is sent empty: %v", r)
+			}
+		}()
+		out = redact()
+	}()
+
+	return out
 }
 
 // NewLogWriter masks declared secrets and token like bitrise CLI's stdout filter, multi-line ones included; Close closes w.

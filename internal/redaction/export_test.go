@@ -16,3 +16,7 @@ func SetSharedRedactorForTest(t *testing.T, build func() (*redactor.Redactor, er
 	t.Cleanup(func() { sharedRedactor = orig })
 }
 
+// PanickingSessionForTest wraps a zero redactor.Session, whose every redaction panics.
+func PanickingSessionForTest() *Session {
+	return &Session{s: &redactor.Session{}}
+}
