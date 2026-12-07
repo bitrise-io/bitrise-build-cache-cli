@@ -4,15 +4,14 @@ package multiplatform_test
 
 import (
 	"errors"
-	"strings"
 	"testing"
 
-	"github.com/bitrise-io/redactor"
 	"github.com/stretchr/testify/assert"
 
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/analytics/multiplatform"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/auth"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/config/common"
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/redaction/redactiontest"
 )
 
 func TestNewInvocation_MasksDeclaredSecretsInFreeTextFields(t *testing.T) {
@@ -33,14 +32,12 @@ func TestNewInvocation_MasksDeclaredSecretsInFreeTextFields(t *testing.T) {
 		Error:       errors.New("upload to " + declared + " failed"),
 	}, auth.Credential{WorkspaceID: "ws", Token: "bitpat_cli-token-value"}, meta)
 
-	for name, field := range map[string]string{
-		"command": inv.Command, "fullCommand": inv.FullCommand, "repositoryUrl": inv.RepositoryURL, "error": inv.Error,
-	} {
-		assert.NotContains(t, field, declared, name)
-		assert.Contains(t, field, redactor.RedactedMarker, name)
-	}
-	assert.True(t, strings.HasPrefix(inv.FullCommand, "./gradlew assembleRelease "+signingArg+" -Pkey="))
-	assert.True(t, strings.HasSuffix(inv.FullCommand, " --stacktrace"))
+	ph := redactiontest.Placeholder(t, "ws", declared)
+	assert.Equal(t, "assemble-"+ph, inv.Command)
+	assert.Equal(t, "./gradlew assembleRelease "+signingArg+" -Pkey="+ph+" --stacktrace", inv.FullCommand)
+	assert.Equal(t, "https://example.com/"+ph+"/app.git", inv.RepositoryURL)
+	assert.Equal(t, "upload to "+ph+" failed", inv.Error)
+	assert.Equal(t, ph, inv.Envs["DEPLOY_SECRET"])
 	assert.Equal(t, "feature/login", inv.Envs["BITRISE_GIT_BRANCH"])
 	assert.Equal(t, declared, meta.Envs["DEPLOY_SECRET"])
 }

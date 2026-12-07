@@ -9,16 +9,15 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 
 	"github.com/bitrise-io/go-utils/v2/log"
-	"github.com/bitrise-io/redactor"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/auth"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/config/common"
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/redaction/redactiontest"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/analytics"
 )
 
@@ -49,8 +48,9 @@ func TestPutInvocation_SendsRedactedEnvsAndLogsNone(t *testing.T) {
 	assert.NotContains(t, string(body), secret)
 	var sent analytics.Invocation
 	require.NoError(t, json.Unmarshal(body, &sent))
-	assert.True(t, strings.HasPrefix(sent.Envs["BITRISE_BUILD_CACHE_AUTH_TOKEN"], redactor.RedactedMarker))
-	assert.Equal(t, "xcodebuild TOKEN="+sent.Envs["BITRISE_BUILD_CACHE_AUTH_TOKEN"], sent.FullCommand)
+	ph := redactiontest.Placeholder(t, "ws", secret)
+	assert.Equal(t, ph, sent.Envs["BITRISE_BUILD_CACHE_AUTH_TOKEN"])
+	assert.Equal(t, "xcodebuild TOKEN="+ph, sent.FullCommand)
 	assert.Equal(t, secret, meta.Envs["BITRISE_BUILD_CACHE_AUTH_TOKEN"], "the caller's envs must not be touched")
 	// scripts/assert_cache_blob_stats.sh extracts the payload with grep -o '{"invocationId".*}'.
 	assert.Contains(t, out.String(), `Payload: {"invocationId":"x"`)
@@ -74,14 +74,12 @@ func TestNewInvocation_MasksDeclaredSecretsInFreeTextFields(t *testing.T) {
 		Error:       errors.New("exit " + declared),
 	}, auth.Credential{WorkspaceID: "ws", Token: "bitpat_cli-token-value"}, meta)
 
-	for name, field := range map[string]string{
-		"command": inv.Command, "fullCommand": inv.FullCommand, "repositoryUrl": inv.RepositoryURL, "error": inv.Error,
-	} {
-		assert.NotContains(t, field, declared, name)
-		assert.Contains(t, field, redactor.RedactedMarker, name)
-	}
-	assert.True(t, strings.HasPrefix(inv.FullCommand, "xcodebuild -scheme App CANARY="))
-	assert.True(t, strings.HasSuffix(inv.FullCommand, " build"))
+	ph := redactiontest.Placeholder(t, "ws", declared)
+	assert.Equal(t, "build-"+ph, inv.Command)
+	assert.Equal(t, "xcodebuild -scheme App CANARY="+ph+" build", inv.FullCommand)
+	assert.Equal(t, "https://example.com/"+ph+"/app.git", inv.RepositoryURL)
+	assert.Equal(t, "exit "+ph, inv.Error)
+	assert.Equal(t, ph, inv.Envs["DEPLOY_SECRET"])
 	assert.Equal(t, "feature/login", inv.Envs["BITRISE_GIT_BRANCH"])
 	assert.Equal(t, declared, meta.Envs["DEPLOY_SECRET"])
 }
