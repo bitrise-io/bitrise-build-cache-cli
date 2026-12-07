@@ -121,6 +121,21 @@ func TestLogWriter_MasksMultiLineSecretWrittenLineByLine(t *testing.T) {
 	assert.True(t, out.closed)
 }
 
+func TestLogWriter_CloseFlushesHeldLine(t *testing.T) {
+	const first, second = "-----BEGIN PRIVATE KEY-----", "MIIEvQIBADANBgkqhkiG9w0BAQEFAASC"
+	envs := map[string]string{"BITRISE_SECRET_ENV_KEY_LIST": "SIGNING_KEY", "SIGNING_KEY": first + "\n" + second}
+	out := &closeRecorder{}
+	w := redaction.NewLogWriter(envs, cliToken, out)
+
+	_, _ = fmt.Fprintf(w, "key: %s\n", first)
+	_, _ = fmt.Fprintf(w, "%s token=%s\n", second, cliToken)
+	_, _ = fmt.Fprintf(w, "next: %s\n", first) // partial match: held until Close
+	require.NoError(t, w.Close())
+
+	r := redactwriter.RedactStr
+	assert.Equal(t, "key: "+r+"\n"+r+" token="+r+"\nnext: "+first+"\n", out.String())
+}
+
 func TestLogWriter_ConcurrentWriters(t *testing.T) {
 	out := &closeRecorder{}
 	w := redaction.NewLogWriter(rawEnvs(), cliToken, out)

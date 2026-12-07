@@ -5,16 +5,19 @@ import (
 	"testing"
 
 	"github.com/bitrise-io/redactor"
-	"github.com/stretchr/testify/require"
 )
 
 func Placeholder(t *testing.T, workspaceID, value string) string {
 	t.Helper()
 
 	cfg, err := redactor.DefaultConfig()
-	require.NoError(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 	r, err := redactor.New(cfg)
-	require.NoError(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	return r.NewSession(redactor.WithKey(workspaceID)).Placeholder(value)
 }
