@@ -3,14 +3,18 @@
 package enrichment_test
 
 import (
+	"bytes"
 	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/bitrise-io/go-utils/v2/log"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/config/common"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/invocations"
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/redaction/redactiontest"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/analytics"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/enrichment"
 )
@@ -38,11 +42,14 @@ func TestEnricher_AppendsWrapperlessToLocalLog(t *testing.T) {
 	}
 
 	appender := &recordingAppender{}
+	var logs bytes.Buffer
 
 	e := &enrichment.Enricher{
+		Logger:           log.NewLogger(log.WithOutput(&logs)),
 		Store:            store,
 		Client:           mock,
 		LocalLogAppender: appender,
+		Metadata:         common.CacheConfigMetadata{Envs: map[string]string{"BITRISE_SECRET_ENV_KEY_LIST": "S", "S": "build"}},
 	}
 
 	manifestPath, logName := stageOKLog(t)
@@ -62,5 +69,9 @@ func TestEnricher_AppendsWrapperlessToLocalLog(t *testing.T) {
 	assert.NotEmpty(t, rec.InvocationID)
 	assert.Equal(t, invocations.ToolXcode, rec.Tool)
 	assert.NotEmpty(t, rec.Command, "command must be derived from manifest Signature")
+	assert.NotContains(t, rec.Command, "build", "the local log must get the redacted command")
+	assert.Equal(t, mock.PutInvocationCalls()[0].Inv.Command, rec.Command)
 	assert.Equal(t, 0, rec.ExitCode)
+	assert.Contains(t, logs.String(), "Enriched invocation PUT")
+	assert.NotContains(t, logs.String(), redactiontest.MarkerBody())
 }

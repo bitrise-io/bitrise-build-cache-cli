@@ -94,11 +94,13 @@ func (c *Client) Put(path string, payload any) error {
 	return nil
 }
 
-// loggableBody drops the top-level "envs" key, which holds raw tokens, from a JSON object body.
+// loggableBody drops the session-routed keys from a JSON object body: their placeholders are workspace-keyed.
 func loggableBody(data []byte) string {
 	var fields map[string]json.RawMessage
 	if json.Unmarshal(data, &fields) == nil {
-		delete(fields, "envs")
+		for _, k := range []string{"envs", "command", "fullCommand", "repositoryUrl", "error"} {
+			delete(fields, k)
+		}
 		if body, err := json.MarshalIndent(fields, "", "  "); err == nil {
 			return string(body)
 		}

@@ -35,6 +35,7 @@ import (
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/invocations"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/jobsummary"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/paths"
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/redaction"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/spawn"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/utils"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/analytics"
@@ -201,7 +202,7 @@ func runXcodebuildWrapper(ctx context.Context, argv []string, cobraCmd *cobra.Co
 	if isBuildAction {
 		envs := utils.AllEnvs()
 		var logErr error
-		logFileWC, logPath, logErr = logFile(invocationID, osProxy, envs)
+		logFileWC, logPath, logErr = logFile(invocationID, osProxy, envs, config.AuthConfig.Token)
 		if logErr != nil && !config.Silent {
 			fmt.Fprintf(os.Stderr, "Failed to create log file: %v\n", logErr)
 		}
@@ -294,13 +295,21 @@ func init() {
 	xcelerateCommand.AddCommand(xcodebuildCmd)
 }
 
-func logFile(invocationID string, osProxy utils.OsProxy, envs map[string]string) (io.WriteCloser, string, error) {
+//nolint:gochecknoglobals // swapped by tests to reach the fail-closed branch
+var newLogSession = redaction.NewLogSession
+
+// logFile masks declared secrets: on Bitrise it lands in the deploy dir, which the Deploy step uploads as an artifact.
+func logFile(invocationID string, osProxy utils.OsProxy, envs map[string]string, token string) (io.WriteCloser, string, error) {
+	session, err := newLogSession(envs, token)
+	if err != nil {
+		return nil, "", err
+	}
+
 	deployDir := envs["BITRISE_DEPLOY_DIR"]
 	var logDir string
 	if deployDir != "" {
 		logDir = deployDir
 	} else {
-		var err error
 		logDir, err = getLogDir(osProxy)
 		if err != nil {
 			return nil, "", fmt.Errorf("failed to get log dir: %w", err)
@@ -313,7 +322,7 @@ func logFile(invocationID string, osProxy utils.OsProxy, envs map[string]string)
 		return nil, "", fmt.Errorf("failed to create log file: %w", err)
 	}
 
-	return f, logPath, nil
+	return session.LineWriter(f), logPath, nil
 }
 
 func wrapperLogWriter(logFile io.Writer, logFilePath string, silent bool) io.Writer {

@@ -5,6 +5,7 @@ package xcode
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -25,6 +26,8 @@ import (
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/config/xcelerate"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/invocations"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/paths"
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/redaction"
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/utils"
 	utilsMocks "github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/utils/mocks"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/analytics"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/xcodeargs"
@@ -723,4 +726,46 @@ func TestStreamProxyLogs_StopsRetryingOnceTheBuildHasEnded(t *testing.T) {
 
 	assert.Less(t, time.Since(start), 1500*time.Millisecond, "a cancelled build must not wait out the retry budget")
 	assert.LessOrEqual(t, len(osProxy.OpenFileCalls()), 1)
+}
+
+func TestLogFile_MasksDeclaredSecrets(t *testing.T) {
+	const declared, token = "decl4red-s3cret-value", "bitpat_cli-token-value" //nolint:gosec // test fixture
+	deployDir := t.TempDir()
+	envs := map[string]string{
+		"BITRISE_DEPLOY_DIR":          deployDir,
+		"BITRISE_SECRET_ENV_KEY_LIST": "CANARY",
+		"CANARY":                      declared,
+	}
+
+	w, logPath, err := logFile("inv-1", utils.DefaultOsProxy{}, envs, token)
+	require.NoError(t, err)
+	assert.Equal(t, filepath.Join(deployDir, "xcelerate-inv-1.log"), logPath)
+
+	_, err = io.WriteString(w, "Running xcodebuild command: xcodebuild CANARY_SETTING="+declared+" TOKEN="+token+"\n")
+	require.NoError(t, err)
+	require.NoError(t, w.Close())
+
+	content, err := os.ReadFile(logPath)
+	require.NoError(t, err)
+	placeholder := regexp.MustCompile(`<hmac@[0-9a-f]{8}>`)
+	phs := placeholder.FindAllString(string(content), -1)
+	require.Len(t, phs, 2)
+	assert.NotEqual(t, phs[0], phs[1])
+	assert.Equal(t, "Running xcodebuild command: xcodebuild CANARY_SETTING=<PH> TOKEN=<PH>\n", placeholder.ReplaceAllString(string(content), "<PH>"))
+}
+
+func TestLogFile_NoFileWhenRedactorUnavailable(t *testing.T) {
+	buildErr := errors.New("no signatures")
+	orig := newLogSession
+	newLogSession = func(map[string]string, string) (*redaction.LogSession, error) { return nil, buildErr }
+	t.Cleanup(func() { newLogSession = orig })
+	deployDir := t.TempDir()
+
+	w, _, err := logFile("inv-1", utils.DefaultOsProxy{}, map[string]string{"BITRISE_DEPLOY_DIR": deployDir}, "")
+
+	require.ErrorIs(t, err, buildErr)
+	assert.Nil(t, w)
+	entries, err := os.ReadDir(deployDir)
+	require.NoError(t, err)
+	assert.Empty(t, entries)
 }
