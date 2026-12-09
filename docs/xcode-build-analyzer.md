@@ -3,8 +3,8 @@
 Design sketch for a Go-based post-mortem analyzer that fuses the three
 on-disk artifacts Xcode drops by default — build.db, llbuild manifest,
 and xcactivitylog — into a single structured report covering: the
-planned task graph, the executed tasks with their durations, why each
-task ran (cache invalidation reason), and the `error:` lines each task emitted.
+planned task graph, the executed tasks with their durations, and why
+each task ran (cache invalidation reason).
 
 The goal is a Bitrise-side answer to "what actually happened in this
 Xcode build and why" without needing XCMetrics, xcpretty, or any Swift
@@ -27,7 +27,8 @@ available once its slice has merged.
 - **Dependencies**: full input/output graph joining tasks into a DAG.
 - **Execution reason**: when a task re-ran, which dependency key's
   signature changed vs the prior successful build.
-- **Failure reason**: the `error:` lines each task emitted.
+- **Failure reason**: the `error:` lines each task emitted, which need the
+  nesting-aware walk (ACI-5725) to land on the right task.
 
 Non-goals (v1): semantic diff of signatures ("this .swift file's
 interface changed"), real-time streaming, anything that requires
@@ -183,14 +184,6 @@ is an `IDEActivityLogCommandInvocationSection` carrying:
 - `commandDetailDesc` — read only to find the `CreateBuildDescription`
   section, whose `xcbuildSignature` names `BuildDescriptionHash`.
 - `timeStartedRecording` / `timeStoppedRecording` — wall-clock.
-- `text` — the emitted output. `Task.Errors` holds the distinct `error:`
-  lines (split on `\r` / `\n`) of every string in the section's buffered
-  fields, this text included. The walker is flat, so the fields a section
-  writes after its subsections (text and messages included) land in the
-  buffer of the last section opened before them, its deepest last
-  descendant. Every enclosing section's trailing fields go there too: the
-  top-level build's text and messages feed the `Errors` of the log's last
-  task, which in real logs is the last section opened.
 
 `internal/xcactivitylog/reader.go` reads CompilationCacheMetrics from the
 same format. The analyzer shares no code with it and walks every section
@@ -366,7 +359,7 @@ all the inspector gets.
 
 | Phase | Scope | Slice (ACI-5685) |
 |---|---|---|
-| **v0** | xcactivitylog → flat list of tasks w/ duration, errors. JSON dump. No manifest. No build.db. | **S2** |
+| **v0** | xcactivitylog → flat list of tasks w/ duration. JSON dump. No manifest. No build.db. | **S2** |
 | **v1** | + manifest parse → real planned task graph joined to executed sections. Graphviz dot renderer. | **S3** |
 | **v1.1** | Join-time fixups on top of v1: Task.Args populated from the matched manifest Command; description-side normalization widened (`\ ` → ` `, whitespace-run collapse) on both sides of the join so SwiftDriver/CompileSwift rows land; SwiftCompile/SwiftEmitModule/SwiftDriverJobDiscovery activity-log sub-events attribute to the parent `SwiftDriver Compilation <target>` command by target name (its file lists go on the driver's own row, else on its first sub-event); llbuild `P<N>:<scope>:<config>:` priority prefix split off the keys and surfaced as `Task.Priority` + `Task.ManifestKey`, with Dependency edges and dot labels using the stripped form. | **S3** |
 | **v2** | + build.db read (`modernc.org/sqlite`, pure Go) → execution-reason classifier populates `Task.ExecutionReason` / `Task.Iteration` / `Task.Signature`. Four buckets: `cold`, `ran-this-build`, `skipped-up-to-date`, `unclassified`. Pretty output gains a one-letter reason column (C/R/S/U); dot renderer thickens node borders for `ran-this-build`. | **S4** |

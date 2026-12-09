@@ -287,7 +287,6 @@ func taskFromFields(fields []token) (Task, bool) {
 		Tool:      extractTool(h.signature),
 		StartedAt: absoluteTimeToTime(h.started),
 		Duration:  durationBetween(h.started, h.stopped),
-		Errors:    extractErrors(bufferedStrings(fields)),
 		Ran:       true,
 	}, true
 }
@@ -339,17 +338,6 @@ func headerFromFields(fields []token) (sectionHeader, bool) {
 	}, true
 }
 
-func bufferedStrings(fields []token) []string {
-	var strs []string
-	for _, tok := range fields {
-		if tok.kind == tokenString {
-			strs = append(strs, tok.strVal)
-		}
-	}
-
-	return strs
-}
-
 // targetFromSignatureRegexp pulls the target name out of signatures shaped
 // like `Ld /path/Foo.app/Foo normal (in target 'Foo' from project 'Foo')`.
 //
@@ -376,27 +364,6 @@ func extractTool(signature string) string {
 	}
 
 	return sig
-}
-
-// extractErrors pulls the distinct `error:` lines out of a section's strings;
-// Xcode separates emitted output lines with `\r`.
-func extractErrors(strs []string) []string {
-	var out []string
-	for _, s := range strs {
-		if !strings.Contains(s, "error:") {
-			continue
-		}
-
-		for _, line := range strings.FieldsFunc(s, func(r rune) bool { return r == '\n' || r == '\r' }) {
-			line = strings.TrimSpace(line)
-			if strings.Contains(line, "error:") && !slices.Contains(out, line) {
-				// Clone so a kept line doesn't pin the whole, possibly multi-MB, section string.
-				out = append(out, strings.Clone(line))
-			}
-		}
-	}
-
-	return out
 }
 
 // absoluteTimeToTime converts a CoreFoundation absolute time (seconds since

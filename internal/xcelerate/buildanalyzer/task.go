@@ -18,7 +18,6 @@ type Task struct {
 	Tool      string        `json:"tool,omitempty"`
 	StartedAt time.Time     `json:"startedAt"`
 	Duration  time.Duration `json:"duration"`
-	Errors    []string      `json:"errors,omitempty"`
 
 	// Ran is true when the Task appears in the activity log.
 	Ran bool `json:"ran,omitempty"`

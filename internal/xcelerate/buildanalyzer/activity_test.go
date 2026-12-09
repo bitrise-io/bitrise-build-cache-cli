@@ -269,72 +269,6 @@ func TestReadReport_Synthesized_MultipleTasks_PreservesOrder(t *testing.T) {
 	assert.Equal(t, "Foo", report.Tasks[1].Target)
 }
 
-func TestReadReport_Synthesized_Errors(t *testing.T) {
-	const base = 812533954.0
-
-	body := buildSynthLog(t, "Build Foo", base, base+5, []synthTask{{
-		title:         "Compile Bad",
-		signature:     "SwiftCompile Bad.swift (in target 'Foo' from project 'Foo')",
-		started:       base + 1,
-		stopped:       base + 2,
-		commandDetail: "swiftc -module-name Foo -Onone -enable-testing -target arm64-apple-macos14.0 -sdk /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk -I /DD/Build/Products/Debug Bad.swift",
-		text:          "Bad.swift:12:5: error: cannot find 'nope' in scope\rBad.swift:13:1: warning: unused\nerror: compilation failed\nBad.swift:12:5: error: cannot find 'nope' in scope\n",
-		uuid:          "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE",
-	}})
-	path := writeSynthLog(t, "fail.xcactivitylog", body)
-
-	report, err := buildanalyzer.ReadReport(path)
-	require.NoError(t, err)
-
-	require.Len(t, report.Tasks, 1)
-	assert.Equal(t, []string{
-		"Bad.swift:12:5: error: cannot find 'nope' in scope",
-		"error: compilation failed",
-	}, report.Tasks[0].Errors, "the output's `error:` lines, deduped, even when the command line is longer")
-}
-
-func TestReadReport_Synthesized_Errors_TrailingTextLandsInLastOpenedSection(t *testing.T) {
-	const base = 812533954.0
-
-	link := synthTask{
-		title:         "Link Foo",
-		signature:     "Ld /Foo.app/Foo normal (in target 'Foo' from project 'Foo')",
-		started:       base + 1,
-		stopped:       base + 3,
-		commandDetail: "clang -o Foo",
-		text:          "clang: error: linker command failed with exit code 1\n",
-		uuid:          "11111111-1111-1111-1111-111111111111",
-		children: []synthTask{{
-			title:         "Write file list",
-			signature:     "WriteAuxiliaryFile /Foo.LinkFileList (in target 'Foo' from project 'Foo')",
-			started:       base + 1,
-			stopped:       base + 2,
-			commandDetail: "WriteAuxiliaryFile /Foo.LinkFileList",
-			text:          "error: cannot write /Foo.LinkFileList\n",
-			uuid:          "22222222-2222-2222-2222-222222222222",
-		}},
-	}
-
-	b := &slfBuilder{}
-	b.magic().intTok(13)
-	b.classNameTok("IDEActivityLogSection") // pool[1]
-	b.section(1, "Build Foo", base, base+5).listHeader(1)
-	b.classNameTok("IDEActivityLogCommandInvocationSection") // pool[2]
-	b.task(2, link).sectionTail(synthTask{text: "error: build failed\r"})
-	path := writeSynthLog(t, "nested-fail.xcactivitylog", gzipBody(t, b.bytes()))
-
-	report, err := buildanalyzer.ReadReport(path)
-	require.NoError(t, err)
-
-	require.Len(t, report.Tasks, 2)
-	assert.Empty(t, report.Tasks[0].Errors)
-	assert.Equal(t, []string{
-		"error: cannot write /Foo.LinkFileList",
-		"clang: error: linker command failed with exit code 1",
-		"error: build failed",
-	}, report.Tasks[1].Errors)
-}
-
 // A nil header string reads as empty rather than pulling a later string into its place.
 func TestReadReport_Synthesized_NilHeaderStrings(t *testing.T) {
 	const (
@@ -531,7 +465,7 @@ func TestReadReport_CommandLineBuildLog(t *testing.T) {
 	assert.Len(t, report.Tasks, 2)
 }
 
-// An IDEActivityLogMajorGroupSection opens its own buffer, so its text stays out of the task before it.
+// An IDEActivityLogMajorGroupSection is read as a build section, not a task.
 func TestReadReport_MajorGroupSection(t *testing.T) {
 	const base = 812533954.0
 
@@ -549,8 +483,8 @@ func TestReadReport_MajorGroupSection(t *testing.T) {
 		uuid:          "11111111-1111-1111-1111-111111111111",
 	})
 	b.classNameTok("IDEActivityLogMajorGroupSection") // pool[3]
-	// Spans the whole build, so the top-level section only wins as the first opened.
-	b.task(3, synthTask{title: "Build target Bar", signature: "Build target Bar", started: base, stopped: base + 5, text: "error: target Bar failed\r"})
+	// Outlasts the top-level section, so it is the primary build once read as one.
+	b.task(3, synthTask{title: "Build target Bar", signature: "Build target Bar", started: base, stopped: base + 6})
 	b.sectionTail(synthTask{})
 	path := writeSynthLog(t, "major-group.xcactivitylog", gzipBody(t, b.bytes()))
 
@@ -558,8 +492,7 @@ func TestReadReport_MajorGroupSection(t *testing.T) {
 	require.NoError(t, err)
 
 	require.Len(t, report.Tasks, 1)
-	assert.Empty(t, report.Tasks[0].Errors)
-	assert.Equal(t, "Build Foo", report.Build.Title)
+	assert.Equal(t, "Build target Bar", report.Build.Title)
 }
 
 func TestReadReport_BuildDescriptionHash(t *testing.T) {
