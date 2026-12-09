@@ -215,10 +215,13 @@ JSON in an envelope:
         "manifestKey": "P2:target-Foo-<guid>-SDKROOT:macosx27.2:SDK_VARIANT:macos:Debug:Ld /Foo.app/Foo normal",
         "executionReason": "ran-this-build",
         "iteration": 7,
-        "signature": "9fc2e71583cbe7be"
+        "signature": "9fc2e71583cbe7be",
+        "upstreamChangedCount": 1,
+        "changeCauseKeys": ["SwiftDriver\\ Compilation Foo normal arm64 com.apple.xcode.tools.swift.compiler (in target 'Foo' from project 'Foo')"]
       }
     ],
-    "dependencies": [{ "from": "…", "to": "…" }]
+    "dependencies": [{ "from": "…", "to": "…" }],
+    "rootCauseKeys": ["SwiftDriver\\ Compilation Foo normal arm64 com.apple.xcode.tools.swift.compiler (in target 'Foo' from project 'Foo')"]
   }
 }
 ```
@@ -232,8 +235,9 @@ package's product and target of one name) or the manifest key doesn't end
 in `:` and the description. A ran task
 holding its command's file lists takes its manifest key the same way when
 another row shares its signature, as a target built for two SDKs logs.
-Dependency edges name tasks by these keys. S7 adds `build.derivedDataPath`
-and `build.iteration` before S9 freezes the v1 shape in a golden file.
+Dependency edges and the cause lists name tasks by these keys. S7 adds
+`build.derivedDataPath` and `build.iteration` before S9 freezes the v1 shape
+in a golden file.
 
 **Redaction.** Before upload, every task's `args` lose: the value of a
 `KEY=VALUE` pair whose key names a secret (`TOKEN`, `SECRET`, `PASS`,
@@ -553,11 +557,39 @@ row at the current iteration always means the task ran.
 A matched row under `info.iteration` 0 is `unclassified`: llbuild commits
 a build's rows with its iteration, which starts at 1.
 
-**Upstream-dependency attribution (S5):** Classify walks the current
-build.db's adjacency to attribute every ran task to its minimal upstream
-ran causes and surfaces the root-cause set. On its own it answers "which
-other re-ran task fed this one"; what changed is the server's compare of
-two reports (S4's signature, S6's value hash).
+**Upstream attribution (S5):** llbuild reruns a rule when an input's
+`computed_at` is past the rule's `built_at`, and `computed_at` moves only
+when the input's value changes. So for each task whose rule ran this build
+(`ran-this-build` or `ran-unlogged`), Classify walks the current build.db's
+dependencies through the inputs whose value changed this build
+(`computed_at` == `info.iteration`), of any rule kind (file nodes,
+directory listings, …), and stops at each Command it reaches:
+
+- `Task.ChangeCauseKeys`: the Task.Keys of the tasks that represent those
+  nearest changed Commands, sorted; at most 10, with
+  `changeCauseKeysTruncated` set when the list was cut there. A Command no
+  task represents (a description-less Gate, a stale-file removal) is
+  counted below but not listed.
+- `Task.UpstreamChangedCount`: every Command whose change reached the task
+  that way, transitively, each once.
+- `Task.RootCause`: there is no such Command, so the rerun started at the
+  task: an edited source file it reads, a changed command line, a missing
+  output, or a task that runs every build.
+- `Report.RootCauseKeys`: the Task.Keys that represent the root causes'
+  Commands, sorted, each once; a swift driver's sub-events share their
+  driver's.
+
+None of these is set on a build.db's first build (`info.iteration` 1): on
+a clean build the causes would only be the graph.
+
+A rerun that kept its value causes nothing downstream: on Nuke's edit
+build the Gates, the stale-file removals and the always-run Lint script
+phase rerun without changing, so none counts as a cause. A task that
+reruns with no changed input is still a root cause, whether or not its
+own value changed: the captured no-op Nuke build's roots are
+`ClangStatCache`, which has no inputs, the Lint phase, and
+`ProcessInfoPlistFile`, whose signature changed. Which input changed, and
+how, needs the prior copy (S6).
 
 ## Known limitations / carve-outs
 
@@ -608,22 +640,20 @@ two reports (S4's signature, S6's value hash).
   record that the flat walk doesn't read (the nesting-aware walk, ACI-5725,
   will). Their rules carry the Building log's iteration, yet the Testing
   log has a section for each, so they classify `unclassified`.
-- **Head-of-chain rules excluded from `RootCauseKeys` (S5).** `ClangStatCache`
-  (header stat cache, refreshed every build), llbuild's
-  `stale-file-removal` and `build-headers-stale-file-removal` fire on every
-  build regardless of source edits. `isHeadOfChain` filters them from the
-  Report-level `RootCauseKeys` and from `ChangeCauseKeys`; a Task's own
-  `RootCause` still reflects the raw walk. Extend the helper when a new
-  per-build rule turns up.
-- **Gate rules walked through transparently (S5).** llbuild's phony
-  `Gate target-X:all` rules have no work of their own. `ChangeCauseKeys`
-  recurses through each direct-upstream Gate (bounded at 3 hops) to surface
-  its real Command upstream.
-- **`ChangeCauseKeys` falls through to the nearest ran ancestor (S5).**
-  When the one-hop walk yields no ran Command but the transitive walk shows
-  some, Classify surfaces the frontier of ran ancestors, so the field is
-  never empty while `UpstreamRanCount > 0`. Keys may be direct or the
-  nearest transitive ran ancestor.
+- **A build.db's first build is not attributed (S5).** At
+  `info.iteration` 1 llbuild had built no rule, so it ran each one without
+  checking its inputs, and every value is new. A fresh DerivedData on CI is
+  always this case. A task new since the previous build is the same case on
+  its own, but is still attributed: to the changed Commands upstream of it,
+  not to why it ran.
+- **A change from an earlier build is not seen (S5).** A task rerun for an
+  input that changed in a build that did not build it (a cancelled build,
+  another scheme) has no input that changed this build, so it is a root
+  cause.
+- **An edited file beside a changed Command is not a root cause (S5).** A
+  task that read an edited file and also a changed Command's output is
+  attributed to the Command, not counted as a root cause; S6's
+  `FileChanges` names the file.
 
 ## Phasing
 
@@ -632,7 +662,7 @@ two reports (S4's signature, S6's value hash).
 | S2 | xcactivitylog → flat list of tasks with duration. No manifest, no build.db. |
 | S3 | manifest join: `Planned`, Inputs / Outputs / Args and `Priority` / `ManifestKey` from the Command a row's description and target match (`\X` escapes and whitespace runs normalized); swift sub-events (`SwiftCompile`, `SwiftEmitModule`, `SwiftDriverJobDiscovery` and the driver's `SwiftDriver <target>` planning row) attributed to their target's driver for their arch, `SwiftDriver Compilation Requirements` for the emit-module job's rows (the plain driver when the plan has none) and `SwiftDriver Compilation` for the rest, told apart by project among same-arch drivers (none unless exactly one is the row's project's), each driver's file lists on one row; planned-only tasks; Dependency edges between Task.Keys. |
 | S4 | build.db read (`builddb.Read`, `modernc.org/sqlite`, pure Go) → `Task.ExecutionReason` / `Task.Iteration` / `Task.Signature`; `Iteration` is `built_at`, an iteration counter, not a wall-clock timestamp. |
-| S5 | Upstream attribution over the `rule_results.dependencies` adjacency: `C -> N -> C` two-hop walks, `Task.UpstreamRanCount`, `Task.RootCause`, `Task.ChangeCauseKeys` (truncated at 10 + `…`), Report-level `RootCauseKeys`; head-of-chain filter, Gate walk-through, nearest-ran-ancestor fallthrough. |
+| S5 | Upstream attribution over the `rule_results.dependencies` adjacency: from each task whose rule ran this build, through the inputs whose value changed this build (`computed_at` == `info.iteration`) to the nearest changed Commands: `Task.ChangeCauseKeys` (Task.Keys, at most 10) and `ChangeCauseKeysTruncated`, `Task.UpstreamChangedCount`, `Task.RootCause`, `Report.RootCauseKeys`; none on a build.db's first build. |
 | S6 | `Task.ValueChanged` from `computed_at` == `info.iteration`; `skipped-failed-input` and `skipped-not-started` from the value's kind; `Task.ValueHash` on every task with a rule, for the server to compare two builds. |
 | S7 | `Run`, one entry point: partial reports, `build.derivedDataPath`, `build.iteration`, the build.db stage's budget. |
 | S9 (ACI-5714) | Upload: `analytics.PutInvocationDetails` (`{schemaVersion, report}` envelope), redaction, uploader with a deadline, golden v1 body. |
@@ -678,7 +708,7 @@ in `buildanalyzer`, which nothing under it imports.
     attributes reruns (S5) and sets `valueChanged`, the value hash and the
     skip reason (S6).
   - `attribution.go` — the walk through changed inputs to the nearest
-    changed Commands (S5).
+    changed Commands, each rule's resolved once per Classify (S5).
   - `inputfiles.go` — `ListInputFiles`: the plan's input files, their
     classes and the cap (S6b).
   - `roots.go` — `PlanRoots` (S6b).
