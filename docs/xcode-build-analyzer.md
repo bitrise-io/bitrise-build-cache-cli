@@ -1182,6 +1182,9 @@ Its one warning, for the host's log and not uploaded: `build.db was written
 at 2026-12-09T13:01:52Z, after the build finished at
 2026-12-09T12:59:33.985543966Z`.
 
+The prior copies (S8) are not part of the Report: `prior` only says what
+became of the one a host gave Run (see [Pre-build capture](#pre-build-capture)).
+
 ### Source records
 
 What each reader returns, and the Report fields it feeds.
