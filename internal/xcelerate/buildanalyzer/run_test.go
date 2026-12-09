@@ -5,8 +5,6 @@ package buildanalyzer_test
 import (
 	"cmp"
 	"context"
-	"database/sql"
-	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,11 +17,11 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	_ "modernc.org/sqlite"
 
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/paths"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcactivitylog/slf/slftest"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/buildanalyzer"
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/buildanalyzer/builddb/builddbtest"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/prefixmap"
 )
 
@@ -138,8 +136,7 @@ func TestRun_ThePlanAndThePairingDecideTheJoins(t *testing.T) {
 			name: "build.db of another schema", wantPartial: buildanalyzer.PartialBuildDBUnsupportedSchema, wantPlan: "Own", wantUnjoined: planOnly,
 			edit: func(t *testing.T, fx runFixture) {
 				t.Helper()
-				require.NoError(t, os.Remove(fx.db))
-				writeRunBuildDB(t, fx.db, 16, 2, ownRows(fx, 42, nil))
+				builddbtest.Exec(t, fx.db, "UPDATE info SET version = 16")
 			},
 		},
 		{
@@ -470,7 +467,7 @@ func newRunFixture(t *testing.T, named bool) runFixture {
 	require.NoError(t, os.WriteFile(fx.log, slftest.BuildLog(t, "Build App", runStart, runFinish, tasks), 0o600))
 
 	fx.db = filepath.Join(paths.XcodeBuildDataDir(fx.dd), paths.XcodeBuildDBFileName)
-	writeRunBuildDB(t, fx.db, 17, 2, ownRows(fx, 42, nil))
+	builddbtest.Write(t, fx.db, 2, ownRows(fx, 42, nil))
 	stampRunBuildDB(t, fx.db, 0)
 
 	return fx
@@ -478,25 +475,25 @@ func newRunFixture(t *testing.T, named bool) runFixture {
 
 // ownRows are the fixture build's rows: Own's at iteration 2 with signature ownSignature, and
 // OwnLink's kept from iteration 1, its value linkValue when set.
-func ownRows(fx runFixture, ownSignature int64, linkValue []byte) []runRow {
+func ownRows(fx runFixture, ownSignature int64, linkValue []byte) []builddbtest.Row {
 	source := "N" + filepath.Join(fx.project, "A.swift")
 
-	return []runRow{
-		{key: source, builtAt: 1, value: []byte{3}},
-		{key: "COwn", builtAt: 2, signature: ownSignature, deps: []string{source}},
-		{key: "COwnLink", builtAt: 1, signature: 7, value: linkValue},
+	return []builddbtest.Row{
+		{Key: source, BuiltAt: 1, Value: []byte{3}},
+		{Key: "COwn", BuiltAt: 2, Signature: ownSignature, Deps: []string{source}},
+		{Key: "COwnLink", BuiltAt: 1, Signature: 7, Value: linkValue},
 	}
 }
 
-func writePrior(t *testing.T, iteration int64, rows []runRow) string {
+func writePrior(t *testing.T, iteration int64, rows []builddbtest.Row) string {
 	t.Helper()
 
 	for i := range rows {
-		rows[i].builtAt = min(rows[i].builtAt, iteration)
+		rows[i].BuiltAt = min(rows[i].BuiltAt, iteration)
 	}
 
 	path := filepath.Join(t.TempDir(), "prior.db")
-	writeRunBuildDB(t, path, 17, iteration, rows)
+	builddbtest.Write(t, path, iteration, rows)
 
 	return path
 }
@@ -525,58 +522,6 @@ func writePlan(t *testing.T, dd, hash, key string, mtime time.Time) {
 
 func planManifest(dd, hash string) string {
 	return filepath.Join(paths.XcodeBuildDataDir(dd), hash+paths.XcodeBuildDataDirSuffix, paths.XcodeBuildManifestFileName)
-}
-
-// runRow is a rule row; a nil value is a SuccessfulCommand's kind byte alone.
-type runRow struct {
-	key       string
-	builtAt   int64
-	signature int64
-	value     []byte
-	deps      []string
-}
-
-// writeRunBuildDB lays out llbuild's build.db schema at path, its rows computed when built.
-func writeRunBuildDB(t *testing.T, path string, version, iteration int64, rows []runRow) {
-	t.Helper()
-
-	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
-	db, err := sql.Open("sqlite", "file:"+path)
-	require.NoError(t, err)
-	defer db.Close()
-
-	_, err = db.ExecContext(t.Context(), `
-CREATE TABLE info (id INTEGER PRIMARY KEY, version INTEGER, client_version INTEGER, iteration INTEGER);
-CREATE TABLE key_names (id INTEGER PRIMARY KEY, key STRING UNIQUE);
-CREATE TABLE rule_results (key_id INTEGER PRIMARY KEY, value BLOB, signature INTEGER, built_at INTEGER, computed_at INTEGER, start REAL, end REAL, dependencies BLOB);`)
-	require.NoError(t, err)
-
-	_, err = db.ExecContext(t.Context(), "INSERT INTO info(id, version, client_version, iteration) VALUES (0, ?, 9, ?)", version, iteration)
-	require.NoError(t, err)
-
-	ids := make(map[string]int64, len(rows))
-	for i, row := range rows {
-		ids[row.key] = int64(i + 1)
-	}
-
-	for _, row := range rows {
-		var deps []byte
-		for _, dep := range row.deps {
-			deps = binary.LittleEndian.AppendUint64(deps, uint64(ids[dep])<<2) //nolint:gosec // small positive id
-		}
-
-		value := row.value
-		if value == nil {
-			value = []byte{10}
-		}
-
-		_, err = db.ExecContext(t.Context(), "INSERT INTO key_names(id, key) VALUES (?, ?)", ids[row.key], row.key)
-		require.NoError(t, err)
-		_, err = db.ExecContext(t.Context(),
-			"INSERT INTO rule_results(key_id, value, signature, built_at, computed_at, start, end, dependencies) VALUES (?, ?, ?, ?, ?, 0, 0, ?)",
-			ids[row.key], value, row.signature, row.builtAt, row.builtAt, deps)
-		require.NoError(t, err)
-	}
 }
 
 // releaseFIFOAt makes path a FIFO, whose open for reading blocks until at, or the reader's open if

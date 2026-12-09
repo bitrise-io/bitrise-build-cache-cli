@@ -1,7 +1,6 @@
 package buildanalyzer
 
 import (
-	"bytes"
 	"cmp"
 	"context"
 	"errors"
@@ -338,7 +337,7 @@ func (r *runner) joinBuildDB(ctx context.Context, derivedData string, planned bo
 	}
 
 	// builddb.Read saw no write during the read, so a stat after it dates the rows read, or a later write.
-	written, wal, err := buildDBWrittenAt(path)
+	written, wal, err := builddb.WrittenAt(path)
 	if err != nil {
 		r.degrade(PartialBuildDBUnreadable, err)
 
@@ -381,7 +380,7 @@ func (r *runner) attachPrior(ctx context.Context, snap builddb.Snapshot) (buildd
 		}
 
 		return snap, Prior{Status: status, Detail: err.Error()}, true
-	case unchangedSince(prior, snap):
+	case builddb.Unchanged(prior, snap):
 		return builddb.Snapshot{}, Prior{Status: PriorUnchanged}, false
 	}
 
@@ -508,41 +507,6 @@ func pairBuildDB(written, wal time.Time, build BuildMeta) (PartialReason, error)
 	}
 
 	return "", nil
-}
-
-// buildDBWrittenAt returns when build.db and its non-empty -wal were last written; wal is zero without one.
-func buildDBWrittenAt(path string) (time.Time, time.Time, error) {
-	info, err := os.Stat(path)
-	if err != nil {
-		return time.Time{}, time.Time{}, fmt.Errorf("stat %s: %w", path, err)
-	}
-
-	var wal time.Time
-	if w, err := os.Stat(path + paths.XcodeBuildDBWALSuffix); err == nil && w.Size() > 0 {
-		wal = w.ModTime()
-	}
-
-	return info.ModTime(), wal, nil
-}
-
-// unchangedSince reports whether current holds exactly prior's rows: no build wrote it in between.
-func unchangedSince(prior, current builddb.Snapshot) bool {
-	if prior.Iteration != current.Iteration || len(prior.Rules) != len(current.Rules) {
-		return false
-	}
-
-	for key, rule := range current.Rules {
-		if before, ok := prior.Rules[key]; !ok || !sameRow(before, rule) {
-			return false
-		}
-	}
-
-	return true
-}
-
-func sameRow(a, b builddb.RuleResult) bool {
-	return a.Iteration == b.Iteration && a.ComputedAt == b.ComputedAt &&
-		bytes.Equal(a.Signature, b.Signature) && bytes.Equal(a.Value, b.Value)
 }
 
 func stamp(t time.Time) string {

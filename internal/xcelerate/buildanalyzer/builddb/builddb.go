@@ -2,6 +2,7 @@
 package builddb
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/binary"
@@ -55,6 +56,11 @@ type Snapshot struct {
 	Iteration int64
 	// ClientVersion is llbuild's key and value encoding version; unchecked, as no bump re-encoded `C` command keys.
 	ClientVersion int64
+}
+
+func sameRow(a, b RuleResult) bool {
+	return a.Iteration == b.Iteration && a.ComputedAt == b.ComputedAt &&
+		bytes.Equal(a.Signature, b.Signature) && bytes.Equal(a.Value, b.Value)
 }
 
 // commandKind is the one-byte tag a Command rule's key starts with.
@@ -188,6 +194,36 @@ func Read(ctx context.Context, path string) (Snapshot, error) {
 	path = filepath.Clean(path)
 
 	return whileUnchanged(path, func() (Snapshot, error) { return readBuildDB(ctx, path) })
+}
+
+// WrittenAt returns when the build.db at path and its non-empty -wal were last written; wal is zero without one.
+func WrittenAt(path string) (time.Time, time.Time, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return time.Time{}, time.Time{}, fmt.Errorf("stat %s: %w", path, err)
+	}
+
+	var wal time.Time
+	if w, err := os.Stat(path + paths.XcodeBuildDBWALSuffix); err == nil && w.Size() > 0 {
+		wal = w.ModTime()
+	}
+
+	return info.ModTime(), wal, nil
+}
+
+// Unchanged reports whether current holds exactly prior's rows: no build wrote it in between.
+func Unchanged(prior, current Snapshot) bool {
+	if prior.Iteration != current.Iteration || len(prior.Rules) != len(current.Rules) {
+		return false
+	}
+
+	for key, rule := range current.Rules {
+		if before, ok := prior.Rules[key]; !ok || !sameRow(before, rule) {
+			return false
+		}
+	}
+
+	return true
 }
 
 func readBuildDB(ctx context.Context, path string) (Snapshot, error) {
