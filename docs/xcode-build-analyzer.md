@@ -458,9 +458,20 @@ Command Values get the byte-level diff only.
   them.
 - **A warm wrapperless ⌘B that reuses a plan** fires no Start event, so only
   the copy kept from the previous build can be its prior.
-- **Tasks with no manifest command stay unmatched.** Compilation-cache
-  queries, build-service setup and other log-only sections join no command,
-  so they carry no `planned`, inputs, outputs or execution reason.
+- **Tasks with no manifest command stay unmatched.** They carry `ran`
+  without `planned`, and no inputs, outputs or execution reason. These are
+  Xcode's dynamic tasks and log-only sections, not unexpected work:
+  build-service setup (`CreateBuildDescription`, `ExecuteExternalTool`),
+  compilation-cache queries and materializers
+  (`SwiftCachingKeyMaterializer`, `ClangCachingMaterializeKey`), and the
+  explicit module builds Xcode 27 runs by default
+  (`SWIFT_ENABLE_EXPLICIT_MODULES=YES`):
+  `PrecompileModule <DerivedData>/…/ExplicitPrecompiledModules/<M>-<hash>.scan`
+  and `SwiftExplicitDependencyGeneratePcm <arch> …/<M>-<hash>.pcm`, titled
+  "Compiling Clang module <M>". Those have no `(in target …)` clause and no
+  manifest command (build.db keys them under binary `X…` keys), and one
+  serves every target that imports the module. `ScanDependencies` does have
+  both.
 - **Swift sub-events of one target built for two SDKs on one arch.** A
   `SwiftCompile` / `SwiftEmitModule` / `SwiftDriverJobDiscovery` row, or the
   driver's `SwiftDriver <target>` planning row, names its target, project
