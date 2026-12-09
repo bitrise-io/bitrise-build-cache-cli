@@ -161,8 +161,9 @@ observed on Xcode 26.x:
     input file (`ExistingInput`) or a Command (`SuccessfulCommand`) a
     uint32 count and that many file stats (`FileInfo.h`). The analyzer
     hashes values and reads only the kind byte: 12,
-    `PropagatedFailureCommand`, marks a command llbuild skipped for a
-    failed or missing input, and 14, `SkippedCommand`, one swift-build
+    `PropagatedFailureCommand` (`builddb.IsPropagatedFailure`), marks a
+    command llbuild skipped for a failed or missing input, and 14,
+    `SkippedCommand` (`builddb.IsSkippedCommand`), one swift-build
     declined to start (`BuildValue.h`).
   - `dependencies` packs the adjacency (there is no `rule_dependencies`
     table since llbuild's schema v7): little-endian uint64 slots of
@@ -831,8 +832,8 @@ iteration.
 
 The prior is the build.db as the build found it: the pre-build capture,
 or the copy kept from the previous build. The caller reads it with
-`builddb.Read` and attaches it with `Snapshot.WithPrior`, which checks
-`precedes()`:
+`builddb.Read` and attaches it with `builddb.Snapshot.WithPrior`, which
+checks `precedes()`:
 
 - the prior's `info.iteration` is the build's minus one: llbuild commits
   one iteration per build, a cancelled one included;
@@ -848,19 +849,20 @@ A build that kept no row fails it, as any build.db at that iteration
 would pass. After Clean Build Folder the iteration restarts, so the
 iteration check rejects the old prior.
 
-When either fails, `WithPrior` returns the snapshot without a prior and an
-`ErrPriorNotPreceding` naming the failed check: the two iterations, or how
-many kept rows differ. Classify then diffs nothing, and the report's prior
-status is `not-preceding` (S7). A build that never reached llbuild reports
-it too: its prior has the build.db's own iteration and identical rows, as no
-build ran, which S7 can tell from the iterations.
+When either fails, `WithPrior` returns the snapshot without a prior and a
+`builddb.ErrNotPreceding` naming the failed check: the two iterations, or
+how many kept rows differ. Classify, which reads the prior back with
+`Snapshot.Prior`, then diffs nothing, and the report's prior status is
+`not-preceding` (S7). A build that never reached llbuild reports it too:
+its prior has the build.db's own iteration and identical rows, as no build
+ran, which S7 can tell from the iterations.
 
 On Nuke: a prior one build back is taken; two builds back fails the
 iteration check; a sibling build's fails the row check, on 97 of 1,444
 kept rows.
 
 With a prior, Classify compares each task's Command rule with the prior's
-row, except on a build.db's first build:
+row (`priordiff.go`), except on a build.db's first build:
 
 - `priorValueHash` / `currentValueHash`: on a `valueChanged` task whose
   rule the prior has a row for, the first 8 bytes of each value's SHA-256,
@@ -987,7 +989,7 @@ fails `precedes()`.
 | S3 | manifest join: `Planned`, Inputs / Outputs / Args and `Priority` / `ManifestKey` from the Command a row's description and target match (`\X` escapes and whitespace runs normalized); swift sub-events (`SwiftCompile`, `SwiftEmitModule`, `SwiftDriverJobDiscovery` and the driver's `SwiftDriver <target>` planning row) attributed to their target's driver for their arch, `SwiftDriver Compilation Requirements` for the emit-module job's rows (the plain driver when the plan has none) and `SwiftDriver Compilation` for the rest, told apart by project among same-arch drivers (none unless exactly one is the row's project's), each driver's file lists on one row; planned-only tasks; Dependency edges between Task.Keys. |
 | S4 | build.db read (`builddb.Read`, `modernc.org/sqlite`, pure Go) → `Task.ExecutionReason` / `Task.Iteration` / `Task.Signature`; `Iteration` is `built_at`, an iteration counter, not a wall-clock timestamp. |
 | S5 | Upstream attribution over the `rule_results.dependencies` adjacency: from each task whose rule ran this build, through the inputs whose value changed this build (`computed_at` == `info.iteration`) to the nearest changed Commands: `Task.ChangeCauseKeys` (Task.Keys, or the manifest key of a Command no task represents, at most 10) and `ChangeCauseKeysTruncated`, `Task.UpstreamChangedCount`, `Task.RootCause`, `Report.RootCauseKeys`; none on a build.db's first build. |
-| S6 | `Task.ValueChanged` from `computed_at` == `info.iteration`, none on a build.db's first build; `skipped-failed-input` and `skipped-not-started` from the value's kind, with no `ValueChanged`, root cause or attribution of their own. Against the prior build.db, attached by `Snapshot.WithPrior` behind `precedes()` (`ErrPriorNotPreceding`, naming the failed check): `PriorValueHash` / `CurrentValueHash`, `Task.SignatureChanged` / `PriorSignature`, `new-task`, and a rule new since the prior as a root cause with no causes. |
+| S6 | `Task.ValueChanged` from `computed_at` == `info.iteration`, none on a build.db's first build; `skipped-failed-input` and `skipped-not-started` from the value's kind (`builddb.IsPropagatedFailure`, `builddb.IsSkippedCommand`), with no `ValueChanged`, root cause or attribution of their own. Against the prior build.db, attached by `builddb.Snapshot.WithPrior` behind `precedes()` (`builddb.ErrNotPreceding`, naming the failed check): `PriorValueHash` / `CurrentValueHash`, `Task.SignatureChanged` / `PriorSignature`, `new-task`, and a rule new since the prior as a root cause with no causes. |
 | S6b | Per-build input file table (path, size, mtime, mode, sha256 of project files) for server-side build compare. |
 | S7 | `Run`, one entry point: partial reports, `build.derivedDataPath`, the prior status, the build.db stage's budget. |
 | S8 | Pre-build capture: clone (copy fallback up to a cap) bracketed by `whileUnchanged`; the copy kept between builds, one per DerivedData; dead-owner and TTL sweeps. |
@@ -1020,10 +1022,13 @@ in `buildanalyzer`, which nothing under it imports.
     `builddb.Locate` finds it, `builddb.Read` returns a `Snapshot` of its
     rules, adjacency included, and `builddb.CommandKey` names a manifest
     command's rule (S4); `builddb.IsCommandKey` and `builddb.ManifestKey`
-    (S5); `Snapshot.WithPrior` and `precedes()` (S6); the `FileInfo` value
-    decode and the node-key kinds (S6b); `builddb.WrittenAt` and
-    `builddb.Unchanged` (S7); `builddb.WhileUnchanged` (S8). `builddbtest/`
-    writes build.db fixtures for tests.
+    (S5); `builddb.Snapshot.WithPrior`, its `precedes()` check and
+    `builddb.ErrNotPreceding`, `Snapshot.Prior`, and the value kinds
+    `builddb.IsPropagatedFailure` and `builddb.IsSkippedCommand` (S6); the
+    `FileInfo` value decode and the node-key kinds (S6b);
+    `builddb.WrittenAt` and `builddb.Unchanged` (S7);
+    `builddb.WhileUnchanged` (S8). `builddbtest/` writes build.db fixtures
+    for tests.
   - `filehash/` — the stat-checked, budgeted hashing of input files (S6b).
   - `internal/ctxio/` — reads a context can cut short, shared by the
     readers (S7).

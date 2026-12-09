@@ -61,15 +61,15 @@ type Snapshot struct {
 	prior map[string]RuleResult
 }
 
-// ErrPriorNotPreceding is wrapped, with the precedes() check the prior failed, by WithPrior's error.
-var ErrPriorNotPreceding = errors.New("prior build.db is not the state the build started from")
+// ErrNotPreceding is wrapped, with the precedes() check the prior failed, by WithPrior's error.
+var ErrNotPreceding = errors.New("prior build.db is not the state the build started from")
 
 // WithPrior returns s with prior attached, for Classify to diff against. When prior is not the
-// build.db s's build started from, it returns s without a prior and ErrPriorNotPreceding.
+// build.db s's build started from, it returns s without a prior and ErrNotPreceding.
 func (s Snapshot) WithPrior(prior Snapshot) (Snapshot, error) {
 	s.prior = nil
 	if err := precedes(prior, s); err != nil {
-		return s, fmt.Errorf("%w: %w", ErrPriorNotPreceding, err)
+		return s, fmt.Errorf("%w: %w", ErrNotPreceding, err)
 	}
 
 	s.prior = prior.Rules
@@ -130,6 +130,22 @@ func IsCommandKey(key string) bool {
 // ManifestKey is the manifest command key of the Command rule key ruleKey, CommandKey's inverse.
 func ManifestKey(ruleKey string) string {
 	return strings.TrimPrefix(ruleKey, commandKind)
+}
+
+// llbuild's BuildValue kinds, a value's first byte, of a command it did not run.
+const (
+	valueKindPropagatedFailure = 12
+	valueKindSkippedCommand    = 14
+)
+
+// IsPropagatedFailure reports whether value is a PropagatedFailureCommand: llbuild skipped the command for a failed or missing input.
+func IsPropagatedFailure(value []byte) bool {
+	return len(value) > 0 && value[0] == valueKindPropagatedFailure
+}
+
+// IsSkippedCommand reports whether value is a SkippedCommand: swift-build declined to start the command.
+func IsSkippedCommand(value []byte) bool {
+	return len(value) > 0 && value[0] == valueKindSkippedCommand
 }
 
 // Locate returns `<derivedData>/Build/Intermediates.noindex/XCBuildData/build.db`:

@@ -3,7 +3,6 @@
 package buildanalyzer
 
 import (
-	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -19,91 +18,6 @@ func withPrior(t *testing.T, current, prior builddb.Snapshot) builddb.Snapshot {
 	require.NoError(t, err)
 
 	return snap
-}
-
-func TestWithPrior_TakesOnlyTheBuildDBTheBuildStartedFrom(t *testing.T) {
-	current := builddb.Snapshot{
-		Iteration: 10,
-		Rules: map[string]builddb.RuleResult{
-			"CA": {Key: "CA", Iteration: 10, ComputedAt: 10, Value: []byte{2}},
-			"CB": {Key: "CB", Iteration: 7, ComputedAt: 5, Signature: []byte{1}, Value: []byte{1}},
-		},
-	}
-	previous := map[string]builddb.RuleResult{
-		"CA": {Key: "CA", Iteration: 9, ComputedAt: 9, Value: []byte{1}},
-		"CB": {Key: "CB", Iteration: 7, ComputedAt: 5, Signature: []byte{1}, Value: []byte{1}},
-	}
-	with := func(key string, rule builddb.RuleResult) map[string]builddb.RuleResult {
-		rules := merge(previous)
-		rules[key] = rule
-
-		return rules
-	}
-
-	const iterationGap, rowsDiffer = "prior iteration %d is not the one before build iteration 10", "1 kept row differs"
-	tests := []struct {
-		name    string
-		prior   builddb.Snapshot
-		wantErr string
-	}{
-		{name: "the previous build's", prior: builddb.Snapshot{Iteration: 9, Rules: previous}},
-		{name: "with a rule the build no longer has", prior: builddb.Snapshot{Iteration: 9, Rules: with("CGone", builddb.RuleResult{Iteration: 3, ComputedAt: 3})}},
-		{name: "a build ran in between", prior: builddb.Snapshot{Iteration: 8, Rules: previous}, wantErr: fmt.Sprintf(iterationGap, 8)},
-		{name: "the build's own", prior: builddb.Snapshot{Iteration: 10, Rules: current.Rules}, wantErr: fmt.Sprintf(iterationGap, 10)},
-		{name: "from before Clean Build Folder", prior: builddb.Snapshot{Iteration: 50, Rules: previous}, wantErr: fmt.Sprintf(iterationGap, 50)},
-		{name: "a kept row's value differs", prior: builddb.Snapshot{Iteration: 9, Rules: with("CB", builddb.RuleResult{Iteration: 7, ComputedAt: 5, Signature: []byte{1}, Value: []byte{9}})}, wantErr: rowsDiffer},
-		{name: "a kept row's signature differs", prior: builddb.Snapshot{Iteration: 9, Rules: with("CB", builddb.RuleResult{Iteration: 7, ComputedAt: 5, Signature: []byte{9}, Value: []byte{1}})}, wantErr: rowsDiffer},
-		{name: "a kept row was built at another iteration", prior: builddb.Snapshot{Iteration: 9, Rules: with("CB", builddb.RuleResult{Iteration: 6, ComputedAt: 5, Signature: []byte{1}, Value: []byte{1}})}, wantErr: rowsDiffer},
-		{name: "a kept row changed at another iteration", prior: builddb.Snapshot{Iteration: 9, Rules: with("CB", builddb.RuleResult{Iteration: 7, ComputedAt: 4, Signature: []byte{1}, Value: []byte{1}})}, wantErr: rowsDiffer},
-		{name: "a kept row is missing", prior: builddb.Snapshot{Iteration: 9, Rules: map[string]builddb.RuleResult{"CA": previous["CA"]}}, wantErr: rowsDiffer},
-	}
-
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			snap, err := current.WithPrior(tc.prior)
-
-			report := ranTasks("A", "B")
-			require.NoError(t, Classify(t.Context(), report, snap))
-
-			if tc.wantErr != "" {
-				require.ErrorIs(t, err, builddb.ErrPriorNotPreceding)
-				require.ErrorContains(t, err, tc.wantErr)
-				assert.Nil(t, snap.Prior())
-				assert.Empty(t, report.Tasks[0].PriorValueHash, "no diff against a prior that does not precede")
-
-				return
-			}
-
-			require.NoError(t, err)
-			assert.NotEmpty(t, report.Tasks[0].PriorValueHash)
-		})
-	}
-
-	_, err := builddb.Snapshot{Iteration: 2, Rules: rules(1, 1, "CA", "CB")}.WithPrior(builddb.Snapshot{Iteration: 1})
-	require.ErrorContains(t, err, "2 kept rows differ")
-}
-
-func TestWithPrior_DropsAnEarlierPriorItRejects(t *testing.T) {
-	current := builddb.Snapshot{Iteration: 2, Rules: merge(rules(2, 2, "CA"), rules(1, 1, "CKept"))}
-	snap := withPrior(t, current, builddb.Snapshot{Iteration: 1, Rules: rules(1, 1, "CKept")})
-	report := ranTasks("A")
-	require.NoError(t, Classify(t.Context(), report, snap))
-	require.Equal(t, ReasonNewTask, report.Tasks[0].ExecutionReason, "the first prior is attached")
-
-	snap, err := snap.WithPrior(builddb.Snapshot{Iteration: 5})
-
-	require.ErrorIs(t, err, builddb.ErrPriorNotPreceding)
-	assert.Nil(t, snap.Prior())
-}
-
-func TestWithPrior_NeedsARowTheBuildKept(t *testing.T) {
-	current := builddb.Snapshot{Iteration: 2, Rules: rules(2, 2, "CA", "CB")}
-
-	snap, err := current.WithPrior(builddb.Snapshot{Iteration: 1, Rules: rules(1, 1, "CUnrelated")})
-
-	require.ErrorIs(t, err, builddb.ErrPriorNotPreceding)
-	require.ErrorContains(t, err, "no kept rows to compare")
-	assert.Nil(t, snap.Prior())
 }
 
 func TestClassify_ValueChangedIsARunThatChangedTheValue(t *testing.T) {

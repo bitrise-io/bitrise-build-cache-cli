@@ -39,21 +39,15 @@ const (
 	ReasonSkippedNotStarted ExecutionReason = "skipped-not-started"
 )
 
-// llbuild's BuildValue kinds, a value's first byte, of a command it did not run.
-const (
-	valueKindPropagatedFailure = 12
-	valueKindSkippedCommand    = 14
-)
-
 // Classify sets ExecutionReason, Iteration, Signature and ValueChanged on every Task with a
 // ManifestKey, from its Command rule; tasks without one (compilation-cache queries, build-service
 // setup, …) keep an empty ExecutionReason. Except on a build.db's first build, a task whose rule
 // ran this build is attributed to the changed Commands upstream of it, each named by its Task.Key
 // or, with no task, its manifest key; a report JoinManifest did not fill in this process, such as
 // one decoded from JSON, gets UpstreamChangedCount and RootCause but empty key lists. With a prior
-// attached (WithPrior), each rule is also diffed against it, again except on the first build, and
-// one it has no row for that llbuild ran is a root cause instead. snap must be read from the
-// build.db the report's own build left, before any later build. A ctx error leaves report
+// attached (builddb.Snapshot.WithPrior), each rule is also diffed against it, again except on the
+// first build, and one it has no row for that llbuild ran is a root cause instead. snap must be read
+// from the build.db the report's own build left, before any later build. A ctx error leaves report
 // untouched.
 func Classify(ctx context.Context, report *Report, snap builddb.Snapshot) error {
 	if report == nil {
@@ -140,10 +134,10 @@ func reasonForRule(rule builddb.RuleResult, iteration int64, ran bool) Execution
 	case iteration == 0:
 		// llbuild commits a build's rows with its iteration, which starts at 1.
 		return ReasonUnclassified
-	case rule.Iteration == iteration && len(rule.Value) > 0 && rule.Value[0] == valueKindPropagatedFailure:
+	case rule.Iteration == iteration && builddb.IsPropagatedFailure(rule.Value):
 		// A joined log section is its missing input's error, or another task's: llbuild never started it.
 		return ReasonSkippedFailedInput
-	case rule.Iteration == iteration && len(rule.Value) > 0 && rule.Value[0] == valueKindSkippedCommand:
+	case rule.Iteration == iteration && builddb.IsSkippedCommand(rule.Value):
 		// swift-build logs no section for it, so one that joined is another task's.
 		return ReasonSkippedNotStarted
 	case rule.Iteration == iteration && ran:
