@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/buildanalyzer/builddb"
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/buildanalyzer/builddb/builddbtest"
 )
 
 func TestClassify_FourBuckets(t *testing.T) {
@@ -96,6 +97,31 @@ func TestClassify_RowsUnderIterationZeroAreUnclassified(t *testing.T) {
 	assert.Equal(t, ReasonUnclassified, report.Tasks[0].ExecutionReason)
 	assert.Equal(t, ReasonUnclassified, report.Tasks[1].ExecutionReason)
 	assert.Equal(t, ReasonNeverBuilt, report.Tasks[2].ExecutionReason)
+}
+
+func TestClassify_ARowWithANullIterationIsUnclassified(t *testing.T) {
+	path := builddbtest.TempDB(t, 4, []builddbtest.Row{
+		{Key: "CP0:::Ld X", BuiltAt: 4},
+		{Key: "CP0:::Compile Y", BuiltAt: 2},
+		{Key: "CP0:::Copy Z", BuiltAt: 4},
+	})
+	builddbtest.Exec(t, path, "UPDATE rule_results SET built_at = NULL WHERE key_id = 3")
+	snap, err := builddb.Read(t.Context(), path)
+	require.NoError(t, err)
+
+	report := &Report{
+		Tasks: []Task{
+			{Key: "Ld X", ManifestKey: "P0:::Ld X", Ran: true},
+			{Key: "Compile Y", ManifestKey: "P0:::Compile Y"},
+			{Key: "Copy Z", ManifestKey: "P0:::Copy Z", Ran: true},
+		},
+	}
+
+	require.NoError(t, Classify(t.Context(), report, snap))
+
+	assert.Equal(t, ReasonRanThisBuild, report.Tasks[0].ExecutionReason)
+	assert.Equal(t, ReasonSkippedUpToDate, report.Tasks[1].ExecutionReason)
+	assert.Equal(t, ReasonUnclassified, report.Tasks[2].ExecutionReason)
 }
 
 func TestClassify_OnlyTheCommandRuleMatches(t *testing.T) {

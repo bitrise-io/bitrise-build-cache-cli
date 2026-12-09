@@ -95,6 +95,39 @@ func TestRead_RefusesASchemaItDoesNotDecode(t *testing.T) {
 	}
 }
 
+func TestRead_RefusesANullInfoColumn(t *testing.T) {
+	for _, column := range []string{"version", "client_version", "iteration"} {
+		t.Run(column, func(t *testing.T) {
+			path := builddbtest.TempDB(t, 1, []builddbtest.Row{{Key: "CA", BuiltAt: 1}})
+			builddbtest.Exec(t, path, "UPDATE info SET "+column+" = NULL")
+
+			_, err := Read(t.Context(), path)
+
+			require.ErrorIs(t, err, ErrUnsupportedSchema)
+		})
+	}
+}
+
+func TestRead_KeepsARowWithANullIterationAsZero(t *testing.T) {
+	path := builddbtest.TempDB(t, 3, []builddbtest.Row{
+		{Key: "CA", BuiltAt: 3, Signature: 1},
+		{Key: "CB", BuiltAt: 2, ComputedAt: 1, Signature: 2},
+		{Key: "CC", BuiltAt: 3, Signature: 3},
+	})
+	builddbtest.Exec(t, path,
+		"UPDATE rule_results SET built_at = NULL WHERE key_id = 2",
+		"UPDATE rule_results SET computed_at = NULL WHERE key_id = 3")
+
+	snap, err := Read(t.Context(), path)
+
+	require.NoError(t, err)
+	assert.Equal(t, RuleResult{Key: "CA", Iteration: 3, ComputedAt: 3, Signature: []byte{0, 0, 0, 0, 0, 0, 0, 1}, Value: []byte{10}}, snap.Rules["CA"])
+	assert.Equal(t, int64(0), snap.Rules["CB"].Iteration)
+	assert.Equal(t, int64(1), snap.Rules["CB"].ComputedAt)
+	assert.Equal(t, int64(3), snap.Rules["CC"].Iteration)
+	assert.Equal(t, int64(0), snap.Rules["CC"].ComputedAt)
+}
+
 func TestRead_RefusesAnEmptyFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "build.db")
 	require.NoError(t, os.WriteFile(path, nil, 0o600))
