@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"testing"
@@ -239,6 +240,108 @@ func TestCommandKey_RoundTripsAManifestKey(t *testing.T) {
 	for _, other := range []string{"N/obj/a.o", "D/obj/", "S\x00/obj/x", "N<gate>", ""} {
 		assert.False(t, IsCommandKey(other), "%q", other)
 	}
+}
+
+func TestValueKinds_ReadTheFirstByte(t *testing.T) {
+	assert.True(t, IsPropagatedFailure([]byte{12}))
+	assert.True(t, IsSkippedCommand([]byte{14, 0}))
+	for _, value := range [][]byte{nil, {}, {10, 12, 14}, {13}} {
+		assert.False(t, IsPropagatedFailure(value), "%x", value)
+		assert.False(t, IsSkippedCommand(value), "%x", value)
+	}
+	assert.False(t, IsPropagatedFailure([]byte{14}))
+	assert.False(t, IsSkippedCommand([]byte{12}))
+}
+
+// rules gives each key a row built at builtAt whose value last changed at computedAt.
+func rules(builtAt, computedAt int64, keys ...string) map[string]RuleResult {
+	out := make(map[string]RuleResult, len(keys))
+	for _, key := range keys {
+		out[key] = RuleResult{Key: key, Iteration: builtAt, ComputedAt: computedAt}
+	}
+
+	return out
+}
+
+func TestWithPrior_TakesOnlyTheBuildDBTheBuildStartedFrom(t *testing.T) {
+	current := Snapshot{
+		Iteration: 10,
+		Rules: map[string]RuleResult{
+			"CA": {Key: "CA", Iteration: 10, ComputedAt: 10, Value: []byte{2}},
+			"CB": {Key: "CB", Iteration: 7, ComputedAt: 5, Signature: []byte{1}, Value: []byte{1}},
+		},
+	}
+	previous := map[string]RuleResult{
+		"CA": {Key: "CA", Iteration: 9, ComputedAt: 9, Value: []byte{1}},
+		"CB": {Key: "CB", Iteration: 7, ComputedAt: 5, Signature: []byte{1}, Value: []byte{1}},
+	}
+	with := func(key string, rule RuleResult) map[string]RuleResult {
+		rules := maps.Clone(previous)
+		rules[key] = rule
+
+		return rules
+	}
+
+	const iterationGap, rowsDiffer = "prior iteration %d is not the one before build iteration 10", "1 kept row differs"
+	tests := []struct {
+		name    string
+		prior   Snapshot
+		wantErr string
+	}{
+		{name: "the previous build's", prior: Snapshot{Iteration: 9, Rules: previous}},
+		{name: "with a rule the build no longer has", prior: Snapshot{Iteration: 9, Rules: with("CGone", RuleResult{Iteration: 3, ComputedAt: 3})}},
+		{name: "a build ran in between", prior: Snapshot{Iteration: 8, Rules: previous}, wantErr: fmt.Sprintf(iterationGap, 8)},
+		{name: "the build's own", prior: Snapshot{Iteration: 10, Rules: current.Rules}, wantErr: fmt.Sprintf(iterationGap, 10)},
+		{name: "from before Clean Build Folder", prior: Snapshot{Iteration: 50, Rules: previous}, wantErr: fmt.Sprintf(iterationGap, 50)},
+		{name: "a kept row's value differs", prior: Snapshot{Iteration: 9, Rules: with("CB", RuleResult{Iteration: 7, ComputedAt: 5, Signature: []byte{1}, Value: []byte{9}})}, wantErr: rowsDiffer},
+		{name: "a kept row's signature differs", prior: Snapshot{Iteration: 9, Rules: with("CB", RuleResult{Iteration: 7, ComputedAt: 5, Signature: []byte{9}, Value: []byte{1}})}, wantErr: rowsDiffer},
+		{name: "a kept row was built at another iteration", prior: Snapshot{Iteration: 9, Rules: with("CB", RuleResult{Iteration: 6, ComputedAt: 5, Signature: []byte{1}, Value: []byte{1}})}, wantErr: rowsDiffer},
+		{name: "a kept row changed at another iteration", prior: Snapshot{Iteration: 9, Rules: with("CB", RuleResult{Iteration: 7, ComputedAt: 4, Signature: []byte{1}, Value: []byte{1}})}, wantErr: rowsDiffer},
+		{name: "a kept row is missing", prior: Snapshot{Iteration: 9, Rules: map[string]RuleResult{"CA": previous["CA"]}}, wantErr: rowsDiffer},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			snap, err := current.WithPrior(tc.prior)
+
+			if tc.wantErr != "" {
+				require.ErrorIs(t, err, ErrNotPreceding)
+				require.ErrorContains(t, err, tc.wantErr)
+				assert.Nil(t, snap.Prior())
+
+				return
+			}
+
+			require.NoError(t, err)
+			assert.Equal(t, tc.prior.Rules, snap.Prior())
+		})
+	}
+
+	_, err := Snapshot{Iteration: 2, Rules: rules(1, 1, "CA", "CB")}.WithPrior(Snapshot{Iteration: 1})
+	require.ErrorContains(t, err, "2 kept rows differ")
+}
+
+func TestWithPrior_DropsAnEarlierPriorItRejects(t *testing.T) {
+	current := Snapshot{Iteration: 2, Rules: rules(2, 2, "CA")}
+	current.Rules["CKept"] = RuleResult{Key: "CKept", Iteration: 1, ComputedAt: 1}
+	snap, err := current.WithPrior(Snapshot{Iteration: 1, Rules: rules(1, 1, "CKept")})
+	require.NoError(t, err)
+	require.NotNil(t, snap.Prior(), "the first prior is attached")
+
+	snap, err = snap.WithPrior(Snapshot{Iteration: 5})
+
+	require.ErrorIs(t, err, ErrNotPreceding)
+	assert.Nil(t, snap.Prior())
+}
+
+func TestWithPrior_NeedsARowTheBuildKept(t *testing.T) {
+	current := Snapshot{Iteration: 2, Rules: rules(2, 2, "CA", "CB")}
+
+	snap, err := current.WithPrior(Snapshot{Iteration: 1, Rules: rules(1, 1, "CUnrelated")})
+
+	require.ErrorIs(t, err, ErrNotPreceding)
+	require.ErrorContains(t, err, "no kept rows to compare")
+	assert.Nil(t, snap.Prior())
 }
 
 func TestLocate_PresentAndAbsent(t *testing.T) {
