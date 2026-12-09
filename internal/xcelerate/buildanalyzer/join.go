@@ -23,17 +23,14 @@ func JoinManifest(report *Report, manifest buildplan.Manifest) {
 
 	byDescription := make(map[string][]commandEntry, len(entries))
 	// Swift sub-event rows have no command of their own and attach to their target's driver.
-	swiftDrivers := make(map[swiftDriver]commandEntry)
+	swiftDrivers := make(swiftDriverIndex)
 
 	for _, entry := range entries {
 		desc := normalizeMatchKey(entry.cmd.Description)
 		byDescription[desc] = append(byDescription[desc], entry)
 
 		if driver, ok := parseSwiftDriver(entry.cmd); ok {
-			// entries is sorted, so a collision keeps the lowest key every run.
-			if _, taken := swiftDrivers[driver]; !taken {
-				swiftDrivers[driver] = entry
-			}
+			swiftDrivers.add(driver, entry)
 		}
 	}
 
@@ -185,7 +182,7 @@ func pickCommand(cands []commandEntry, target string, match targetMatch, taken m
 // matchSwiftDriver attributes the swift-driver sub-event row tasks[i] to its
 // target's driver for its arch: `SwiftDriver Compilation Requirements` for the
 // emit-module job's rows, `SwiftDriver Compilation` for the rest.
-func matchSwiftDriver(tasks []Task, i int, swiftDrivers map[swiftDriver]commandEntry) (commandEntry, bool) {
+func matchSwiftDriver(tasks []Task, i int, swiftDrivers swiftDriverIndex) (commandEntry, bool) {
 	action, driver, rest := splitSwiftSubEvent(tasks[i].Key)
 
 	switch action {
@@ -203,9 +200,9 @@ func matchSwiftDriver(tasks []Task, i int, swiftDrivers map[swiftDriver]commandE
 		}
 	}
 
-	entry, found := swiftDrivers[driver]
+	entry, lookup := swiftDrivers.find(driver)
 
-	return entry, found
+	return entry, lookup == driverFound
 }
 
 const (
@@ -216,10 +213,68 @@ const (
 
 const swiftRequirementsDriverTool = "swift-driver-compilation-requirement"
 
-// swiftDriver names a target's swift driver command for one `<variant> <arch>`.
+// swiftDriver names a target's swift driver command for one `<variant> <arch>`,
+// and the project it belongs to, "" when unknown.
 type swiftDriver struct {
-	target, variantArch string
-	requirements        bool
+	target, variantArch, project string
+	requirements                 bool
+}
+
+// swiftDriverIndex lists each driver slot's Commands, keyed by a swiftDriver
+// with no project.
+type swiftDriverIndex map[swiftDriver][]projectCommand
+
+type projectCommand struct {
+	project string
+	entry   commandEntry
+}
+
+type driverLookup int
+
+const (
+	driverMissing driverLookup = iota
+	driverFound
+	driverAmbiguous
+)
+
+func (idx swiftDriverIndex) add(driver swiftDriver, entry commandEntry) {
+	project := driver.project
+	driver.project = ""
+	idx[driver] = append(idx[driver], projectCommand{project: project, entry: entry})
+}
+
+// find returns driver's slot's lone Command, else the single one of its
+// project; driverAmbiguous when no single one is.
+func (idx swiftDriverIndex) find(driver swiftDriver) (commandEntry, driverLookup) {
+	project := driver.project
+	driver.project = ""
+	cands := idx[driver]
+
+	switch len(cands) {
+	case 0:
+		return commandEntry{}, driverMissing
+	case 1:
+		// A lone driver is taken as is, so a misread project costs only ties.
+		return cands[0].entry, driverFound
+	}
+
+	var (
+		hit     commandEntry
+		matches int
+	)
+
+	for _, c := range cands {
+		if c.project != "" && c.project == project {
+			hit = c.entry
+			matches++
+		}
+	}
+
+	if matches != 1 {
+		return commandEntry{}, driverAmbiguous
+	}
+
+	return hit, driverFound
 }
 
 // swiftVariantArch returns the leading `<variant> <arch>` pair, as in `normal arm64 …`.
@@ -395,7 +450,38 @@ func parseSwiftDriver(cmd buildplan.Command) (swiftDriver, bool) {
 		}
 	}
 
-	return swiftDriver{target: rest[:cut], variantArch: swiftVariantArch(rest[cut+1:]), requirements: requirements}, true
+	driver := swiftDriver{target: rest[:cut], variantArch: swiftVariantArch(rest[cut+1:]), requirements: requirements}
+	driver.project = driverProject(cmd.Outputs, driver.variantArch)
+
+	return driver, true
+}
+
+// driverProject reads the project off the first output under a driver's
+// `<Project>.build/<config>/<target dir>/Objects-<variant>/<arch>/`; "" when
+// there is none, or its dir three levels up is no `.build`.
+func driverProject(outputs []string, variantArch string) string {
+	variant, arch, _ := strings.Cut(variantArch, " ")
+	segment := "/Objects-" + variant + "/" + arch + "/"
+
+	for _, out := range outputs {
+		dir, _, found := strings.Cut(out, segment)
+		if !found {
+			continue
+		}
+
+		parts := strings.Split(dir, "/")
+		if len(parts) < 3 {
+			return ""
+		}
+
+		if project, ok := strings.CutSuffix(parts[len(parts)-3], ".build"); ok {
+			return project
+		}
+
+		return ""
+	}
+
+	return ""
 }
 
 // splitSwiftSubEvent splits a swift-driver sub-event row's key into its
@@ -409,7 +495,7 @@ func splitSwiftSubEvent(taskKey string) (string, swiftDriver, string) {
 		if target := extractTarget(taskKey); target != "" {
 			rest = normalizeMatchKey(rest)
 
-			return action, swiftDriver{target: target, variantArch: swiftVariantArch(rest)}, rest
+			return action, swiftDriver{target: target, variantArch: swiftVariantArch(rest), project: extractProject(taskKey)}, rest
 		}
 	}
 

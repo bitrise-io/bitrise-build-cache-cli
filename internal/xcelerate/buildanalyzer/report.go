@@ -64,6 +64,20 @@ func extractTarget(signature string) string {
 	return ""
 }
 
+// projectFromSignatureRegexp pulls the project name out of a signature's
+// closing `from project 'Foo')` clause, which may carry ` at path '…'`.
+//
+//nolint:gochecknoglobals // compiled once, read-only
+var projectFromSignatureRegexp = regexp.MustCompile(`from project '(.+?)'(?: at path '.*')?\)$`)
+
+func extractProject(signature string) string {
+	if m := projectFromSignatureRegexp.FindStringSubmatch(signature); m != nil {
+		return m[1]
+	}
+
+	return ""
+}
+
 // extractTool returns the signature's first word (`Ld`, `SwiftCompile`, …),
 // without the backslash a log signature escapes the next space with.
 func extractTool(signature string) string {
