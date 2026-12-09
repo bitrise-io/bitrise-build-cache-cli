@@ -509,7 +509,7 @@ build.db the log's own build left, read before a later build changes it:
 
 | Condition | Reason |
 |---|---|
-| No `rule_results` row for the task's `C`-prefixed manifest key | `cold` |
+| No `rule_results` row for the task's `C`-prefixed manifest key: llbuild never finished the command in this DerivedData | `never-built` |
 | Rule's `built_at` == `info.iteration` AND the activity log has a section (`Ran == true`) | `ran-this-build` |
 | Rule's `built_at` == `info.iteration` AND no log section joined the task | `ran-unlogged` |
 | Rule's `built_at` == `info.iteration` AND the activity log has a section AND a prior copy has no rule for this key; overrides `ran-this-build` (S6) | `new-task` |
