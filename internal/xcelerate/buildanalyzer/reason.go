@@ -31,11 +31,20 @@ const (
 
 // Classify sets ExecutionReason, Iteration and Signature on every Task with a ManifestKey, from its
 // Command rule; tasks without one (compilation-cache queries, build-service setup, …) keep an empty
-// ExecutionReason. snap must be read from the build.db the report's own build left, before any later
-// build. A ctx error leaves report untouched.
+// ExecutionReason. A task whose rule ran this build is attributed to the changed Commands upstream
+// of it, named by the Task.Keys JoinManifest gave report, except on the build.db's first build; a
+// report JoinManifest did not fill in this process, such as one decoded from JSON, gets
+// UpstreamChangedCount and RootCause but empty key lists. snap must be read from the build.db the
+// report's own build left, before any later build. A ctx error leaves report untouched.
 func Classify(ctx context.Context, report *Report, snap builddb.Snapshot) error {
 	if report == nil {
 		return nil
+	}
+
+	// A first build reruns every rule without checking its inputs, so its causes would only be the graph.
+	var causes *causeIndex
+	if snap.Iteration > 1 {
+		causes = newCauseIndex(snap, report.taskKeys)
 	}
 
 	tasks := slices.Clone(report.Tasks)
@@ -47,6 +56,8 @@ func Classify(ctx context.Context, report *Report, snap builddb.Snapshot) error 
 
 		task := &tasks[i]
 		task.ExecutionReason, task.Iteration, task.Signature = "", 0, ""
+		task.UpstreamChangedCount, task.RootCause = 0, false
+		task.ChangeCauseKeys, task.ChangeCauseKeysTruncated = nil, false
 
 		if task.ManifestKey == "" {
 			continue
@@ -65,9 +76,19 @@ func Classify(ctx context.Context, report *Report, snap builddb.Snapshot) error 
 		}
 
 		task.ExecutionReason = reasonForRule(rule, snap.Iteration, task.Ran)
+		if causes != nil && (task.ExecutionReason == ReasonRanThisBuild || task.ExecutionReason == ReasonRanUnlogged) {
+			a := causes.attribute(builddb.CommandKey(task.ManifestKey))
+			task.UpstreamChangedCount, task.RootCause = a.upstream, a.upstream == 0
+			task.ChangeCauseKeys, task.ChangeCauseKeysTruncated = a.causes, a.truncated
+		}
+	}
+
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("classify: %w", err)
 	}
 
 	report.Tasks = tasks
+	report.RootCauseKeys = rootCauseKeys(tasks, report.taskKeys)
 
 	return nil
 }

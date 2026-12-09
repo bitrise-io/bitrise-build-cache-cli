@@ -173,21 +173,41 @@ func TestClassify_RanUnlogged_WhenRanIsFalse(t *testing.T) {
 	require.NoError(t, Classify(t.Context(), report, snap))
 
 	assert.Equal(t, ReasonRanUnlogged, report.Tasks[0].ExecutionReason)
+	assert.True(t, report.Tasks[0].RootCause, "llbuild ran it, with no changed input")
 }
 
 func TestClassify_RerunReplacesEarlierResults(t *testing.T) {
-	report := &Report{Tasks: []Task{{Key: "Ld X", ManifestKey: "P0:::Ld X", Ran: true}}}
-	first := builddb.Snapshot{Iteration: 2, Rules: map[string]builddb.RuleResult{
-		"CP0:::Ld X": {Key: "CP0:::Ld X", Iteration: 2, Signature: []byte{0xAB}},
-	}}
+	report := &Report{
+		Tasks: []Task{
+			{Key: "Ld X", ManifestKey: "P0:::Ld X", Ran: true},
+			{Key: "Ld Y", ManifestKey: "P0:::Ld Y", Ran: true},
+		},
+		taskKeys: map[string]string{"P0:::Ld X": "Ld X", "P0:::Ld Y": "Ld Y"},
+	}
+	first := builddb.Snapshot{
+		Iteration: 2,
+		Rules: map[string]builddb.RuleResult{
+			"CP0:::Ld X": {Key: "CP0:::Ld X", Iteration: 2, ComputedAt: 2, Signature: []byte{0xAB}},
+			"CP0:::Ld Y": {Key: "CP0:::Ld Y", Iteration: 2, ComputedAt: 2},
+		},
+		Deps: map[string][]string{"CP0:::Ld Y": {"CP0:::Ld X"}},
+	}
 	require.NoError(t, Classify(t.Context(), report, first))
 	require.Equal(t, "ab", report.Tasks[0].Signature)
+	require.Equal(t, []string{"Ld X"}, report.Tasks[1].ChangeCauseKeys)
+	require.NotEmpty(t, report.RootCauseKeys)
 
 	require.NoError(t, Classify(t.Context(), report, builddb.Snapshot{Iteration: 3}))
 
-	assert.Equal(t, ReasonNeverBuilt, report.Tasks[0].ExecutionReason)
-	assert.Zero(t, report.Tasks[0].Iteration)
-	assert.Empty(t, report.Tasks[0].Signature)
+	for _, task := range report.Tasks {
+		assert.Equal(t, ReasonNeverBuilt, task.ExecutionReason, task.Key)
+		assert.Zero(t, task.Iteration, task.Key)
+		assert.Empty(t, task.Signature, task.Key)
+		assert.False(t, task.RootCause, task.Key)
+		assert.Zero(t, task.UpstreamChangedCount, task.Key)
+		assert.Empty(t, task.ChangeCauseKeys, task.Key)
+	}
+	assert.Empty(t, report.RootCauseKeys)
 }
 
 func TestClassify_ATaskWithNoRuleIsNeverBuiltOnTheWire(t *testing.T) {
