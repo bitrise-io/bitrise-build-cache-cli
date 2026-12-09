@@ -298,8 +298,8 @@ repeat: a target built for two SDKs runs some of its signatures twice. The
 join gives each Task that represents a manifest command a key no other
 Task has, so each `Dependency`'s `from` and `to` names one Task. A joined
 Task's `manifestKey` names its llbuild command; build.db keys that
-command's rule `C` + the same key (S4). Each stage fills its own fields;
-the tables say which stage sets each.
+command's rule `C` + the same key (`builddb.CommandKey`, S4). Each stage
+fills its own fields; the tables say which stage sets each.
 
 ### Report
 
@@ -335,6 +335,9 @@ the tables say which stage sets each.
 | `args` | manifest join (S3) | The command's argv; only `shell` commands carry one. |
 | `priority` | manifest join (S3) | The manifest key's `P<N>:`, swift-build's task priority: a higher one is scheduled first among ready tasks. |
 | `manifestKey` | manifest join (S3) | The command's full llbuild key, `P<N>:` prefix included. |
+| `executionReason` | Classify (S4) | Why the task ran or didn't, from its command's build.db rule: `ran-this-build` (`built_at` is `info.iteration` and the log has a section), `ran-unlogged` (`built_at` is `info.iteration`, no section), `skipped-up-to-date` (an older `built_at`, no section), `never-built` (no rule: llbuild never finished the command in this DerivedData) or `unclassified` (the rule contradicts the log or the DB). S6 adds `new-task`. Absent without a `manifestKey` or a build.db. A swift sub-event carries its driver's. |
+| `iteration` | Classify (S4) | The rule's `built_at`: the llbuild iteration that last ran the command, a counter, not a time. Absent when no rule matched. |
+| `signature` | Classify (S4) | The rule's llbuild signature, its 8 big-endian bytes as 16 lowercase hex chars; llbuild reruns a command whose signature changed. Absent when no rule matched. |
 
 ### Dependency
 
@@ -464,6 +467,49 @@ of 101 dependencies:
 }
 ```
 
+### Example: build.db classification
+
+`Classify` on the same Nuke edit build, against the build.db it left
+(`info.iteration` 2): of the 96 tasks with a manifest key, 31 are
+`ran-this-build` and 65 `skipped-up-to-date`. The arm64 link, which ran,
+and the arm64 compile of `Nuke_vers.c`, which llbuild reused from the first
+build:
+
+```jsonc
+{
+  "tasks": [
+    {
+      "key": "Ld <DerivedData>/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/Objects-normal/arm64/Binary/Nuke normal arm64 (in target 'Nuke' from project 'Nuke')",
+      "target": "Nuke",
+      "tool": "Ld",
+      "startedAt": "2026-12-09T13:01:51.624428987Z",
+      "duration": 252382993,
+      "planned": true,
+      "ran": true,
+      // inputs, outputs and args left out
+      "priority": 2,
+      "manifestKey": "P2:target-Nuke-3bebe025f6553e4f4763e06c2b1fbff0a44a791fbff50acbc3175a13e3689a81-SDKROOT:macosx27.0:SDK_VARIANT:macos:Debug:Ld <DerivedData>/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/Objects-normal/arm64/Binary/Nuke normal arm64",
+      "executionReason": "ran-this-build",
+      "iteration": 2,
+      "signature": "b7f48262e4cf36fd"
+    },
+    {
+      // planned-only: llbuild didn't rerun it, so the log has no section
+      "key": "CompileC <DerivedData>/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/Objects-normal/arm64/Nuke_vers.o <DerivedData>/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/DerivedSources/Nuke_vers.c normal arm64 c com.apple.compilers.llvm.clang.1_0.compiler (in target 'Nuke')",
+      "target": "Nuke",
+      "tool": "CompileC",
+      "planned": true,
+      // inputs and outputs left out
+      "priority": 1,
+      "manifestKey": "P1:target-Nuke-3bebe025f6553e4f4763e06c2b1fbff0a44a791fbff50acbc3175a13e3689a81-SDKROOT:macosx27.0:SDK_VARIANT:macos:Debug:CompileC <DerivedData>/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/Objects-normal/arm64/Nuke_vers.o <DerivedData>/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/DerivedSources/Nuke_vers.c normal arm64 c com.apple.compilers.llvm.clang.1_0.compiler",
+      "executionReason": "skipped-up-to-date",
+      "iteration": 1,
+      "signature": "6ad6e1c9bd9dd66c"
+    }
+  ]
+}
+```
+
 ### Source records
 
 What each reader returns, and the Report fields it feeds.
@@ -473,6 +519,8 @@ What each reader returns, and the Report fields it feeds.
 | `activitylog` | `Build` | `build`: `DescriptionHash` → `buildDescriptionHash`, the other fields by name. |
 | `activitylog` | `Command` | One `Task`: `Signature` → `key`, with `target` and `tool` read off it; `StartedAt` → `startedAt`; `Duration` → `duration`; `ran` is true. |
 | `buildplan` | `Command`, keyed by its manifest key in `Manifest.Commands` | The joined Task, or a planned-only one: the key → `manifestKey`, with `priority` and, on a planned-only task, `target` read off it (`buildplan.ParseKey`); `Inputs`, `Outputs`, `Args` by name; `Description` is the join key, and a planned-only task's `key` and `tool`. `Tool` (llbuild's label) feeds no field. Each pair of commands where one inputs a path the other outputs → one `Dependency`, however many paths link them; a directory-tree input `p/` links the producers of `p` and of every output under `p/`. |
+| `builddb` | `Snapshot` | `Iteration` (`info.iteration`) is what each matched rule's `Iteration` is compared with for `executionReason`; `Rules` holds the `RuleResult`s. `Deps` and `ClientVersion` feed no field in S4. |
+| `builddb` | `RuleResult`, keyed by its raw rule key in `Snapshot.Rules` | The Task whose `builddb.CommandKey(manifestKey)` is that key: `Iteration` → `iteration` and, with `ran`, `executionReason`; `Signature` → `signature`, as hex. `ComputedAt`, `BuiltAtStart` and `Value` feed no field in S4. A Task with a `manifestKey` but no rule is `never-built`. |
 
 The `Command` behind the `Ld` task above:
 
@@ -501,6 +549,27 @@ buildplan.Command{
 		"<execute-shell-script-3bebe025f6553e4f4763e06c2b1fbff0b91be28adb6453f9384fb3adad92a575-target-Nuke-3bebe025f6553e4f4763e06c2b1fbff0a44a791fbff50acbc3175a13e3689a81-SDKROOT:macosx27.0:SDK_VARIANT:macos>",
 	},
 	Args: []string{"/bin/sh", "-c", "<DerivedData>/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/Script-0C06C96F22E47FD1000AA0A6.sh"},
+}
+```
+
+The build.db row behind the Nuke `Ld` task, `key_names` id 1586 (the key is
+`C` + the task's `manifestKey`):
+
+| key_id | built_at | computed_at | signature | start | end | value | dependencies |
+|---|---|---|---|---|---|---|---|
+| 1586 | 2 | 2 | -5191381109194148099 | 477.853439875 | 478.107745666 | 245 bytes | 349 slots |
+
+`builddb.Read` keeps 210 of its 349 dependency slots in `Snapshot.Deps`,
+each untagged dependency once, and returns the row as:
+
+```go
+builddb.RuleResult{
+	Key:          "CP2:target-Nuke-3bebe025f6553e4f4763e06c2b1fbff0a44a791fbff50acbc3175a13e3689a81-SDKROOT:macosx27.0:SDK_VARIANT:macos:Debug:Ld <DerivedData>/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/Objects-normal/arm64/Binary/Nuke normal arm64",
+	Iteration:    2,
+	ComputedAt:   2,
+	BuiltAtStart: 477.853439875,
+	Signature:    []byte{0xb7, 0xf4, 0x82, 0x62, 0xe4, 0xcf, 0x36, 0xfd},
+	Value:        []byte{0x0a, 0x03, 0x00, 0x00, 0x00 /* … */}, // 245 bytes
 }
 ```
 
