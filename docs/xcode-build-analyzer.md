@@ -482,8 +482,10 @@ JSON in an envelope:
 
 A path under one of the build's roots reads under the root's virtual name
 (see [Paths](#paths-s6b)); the input files are described in
-[Input files](#input-files-s6b). A partial report starts with why, and what
-it left out (see [Run](#run-s7)):
+[Input files](#input-files-s6b). A real report in its envelope is in
+[Example: Run and the upload envelope](#example-run-and-the-upload-envelope).
+A partial report starts with why, and what it left out (see [Run](#run-s7)
+and [Example: a partial report](#example-a-partial-report)):
 
 ```jsonc
 {
@@ -548,7 +550,11 @@ manifest key of a command no task represents. A joined Task's
 `InputFile` per file the plan read, keyed by its `path`, which names no
 task (S6b). Each stage fills its own fields; the tables say which stage
 sets each. `NormalizePaths` runs last and rewrites every path in place,
-the keys included, so the keys still match each other after it.
+the keys included, so the keys still match each other after it. `Run`
+(S7) runs the stages for one log and records what became of them:
+`partial` and `unjoined` when it left build data out, `prior` (a `Prior`)
+for the prior build.db, and the host's and the joined plan's `build`
+fields.
 
 ### Report
 
@@ -563,6 +569,10 @@ the keys included, so the keys still match each other after it.
 | `inputFilesTruncated` | ListInputFiles (S6b) | True when `inputFiles` was cut at 20,000: the `Package.resolved` row stays, then project, derived and other files, each by path. |
 | `inputFileHashesIncomplete` | ListInputFiles (S6b) | True when the hashing ran out of its budget (`HashBudget`, 5 s by default) before every project regular file was hashed; those rows stay, without `sha256`. |
 | `dependencies`, `rootCauseKeys` | NormalizePaths (S6b) | Renamed with the task keys they name, sorted again, an edge both of whose ends now read the same as another's merged into it. |
+| `tasks` | Run (S7) | `[]` when the log was not read. |
+| `partial` | Run (S7) | Why Run left build data out, the first stage's that degraded: `log-unreadable`, `log-timeout`, `build-plan-missing`, `build-plan-unreadable`, `build-plan-timeout`, `newer-build-data`, `build-db-missing`, `build-db-unpaired`, `build-db-in-flux`, `build-db-unsupported-schema`, `build-db-unreadable`, `build-db-timeout` or `input-files-timeout` (see [Partial reports](#partial-reports)). Absent on a full report. |
+| `unjoined` | Run (S7) | The build data Run left out, in stage order: `manifest`, `build.db`, `inputFiles`. Absent on a full report, present on every partial one. |
+| `prior` | Run (S7) | A `Prior`: what became of `RunOptions.PriorBuildDB`. Absent when Run did not read build.db, or build.db's mtime did not pair it with the log. |
 
 ### BuildMeta
 
@@ -573,6 +583,12 @@ the keys included, so the keys still match each other after it.
 | `duration` | log read (S2) | `finishedAt` − `startedAt`, in nanoseconds. |
 | `buildDescriptionHash` | log read (S2) | The last plan a `CreateBuildDescription` section names inside the build's window: `XCBuildData/<hash>.xcbuilddata`. Absent when none does. |
 | `title` | NormalizePaths (S6b) | Its paths' roots by their virtual names. |
+| `scheme`, `command` | Run (S7) | The host's (`RunOptions.Scheme`, `RunOptions.Command`), not the log's; `command` is the short form the invocation carries, such as `build [Foo / Debug]`. Absent when the host gave none. |
+| `planHash` | Run (S7) | The plan whose manifest Run joined: `buildDescriptionHash`, or the newest plan's when it stood in for an unnamed one. Absent when none joined. |
+| `derivedDataPath` | Run (S7) | The DerivedData Run read: `RunOptions.Roots.DerivedDataPath`, else the one the log sits in. Absent when there is neither. |
+| `startedAt`, `finishedAt` | Run (S7) | Absent when the log was not read or has no build times. |
+| `command` | NormalizePaths (S7) | Its paths' roots by their virtual names. |
+| `derivedDataPath` | NormalizePaths (S7) | Its root by its virtual name, the DerivedData's own left out, so it never reads `/^dd` and still tells two DerivedDatas apart; one under no other root is kept as is. |
 
 ### Task
 
@@ -635,6 +651,14 @@ itself.
 | `missing` | ListInputFiles (S6b) | True when the build looked for the file and did not find it (llbuild's `MissingInput`); the row has no stat. |
 | `path` | NormalizePaths (S6b) | Its root by its virtual name; two rows that then name one file merge into the first by path, their `readers` summed. |
 
+### Prior
+
+| Field | Set by | Meaning |
+|---|---|---|
+| `status` | Run (S7) | What became of the prior build.db (see [Prior status](#prior-status)): `joined` (it passed `precedes()` and Classify diffed against it), `none` (none was given), `not-preceding` (`builddb.Snapshot.WithPrior` refused it), `unreadable` (`builddb.Read` failed on it), `timeout` (reading it, or Classify against it, ran out of time) or `unchanged` (build.db holds exactly its rows, `builddb.Unchanged`: the build did not reach llbuild, and the report is `build-db-unpaired`). Always present in a `prior`. |
+| `detail` | Run (S7) | On `not-preceding`, `builddb.ErrNotPreceding`'s text and the check `precedes()` failed, such as `prior iteration 3 is not the one before build iteration 2`; on `unreadable` and `timeout`, the error. Absent on the other statuses. |
+| `detail` | NormalizePaths (S7) | Its paths' roots by their virtual names. |
+
 ### Paths
 
 After `NormalizePaths`, a path under one of the build's roots starts with
@@ -650,11 +674,12 @@ root comes from):
 | `/^xcode` | an Xcode developer dir, `<name>.app/Contents/Developer` |
 
 The narrowest root wins: a project inside home reads `/^src`, and a
-DerivedData inside the project `/^dd`. It rewrites `build.title`, every
-task's `key`, `inputs`, `outputs`, `args`, `manifestKey` and
-`changeCauseKeys`, the `dependencies`, `rootCauseKeys` and the
-`inputFiles` paths; a path elsewhere, such as `/bin/sh` or
-`/usr/include`, is kept.
+DerivedData inside the project `/^dd`. It rewrites `build.title` and
+`build.command`, every task's `key`, `inputs`, `outputs`, `args`,
+`manifestKey` and `changeCauseKeys`, the `dependencies`, `rootCauseKeys`,
+the `inputFiles` paths and `prior.detail`; `build.derivedDataPath` by the
+other roots only. A path elsewhere, such as `/bin/sh` or `/usr/include`,
+is kept.
 
 ### Example
 
@@ -977,6 +1002,133 @@ the prior build.db the file's row had the same size and the checkout's
 mtime, `12:58:41.926752392`: the edit swapped `1800` for `3600`, so only
 the mtime, and the hash, tell the two builds' files apart.
 
+### Example: Run and the upload envelope
+
+`Run` on the same Nuke edit build, with `Roots` home `/Users/<user>` and
+project `/Users/<user>/Nuke`, the prior build.db as `PriorBuildDB`,
+`Scheme` `Nuke`, `Command` `build` and a minute's deadline; no DerivedData
+was given, so Run read the one the log sits in. It read a copy of the
+build's DerivedData that kept its mtimes: build.db, written at 13:01:52Z,
+pairs with the log's 13:01:47.444 to 13:01:52.834Z. As the copy, not
+`/Users/<user>/dd/nuke`, was the DerivedData root, the build's DerivedData
+paths came out as `/^home/dd/nuke`; below they read `/^dd`, and
+`derivedDataPath` `/^home/dd/nuke`, as Run gives them on the build
+machine. Every stage joined, so there is no `partial` or `unjoined` and no
+warning, and the prior is `joined`. The 112 tasks, 101 dependencies, 7
+root cause keys and 106 input files are those of the examples above; one
+of each, in the envelope S9 uploads:
+
+```jsonc
+{
+  "schemaVersion": 1,
+  "report": {
+    "prior": { "status": "joined" },
+    "build": {
+      "title": "Building project Nuke with scheme Nuke",
+      "scheme": "Nuke",
+      "command": "build",
+      "startedAt": "2026-12-09T13:01:47.444188952Z",
+      "finishedAt": "2026-12-09T13:01:52.83435595Z",
+      "duration": 5390166997,
+      "buildDescriptionHash": "958aa5a5aff23179544adb48b3bcdf1b",
+      "planHash": "958aa5a5aff23179544adb48b3bcdf1b",
+      "derivedDataPath": "/^home/dd/nuke"
+    },
+    "tasks": [
+      {
+        "key": "Ld /^dd/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/Objects-normal/arm64/Binary/Nuke normal arm64 (in target 'Nuke' from project 'Nuke')",
+        "target": "Nuke",
+        "tool": "Ld",
+        "startedAt": "2026-12-09T13:01:51.624428987Z",
+        "duration": 252382993,
+        "planned": true,
+        "ran": true,
+        "inputs": ["/^dd/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/Objects-normal/arm64/Nuke_vers.o" /* 73 more */],
+        "outputs": ["/^dd/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/Objects-normal/arm64/Binary/Nuke" /* 2 more */],
+        "args": ["/^xcode/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang" /* 58 more */],
+        "priority": 2,
+        "manifestKey": "P2:target-Nuke-3bebe025f6553e4f4763e06c2b1fbff0a44a791fbff50acbc3175a13e3689a81-SDKROOT:macosx27.0:SDK_VARIANT:macos:Debug:Ld /^dd/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/Objects-normal/arm64/Binary/Nuke normal arm64",
+        "executionReason": "ran-this-build",
+        "iteration": 2,
+        "signature": "b7f48262e4cf36fd",
+        "upstreamChangedCount": 1,
+        "changeCauseKeys": ["SwiftDriver\\ Compilation Nuke normal arm64 com.apple.xcode.tools.swift.compiler (in target 'Nuke' from project 'Nuke')"],
+        "valueChanged": true,
+        "priorValueHash": "db5d4247e3032217",
+        "currentValueHash": "ec4dd8006ec466e8"
+      }
+      // 111 more
+    ],
+    "dependencies": [
+      {
+        "from": "SwiftDriver\\ Compilation Nuke normal arm64 com.apple.xcode.tools.swift.compiler (in target 'Nuke' from project 'Nuke')",
+        "to": "Ld /^dd/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/Objects-normal/arm64/Binary/Nuke normal arm64 (in target 'Nuke' from project 'Nuke')"
+      }
+      // 100 more
+    ],
+    "rootCauseKeys": [
+      "PhaseScriptExecution Lint /^dd/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/Script-0C06C96F22E47FD1000AA0A6.sh (in target 'Nuke' from project 'Nuke')"
+      // 6 more
+    ],
+    "inputFiles": [
+      { "path": "/^src/Sources/Nuke/Caching/DataCache.swift", "size": 31810, "modTime": "2026-12-09T13:01:45.969717276Z", "mode": 33188, "readers": 6 }
+      // 105 more
+    ]
+  }
+}
+```
+
+Without `PriorBuildDB` the report is the same but for `"prior": {"status":
+"none"}` and the prior diff's fields: no task has `priorValueHash`,
+`currentValueHash`, `signatureChanged` or `priorSignature`.
+
+### Example: a partial report
+
+`Run` on the clean build before it in the same DerivedData
+(12:59:23.548 to 12:59:33.986Z, plan `4b5cdd7d0e30deeb4e0da43f7f45474d`),
+with the same options. The log names its own plan, which is still there,
+so the manifest joins: 248 of the log's 394 tasks are `planned`, with 101
+dependencies. build.db is the edit build's, written at 13:01:52Z, past this
+build's `finishedAt` and the 1 s slack, so Run classifies nothing and lists
+no input files. It reads no prior either, so with or without one the
+report is the same, with no `prior`:
+
+```jsonc
+{
+  "schemaVersion": 1,
+  "report": {
+    "partial": "newer-build-data",
+    "unjoined": ["build.db", "inputFiles"],
+    "build": {
+      "title": "Building project Nuke with scheme Nuke",
+      "scheme": "Nuke",
+      "command": "build",
+      "startedAt": "2026-12-09T12:59:23.548329949Z",
+      "finishedAt": "2026-12-09T12:59:33.985543966Z",
+      "duration": 10437214016,
+      "buildDescriptionHash": "4b5cdd7d0e30deeb4e0da43f7f45474d",
+      "planHash": "4b5cdd7d0e30deeb4e0da43f7f45474d",
+      "derivedDataPath": "/^home/dd/nuke"
+    },
+    "tasks": [
+      {
+        "key": "Ld /^dd/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/Objects-normal/arm64/Binary/Nuke normal arm64 (in target 'Nuke' from project 'Nuke')",
+        "startedAt": "2026-12-09T12:59:33.60345304Z",
+        "duration": 189059019
+        // target, tool, planned, ran, file lists, priority and manifestKey as
+        // above; no executionReason or any field after it
+      }
+      // 393 more
+    ],
+    "dependencies": [ /* 101 */ ]
+  }
+}
+```
+
+Its one warning, for the host's log and not uploaded: `build.db was written
+at 2026-12-09T13:01:52Z, after the build finished at
+2026-12-09T12:59:33.985543966Z`.
+
 ### Source records
 
 What each reader returns, and the Report fields it feeds.
@@ -991,6 +1143,9 @@ What each reader returns, and the Report fields it feeds.
 | `builddb` | `FileInfo`, decoded (`builddb.DecodeFileInfo`) from the `Value` of an input file node's `RuleResult` | One `InputFile`: the node key (`builddb.NodePath`) → `path`; `Mode`, `Size`, `ModTime` by name. A `MissingInput` value (`builddb.IsMissingInput`) → a `missing` row instead. `readers` counts the plan's commands whose `Snapshot.Deps` reach the node, directly or through a tree (S6b). |
 | `buildplan` | `Container`, the `containerPath` of the plan's `build-request.json` | The project root `PlanRoots` takes when the host gives none, and the `Package.resolved` row's `path` (S6b). |
 | `filehash` | `HashAll`'s sums, one per `Want` (a project row's `path`, `size`, `modTime`) | `sha256`; an empty sum leaves it out (S6b). |
+| `buildplan` | The manifest path `ManifestFor` (the plan the log names) or `Locate` (the newest) returns | `build.planHash`, the name of the `<hash>.xcbuilddata` dir holding it. A stand-in's dir mtime is paired with the log's build times like build.db's: more than 1 s after `finishedAt` → `partial` `newer-build-data`, more than 1 s before `startedAt` → `build-plan-missing` (S7). |
+| `builddb` | `WrittenAt`'s two times: build.db's mtime and a non-empty `-wal`'s | No field: Run pairs build.db with the log by them. Either more than 1 s after the log's `finishedAt` → `partial` `newer-build-data`; build.db's more than 1 s before its `startedAt` → `build-db-unpaired` (S7). |
+| `builddb` | `Unchanged`, the prior's rows against build.db's | `prior.status` `unchanged` and `partial` `build-db-unpaired` (S7). |
 
 The `Command` behind the `Ld` task above:
 
