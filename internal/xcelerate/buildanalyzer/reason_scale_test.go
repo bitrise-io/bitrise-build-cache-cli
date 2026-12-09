@@ -214,6 +214,27 @@ func BenchmarkClassify_Attribution(b *testing.B) {
 	}
 }
 
+// BenchmarkClassify_AttributionEveryRuleChanged is the worst case: no walk stops at an unchanged input.
+func BenchmarkClassify_AttributionEveryRuleChanged(b *testing.B) {
+	for _, shape := range []struct{ layers, width int }{{20, 700}, {60, 250}, {150, 100}} {
+		b.Run(fmt.Sprintf("layers=%d/width=%d", shape.layers, shape.width), func(b *testing.B) {
+			base, snap := layeredBuild(shape.layers, shape.width, 4)
+			for key, rule := range snap.Rules {
+				rule.Iteration, rule.ComputedAt = snap.Iteration, snap.Iteration
+				snap.Rules[key] = rule
+			}
+			for i := range base.Tasks {
+				base.Tasks[i].Ran = true
+			}
+
+			for b.Loop() {
+				report := base
+				require.NoError(b, Classify(b.Context(), &report, snap))
+			}
+		})
+	}
+}
+
 // stopAfter ends after n Err polls.
 type stopAfter struct {
 	context.Context //nolint:containedctx // test double
