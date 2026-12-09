@@ -113,6 +113,20 @@ func TestXcodeBuildDataDir(t *testing.T) {
 	assert.Equal(t, "Index.noindex/Build/Intermediates.noindex/XCBuildData/*.xcbuilddata", XcodeIndexBuildRequestHashGlobRelative)
 }
 
+func TestIsXcodeBuildDataHash(t *testing.T) {
+	for s, want := range map[string]bool{
+		"958aa5a5aff23179544adb48b3bcdf1b":  true,
+		"958AA5A5AFF23179544ADB48B3BCDF1B":  false,
+		"958aa5a5aff23179544adb48b3bcdf1":   false,
+		"958aa5a5aff23179544adb48b3bcdf1b0": false,
+		"958aa5a5aff23179544adb48b3bcdf1g":  false,
+		"Script-ABCD":                       false,
+		"":                                  false,
+	} {
+		assert.Equal(t, want, IsXcodeBuildDataHash(s), s)
+	}
+}
+
 func TestDerivedDataFromManifestPath_ValidShape(t *testing.T) {
 	// Canonical IDE layout: <DD>/Logs/Build/LogStoreManifest.plist
 	assert.Equal(t,

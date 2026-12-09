@@ -483,6 +483,24 @@ func XcodeBuildDataDir(derivedData string) string {
 	return filepath.Join(derivedData, xcodeBuildDataRelative)
 }
 
+// IsXcodeBuildDataHash reports whether s can name a build plan, the `<hash>`
+// of a `<hash>.xcbuilddata` dir: 32 lowercase hex digits.
+func IsXcodeBuildDataHash(s string) bool {
+	const hashLen = 32
+
+	if len(s) != hashLen {
+		return false
+	}
+
+	for i := range len(s) {
+		if c := s[i]; (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+
+	return true
+}
+
 // XcodeSelectLinkCASPluginPath returns the CAS plugin dylib rooted at the
 // xcode-select active-Xcode anchor. Independent of $HOME, so it is package-level
 // rather than a Paths method.

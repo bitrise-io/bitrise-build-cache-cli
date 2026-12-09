@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/buildanalyzer"
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/buildanalyzer/buildplan"
 )
 
 // nukeGUID is the 64-hex target guid real manifest keys carry.
@@ -38,8 +39,8 @@ func TestJoinManifest_MatchesByDescription_KeepsTool_FillsIO(t *testing.T) {
 		Build: buildanalyzer.BuildMeta{Title: "Build Nuke"},
 		Tasks: []buildanalyzer.Task{{Key: logKey(ld, "Nuke"), Tool: "Ld", Ran: true}},
 	}
-	manifest := buildanalyzer.Manifest{
-		Commands: map[string]buildanalyzer.ManifestCommand{
+	manifest := buildplan.Manifest{
+		Commands: map[string]buildplan.Command{
 			targetKey(2, "Nuke", ld): {
 				Tool:        "linker",
 				Description: ld,
@@ -68,8 +69,8 @@ func TestJoinManifest_AppendsPlannedNotRanTasks(t *testing.T) {
 	report := buildanalyzer.Report{
 		Tasks: []buildanalyzer.Task{{Key: logKey(ld, "Nuke"), Ran: true}},
 	}
-	manifest := buildanalyzer.Manifest{
-		Commands: map[string]buildanalyzer.ManifestCommand{
+	manifest := buildplan.Manifest{
+		Commands: map[string]buildplan.Command{
 			targetKey(2, "Nuke", ld): {Tool: "linker", Description: ld},
 			targetKey(2, "Nuke", notRun): {
 				Tool: "shell", Description: notRun, Args: []string{"/bin/sh", "-c", "/dd/Script-1.sh"},
@@ -105,8 +106,8 @@ func TestJoinManifest_DerivesDependencyEdgesFromFilePaths(t *testing.T) {
 		ld     = "Ld /dd/Nuke normal"
 	)
 	report := buildanalyzer.Report{}
-	manifest := buildanalyzer.Manifest{
-		Commands: map[string]buildanalyzer.ManifestCommand{
+	manifest := buildplan.Manifest{
+		Commands: map[string]buildplan.Command{
 			targetKey(2, "Nuke", writeA): {Tool: "auxiliary-file", Description: writeA, Outputs: []string{"/dd/A.swiftconstvalues"}},
 			targetKey(2, "Nuke", writeB): {Tool: "auxiliary-file", Description: writeB, Outputs: []string{"/dd/B.swiftconstvalues"}},
 			targetKey(2, "Nuke", ld): {
@@ -135,8 +136,8 @@ func TestJoinManifest_UnescapesBackslashSpace(t *testing.T) {
 			Ran: true,
 		}},
 	}
-	manifest := buildanalyzer.Manifest{
-		Commands: map[string]buildanalyzer.ManifestCommand{
+	manifest := buildplan.Manifest{
+		Commands: map[string]buildplan.Command{
 			targetKey(0, "MinimalApp", desc): {
 				Tool:        "swift-driver-compilation",
 				Description: desc,
@@ -156,7 +157,7 @@ func TestJoinManifest_UnescapesEveryBackslashEscape(t *testing.T) {
 	report := buildanalyzer.Report{
 		Tasks: []buildanalyzer.Task{{Key: logKey(`PhaseScriptExecution Run\ \"swiftlint\" /dd/Script-1.sh`, "Nuke"), Ran: true}},
 	}
-	manifest := buildanalyzer.Manifest{Commands: map[string]buildanalyzer.ManifestCommand{
+	manifest := buildplan.Manifest{Commands: map[string]buildplan.Command{
 		targetKey(2, "Nuke", desc): {Tool: "shell", Description: desc, Args: []string{"/bin/sh", "-c", "/dd/Script-1.sh"}},
 	}}
 
@@ -175,8 +176,8 @@ func TestJoinManifest_NormalizesEscapedSpacesOnManifestSide(t *testing.T) {
 			Ran: true,
 		}},
 	}
-	manifest := buildanalyzer.Manifest{
-		Commands: map[string]buildanalyzer.ManifestCommand{
+	manifest := buildplan.Manifest{
+		Commands: map[string]buildplan.Command{
 			targetKey(2, "Nuke", desc): {Tool: "ccompile", Description: desc},
 		},
 	}
@@ -195,8 +196,8 @@ func TestJoinManifest_AttachesSwiftSubEventsToParentDriver(t *testing.T) {
 			{Key: logKey(`SwiftDriverJobDiscovery normal arm64 Compiling App.swift`, "MinimalApp"), Tool: "SwiftDriverJobDiscovery", Ran: true},
 		},
 	}
-	manifest := buildanalyzer.Manifest{
-		Commands: map[string]buildanalyzer.ManifestCommand{
+	manifest := buildplan.Manifest{
+		Commands: map[string]buildplan.Command{
 			targetKey(0, "MinimalApp", desc): {
 				Tool:        "swift-driver-compilation",
 				Description: desc,
@@ -225,7 +226,7 @@ func TestJoinManifest_DriverFileListsAreNotCopiedToEachSubEvent(t *testing.T) {
 			{Key: logKey(`SwiftCompile normal arm64 /tmp/B.swift`, "App"), Ran: true},
 		},
 	}
-	manifest := buildanalyzer.Manifest{Commands: map[string]buildanalyzer.ManifestCommand{
+	manifest := buildplan.Manifest{Commands: map[string]buildplan.Command{
 		targetKey(0, "App", desc): {
 			Tool: "swift-driver-compilation", Description: desc,
 			Inputs: []string{"/tmp/A.swift", "/tmp/B.swift"}, Outputs: []string{"/dd/A.o", "/dd/B.o"},
@@ -261,7 +262,7 @@ func TestJoinManifest_AttachesTheEmitModuleJobsRowsToTheRequirementsDriver(t *te
 			{Key: logKey(`SwiftDriverJobDiscovery normal arm64 Compiling A.swift, B.swift`, "App"), Ran: true},
 		},
 	}
-	manifest := buildanalyzer.Manifest{Commands: map[string]buildanalyzer.ManifestCommand{
+	manifest := buildplan.Manifest{Commands: map[string]buildplan.Command{
 		compilationKey:  {Tool: "swift-driver-compilation", Description: compilation, Outputs: []string{"/dd/A.o", "/dd/B.o"}},
 		requirementsKey: {Tool: "swift-driver-compilation-requirement", Description: requirements, Outputs: []string{"/dd/App.swiftmodule"}},
 	}}
@@ -281,7 +282,7 @@ func TestJoinManifest_AttachesTheEmitModuleJobsRowsToTheRequirementsDriver(t *te
 }
 
 func TestJoinManifest_OnlyTheFileLessRowAfterItsOwnEmitRowJoinsTheRequirementsDriver(t *testing.T) {
-	manifest := buildanalyzer.Manifest{Commands: map[string]buildanalyzer.ManifestCommand{}}
+	manifest := buildplan.Manifest{Commands: map[string]buildplan.Command{}}
 	driver := func(requirements bool, target, arch string) string {
 		desc, tool, priority := "SwiftDriver Compilation ", "swift-driver-compilation", 0
 		if requirements {
@@ -289,7 +290,7 @@ func TestJoinManifest_OnlyTheFileLessRowAfterItsOwnEmitRowJoinsTheRequirementsDr
 		}
 		desc += target + " normal " + arch + " com.apple.xcode.tools.swift.compiler"
 		key := targetKey(priority, target, desc)
-		manifest.Commands[key] = buildanalyzer.ManifestCommand{Tool: tool, Description: desc}
+		manifest.Commands[key] = buildplan.Command{Tool: tool, Description: desc}
 
 		return key
 	}
@@ -323,7 +324,7 @@ func TestJoinManifest_TellsTheRequirementsDriverApartByItsToolLabel(t *testing.T
 	// Target `Requirements Engine`'s Compilation driver has the description of target `Engine`'s Requirements driver.
 	reqCompilation := targetKey(0, "Requirements Engine", compilation("Requirements Engine"))
 	reqRequirements := targetKey(2, "Requirements Engine", requirements("Requirements Engine"))
-	manifest := buildanalyzer.Manifest{Commands: map[string]buildanalyzer.ManifestCommand{
+	manifest := buildplan.Manifest{Commands: map[string]buildplan.Command{
 		engineCompilation:  {Tool: "swift-driver-compilation", Description: compilation("Engine")},
 		engineRequirements: {Tool: "swift-driver-compilation-requirement", Description: requirements("Engine")},
 		reqCompilation:     {Tool: "swift-driver-compilation", Description: compilation("Requirements Engine")},
@@ -353,10 +354,10 @@ func TestJoinManifest_AttachesSwiftSubEventsToTheirArchsDriver(t *testing.T) {
 			{Key: logKey(`SwiftCompile normal x86_64 /tmp/App.swift`, "App"), Ran: true},
 		},
 	}
-	manifest := buildanalyzer.Manifest{Commands: map[string]buildanalyzer.ManifestCommand{}}
+	manifest := buildplan.Manifest{Commands: map[string]buildplan.Command{}}
 	for _, arch := range []string{"arm64", "x86_64"} {
 		desc := "SwiftDriver Compilation App normal " + arch + " com.apple.xcode.tools.swift.compiler"
-		manifest.Commands[targetKey(0, "App", desc)] = buildanalyzer.ManifestCommand{Tool: "swift-driver-compilation", Description: desc}
+		manifest.Commands[targetKey(0, "App", desc)] = buildplan.Command{Tool: "swift-driver-compilation", Description: desc}
 	}
 
 	buildanalyzer.JoinManifest(&report, manifest)
@@ -370,7 +371,7 @@ func TestJoinManifest_ASwiftSubEventOfAnArchWithNoDriverStaysUnmatched(t *testin
 	report := buildanalyzer.Report{
 		Tasks: []buildanalyzer.Task{{Key: logKey(`SwiftCompile normal x86_64 /tmp/App.swift`, "App"), Ran: true}},
 	}
-	manifest := buildanalyzer.Manifest{Commands: map[string]buildanalyzer.ManifestCommand{
+	manifest := buildplan.Manifest{Commands: map[string]buildplan.Command{
 		targetKey(0, "App", desc): {Tool: "swift-driver-compilation", Description: desc},
 	}}
 
@@ -391,7 +392,7 @@ func TestJoinManifest_AttachesSwiftSubEventsOfASpacedTargetName(t *testing.T) {
 	report := buildanalyzer.Report{
 		Tasks: []buildanalyzer.Task{{Key: logKey(`SwiftCompile normal arm64 /src/NotificationService.swift`, target), Ran: true}},
 	}
-	manifest := buildanalyzer.Manifest{Commands: map[string]buildanalyzer.ManifestCommand{
+	manifest := buildplan.Manifest{Commands: map[string]buildplan.Command{
 		key: {Tool: "swift-driver-compilation", Description: desc},
 	}}
 
@@ -416,7 +417,7 @@ func TestJoinManifest_JoinsTheRowsOfATargetNameWithAnApostrophe(t *testing.T) {
 				{Key: signature(`SwiftCompile normal arm64 /src/Store.swift`, target), Ran: true},
 			},
 		}
-		manifest := buildanalyzer.Manifest{Commands: map[string]buildanalyzer.ManifestCommand{
+		manifest := buildplan.Manifest{Commands: map[string]buildplan.Command{
 			targetKey(0, target, extract): {Tool: "shell", Description: extract, Args: []string{"appintentsmetadataprocessor"}},
 			targetKey(0, "Lowe", extract): {Tool: "shell", Description: extract, Args: []string{"appintentsmetadataprocessor"}},
 			targetKey(0, target, driver):  {Tool: "swift-driver-compilation", Description: driver},
@@ -435,8 +436,8 @@ func TestJoinManifest_PopulatesArgs(t *testing.T) {
 	report := buildanalyzer.Report{
 		Tasks: []buildanalyzer.Task{{Key: logKey(ld, "Nuke"), Ran: true}},
 	}
-	manifest := buildanalyzer.Manifest{
-		Commands: map[string]buildanalyzer.ManifestCommand{
+	manifest := buildplan.Manifest{
+		Commands: map[string]buildplan.Command{
 			targetKey(2, "Nuke", ld): {Tool: "shell", Description: ld, Args: args},
 		},
 	}
@@ -455,8 +456,8 @@ func TestJoinManifest_KeepsPriorityAndDescriptionOffTheManifestKey(t *testing.T)
 	report := buildanalyzer.Report{
 		Tasks: []buildanalyzer.Task{{Key: logKey(ld, "Nuke"), Ran: true}},
 	}
-	manifest := buildanalyzer.Manifest{
-		Commands: map[string]buildanalyzer.ManifestCommand{
+	manifest := buildplan.Manifest{
+		Commands: map[string]buildplan.Command{
 			targetKey(2, "Nuke", ld):         {Tool: "linker", Description: ld},
 			targetKey(0, "Nuke", cpResource): {Tool: "file-copy", Description: cpResource},
 			"P0:::" + createDir:              {Tool: "create-build-directory", Description: createDir},
@@ -491,7 +492,7 @@ func TestJoinManifest_PlannedOnlyTaskTargetComesFromTheKeyScope(t *testing.T) {
 	pkg := "P0:target-cmark-gfm-PACKAGE-TARGET:cmark-gfm-SDKROOT:iphonesimulator27.2:SDK_VARIANT:iphonesimulator:Debug:" + desc
 	topLevel := "P0:::CreateBuildDirectory /dd/Build/Products"
 	report := buildanalyzer.Report{}
-	manifest := buildanalyzer.Manifest{Commands: map[string]buildanalyzer.ManifestCommand{
+	manifest := buildplan.Manifest{Commands: map[string]buildplan.Command{
 		targetKey(0, "Nuke", desc): {Tool: "shell", Description: desc, Args: []string{"appintentsmetadataprocessor"}},
 		spaced:                     {Tool: "shell", Description: desc, Args: []string{"appintentsmetadataprocessor"}},
 		pkg:                        {Tool: "shell", Description: desc, Args: []string{"appintentsmetadataprocessor"}},
@@ -521,7 +522,7 @@ func TestJoinManifest_RepeatedDescriptionJoinsEachTargetsCommand(t *testing.T) {
 			{Key: logKey(desc, "NukeUI"), Ran: true},
 		},
 	}
-	manifest := buildanalyzer.Manifest{Commands: map[string]buildanalyzer.ManifestCommand{
+	manifest := buildplan.Manifest{Commands: map[string]buildplan.Command{
 		targetKey(0, "Nuke", desc):      {Tool: "shell", Description: desc, Args: []string{"appintentsmetadataprocessor"}, Outputs: []string{"/dd/Nuke.appintents"}},
 		targetKey(0, "NukeTests", desc): {Tool: "shell", Description: desc, Args: []string{"appintentsmetadataprocessor"}, Outputs: []string{"/dd/NukeTests.appintents"}},
 	}}
@@ -548,7 +549,7 @@ func TestJoinManifest_ARowOrCommandWithoutATargetMatchesAnyTarget(t *testing.T) 
 			{Key: logKey(statCache, "App"), Ran: true},
 		},
 	}
-	manifest := buildanalyzer.Manifest{Commands: map[string]buildanalyzer.ManifestCommand{
+	manifest := buildplan.Manifest{Commands: map[string]buildplan.Command{
 		targetKey(0, "App", extract):    {Tool: "shell", Description: extract, Args: []string{"appintentsmetadataprocessor"}},
 		targetKey(0, "Widget", extract): {Tool: "shell", Description: extract, Args: []string{"appintentsmetadataprocessor"}},
 		"P0:::" + statCache:             {Tool: "shell", Description: statCache, Args: []string{"/usr/bin/clang-stat-cache"}},
@@ -571,7 +572,7 @@ func TestJoinManifest_SameTargetTwiceTakesTheNextUnmatchedCommand(t *testing.T) 
 	report := buildanalyzer.Report{
 		Tasks: []buildanalyzer.Task{{Key: row, Ran: true}, {Key: row, Ran: true}, {Key: row, Ran: true}},
 	}
-	manifest := buildanalyzer.Manifest{Commands: map[string]buildanalyzer.ManifestCommand{
+	manifest := buildplan.Manifest{Commands: map[string]buildplan.Command{
 		macos:     {Tool: "swift-driver-compilation", Description: desc, Outputs: []string{"/dd/macos/CasePathsMacros"}},
 		simulator: {Tool: "swift-driver-compilation", Description: desc, Inputs: []string{"/dd/macos/CasePathsMacros"}},
 	}}
@@ -600,7 +601,7 @@ func TestJoinManifest_ARowWhoseCommandsAreAllTakenStaysUnmatched(t *testing.T) {
 	row := buildanalyzer.Task{Key: logKey(desc, "Nuke"), Ran: true}
 	report := buildanalyzer.Report{Tasks: []buildanalyzer.Task{row, row}}
 	producer := targetKey(0, "Nuke", desc)
-	manifest := buildanalyzer.Manifest{Commands: map[string]buildanalyzer.ManifestCommand{
+	manifest := buildplan.Manifest{Commands: map[string]buildplan.Command{
 		producer:                  {Tool: "shell", Description: desc, Args: []string{"appintentsmetadataprocessor"}, Outputs: []string{"/dd/Nuke.appintents"}},
 		targetKey(0, "App", desc): {Tool: "shell", Description: desc, Args: []string{"appintentsmetadataprocessor"}, Inputs: []string{"/dd/Nuke.appintents"}},
 	}}
@@ -636,11 +637,11 @@ func TestJoinManifest_PlannedOnlyKeyFallsBackToTheManifestKeyOnACollision(t *tes
 		// No project clause, so the planned-only twin of the command it matches would share its key.
 		Tasks: []buildanalyzer.Task{{Key: plannedKey(desc, "Solo"), Ran: true}},
 	}
-	extract := buildanalyzer.ManifestCommand{Tool: "shell", Description: desc, Args: []string{"appintentsmetadataprocessor"}}
+	extract := buildplan.Command{Tool: "shell", Description: desc, Args: []string{"appintentsmetadataprocessor"}}
 	producer, consumer := extract, extract
 	producer.Outputs = []string{"/dd/App.appintents"}
 	consumer.Inputs = []string{"/dd/App.appintents"}
-	manifest := buildanalyzer.Manifest{Commands: map[string]buildanalyzer.ManifestCommand{
+	manifest := buildplan.Manifest{Commands: map[string]buildplan.Command{
 		targetKey(0, "App", desc):             producer,
 		"P0:::" + createBD:                    {Tool: "create-build-directory", Description: createBD},
 		sdkKey("Nuke", "iphonesimulator27.2"): consumer,
@@ -684,7 +685,7 @@ func TestJoinManifest_DependencyEndpointsAreTaskKeys(t *testing.T) {
 	report := buildanalyzer.Report{
 		Tasks: []buildanalyzer.Task{{Key: subEvent, Ran: true}, {Key: logKey(ld, "Nuke"), Ran: true}},
 	}
-	manifest := buildanalyzer.Manifest{Commands: map[string]buildanalyzer.ManifestCommand{
+	manifest := buildplan.Manifest{Commands: map[string]buildplan.Command{
 		targetKey(0, "Nuke", compile): {Tool: "swift-driver-compilation", Description: compile, Outputs: []string{"/dd/ImagePipeline.o"}},
 		targetKey(2, "Nuke", ld):      {Tool: "linker", Description: ld, Inputs: []string{"/dd/ImagePipeline.o"}, Outputs: []string{"/dd/Nuke"}},
 		targetKey(0, "Nuke", sign):    {Tool: "code-sign-task", Description: sign, Inputs: []string{"/dd/Nuke"}},
