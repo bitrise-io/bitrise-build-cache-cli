@@ -651,6 +651,14 @@ own value changed: the captured no-op Nuke build's roots are
 `ProcessInfoPlistFile`, whose signature changed. Which input changed, and
 how, needs the prior copy (S6).
 
+`ClangStatCache` never takes the blame for an edit. On a real C edit build
+(a Swift package with a C target, Xcode 27.0) it reruns and its value
+changes on every build, a 2-byte rewrite of the `.sdkstatcache` header even
+on a no-op, but compiles read its virtual `<ClangStatCache …>` node, whose
+`computed_at` stays put, so no walk reaches it: on a `.c` edit `CompileC`'s
+cause is `ScanDependencies` and `Ld`'s is `CompileC`, and `ClangStatCache`
+only appears in `rootCauseKeys`.
+
 **File-change surface (`Report.FileChanges`, S6):** with a prior copy,
 Classify walks each ran Command's direct Node (file) inputs and emits
 `FileChange{NodeKey, DownstreamTaskKey}` for every Node whose Value BLOB
