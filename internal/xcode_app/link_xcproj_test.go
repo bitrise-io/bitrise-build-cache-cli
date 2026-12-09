@@ -339,6 +339,7 @@ func TestLinkXcproj_errorsWriteNothing(t *testing.T) {
 		name    string
 		content string
 		dirs    []string
+		links   map[string]string
 		wantErr string
 	}{
 		{
@@ -403,6 +404,12 @@ func TestLinkXcproj_errorsWriteNothing(t *testing.T) {
 			wantErr: "Gen/Env.xcconfig: its directory does not exist",
 		},
 		{
+			name:    "xcconfig that is a dangling symlink",
+			content: fillXcprojBase(base, `{ "name": "Debug", "file": "Env.xcconfig" },`, `{ "path": "Env.xcconfig" },`),
+			links:   map[string]string{"Env.xcconfig": "Missing/Env.xcconfig"},
+			wantErr: "Sub/Env.xcconfig is a symlink to a missing file",
+		},
+		{
 			name:    "xcconfig path through a regular file",
 			content: fillXcprojBase(base, `{ "name": "Debug", "file": "Inner.xcconfig" },`, `{ "path": "Target.xcconfig/Inner.xcconfig" },`),
 			wantErr: "not a directory",
@@ -436,6 +443,9 @@ func TestLinkXcproj_errorsWriteNothing(t *testing.T) {
 			bad := writeXcprojProject(t, sub, "Bad.xcodeproj", tc.content, map[string]string{"Target.xcconfig": "T = 1\n"})
 			for _, dir := range tc.dirs {
 				require.NoError(t, os.MkdirAll(filepath.Join(sub, dir), 0o755))
+			}
+			for link, target := range tc.links {
+				require.NoError(t, os.Symlink(target, filepath.Join(sub, link)))
 			}
 			ws := writeWorkspace(t, tmp, "group:Healthy.xcodeproj", "group:Sub/Bad.xcodeproj")
 			override := writeOverride(t, tmp)
@@ -526,17 +536,20 @@ func TestUnlinkXcproj_reportsUnresolvedReferences(t *testing.T) {
     { "name": "Debug", "file": "Gone.xcconfig" },
     { "name": "Release", "file": "Grp" },
     { "name": "Profile", "file": "Synced/." },
+    { "name": "Staging", "file": "Env.xcconfig" },
   ],
   "files": [
     { "path": "Other.swift" },
     { "kind": "group", "path": "Grp", "children": [] },
     { "kind": "folder", "path": "Synced" },
+    { "path": "Env.xcconfig" },
   ],
 }
 `
 	tmp := t.TempDir()
 	projPath := writeXcprojProject(t, tmp, "App.xcodeproj", content, nil)
 	require.NoError(t, os.MkdirAll(filepath.Join(tmp, "Synced"), 0o755))
+	require.NoError(t, os.Symlink("Missing/Env.xcconfig", filepath.Join(tmp, "Env.xcconfig")))
 	projectFile := filepath.Join(projPath, paths.XcodeProjectXcprojFileName)
 
 	result, err := Unlink(utils.DefaultOsProxy{}, LinkParams{ProjectPath: projPath})
@@ -545,6 +558,7 @@ func TestUnlinkXcproj_reportsUnresolvedReferences(t *testing.T) {
 		`"Gone.xcconfig" in ` + projectFile + ` ("Gone.xcconfig": no such entry in the project's files tree)`,
 		`"Grp" in ` + projectFile + ` (names a group, not a file)`,
 		`"Synced/." in ` + projectFile + ` (` + filepath.Join(tmp, "Synced") + ` is a directory, not an xcconfig)`,
+		`"Env.xcconfig" in ` + projectFile + ` (` + filepath.Join(tmp, "Env.xcconfig") + ` is a symlink to a missing file)`,
 	}, result.UnresolvedRefs)
 	assert.Empty(t, result.WarnBaseRefs)
 	assert.Equal(t, content, readXcproj(t, projPath))
@@ -813,6 +827,56 @@ func TestUnlinkXcproj_siblingWithUserContentIsKept(t *testing.T) {
 	assert.Contains(t, sibling, "USER_SETTING = 1\n")
 	assert.NotContains(t, sibling, LinkBlockStart)
 	assert.Equal(t, original, readXcproj(t, projPath), "references to the kept sibling are removed")
+}
+
+func TestUnlinkXcproj_unreferencedSiblingEntry(t *testing.T) {
+	const content = `{
+  "configurations": [
+    "Debug",
+  ],
+  "files": [
+    { "path": "Other.swift" },
+    { "path": "User.xcconfig" },
+  ],
+}
+`
+	const linkedDebug = `{ "name": "Debug", "file": ".bitrise-build-cache.xcconfig" }`
+
+	t.Run("the sibling file is stripped and removed", func(t *testing.T) {
+		tmp := t.TempDir()
+		userPath := filepath.Join(tmp, "User.xcconfig")
+		siblingPath := filepath.Join(tmp, paths.XcodeAppSiblingXCConfigFileName)
+		projPath := writeXcprojProject(t, tmp, "App.xcodeproj", content, map[string]string{"User.xcconfig": "U = 1\n"})
+
+		_, err := Link(utils.DefaultOsProxy{}, LinkParams{ProjectPath: projPath, OverrideXCConfigPath: writeOverride(t, tmp)})
+		require.NoError(t, err)
+		linked := readXcproj(t, projPath)
+		require.Equal(t, 1, strings.Count(linked, linkedDebug))
+		repointed := strings.Replace(linked, linkedDebug, `{ "name": "Debug", "file": "User.xcconfig" }`, 1)
+		require.NoError(t, os.WriteFile(filepath.Join(projPath, paths.XcodeProjectXcprojFileName), []byte(repointed), 0o644))
+
+		result, err := Unlink(utils.DefaultOsProxy{}, LinkParams{ProjectPath: projPath})
+		require.NoError(t, err)
+		assert.Equal(t, []string{siblingPath}, result.RemovedSiblings)
+		assert.Equal(t, []string{userPath}, result.WarnBaseRefs)
+		assert.NoFileExists(t, siblingPath)
+		assert.Equal(t, "U = 1\n", readFile(t, userPath))
+		assert.NotContains(t, readXcproj(t, projPath), paths.XcodeAppSiblingXCConfigFileName)
+	})
+
+	t.Run("a directory at the sibling path is left alone", func(t *testing.T) {
+		tmp := t.TempDir()
+		siblingPath := filepath.Join(tmp, paths.XcodeAppSiblingXCConfigFileName)
+		withEntry := strings.Replace(content, `{ "path": "Other.swift" },`, `{ "path": "Other.swift" },`+"\n    "+`{ "path": ".bitrise-build-cache.xcconfig" },`, 1)
+		projPath := writeXcprojProject(t, tmp, "App.xcodeproj", withEntry, nil)
+		require.NoError(t, os.Mkdir(siblingPath, 0o755))
+
+		result, err := Unlink(utils.DefaultOsProxy{}, LinkParams{ProjectPath: projPath})
+		require.NoError(t, err)
+		assert.Empty(t, result.RemovedSiblings)
+		assert.DirExists(t, siblingPath)
+		assert.Equal(t, content, readXcproj(t, projPath))
+	})
 }
 
 func TestUnlinkXcproj_danglingSiblingReference(t *testing.T) {

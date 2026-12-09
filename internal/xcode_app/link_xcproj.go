@@ -67,6 +67,11 @@ func checkXCConfigPath(osProxy utils.OsProxy, xcconfigPath string) error {
 	info, err := osProxy.Stat(xcconfigPath)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
+		// Reads would see the link as existing, then fail following it.
+		if _, lerr := osProxy.Lstat(xcconfigPath); lerr == nil {
+			return fmt.Errorf("%s is a symlink to a missing file", xcconfigPath)
+		}
+
 		return nil
 	case err != nil:
 		return fmt.Errorf("stat %s: %w", xcconfigPath, err)
@@ -265,6 +270,7 @@ func (u *xcprojUnlinker) unlink() {
 		}
 	}
 
+	removedEntry := false
 	// Reverse walk order removes later elements of a list first, so indexes stay valid.
 	for i := len(u.doc.nodes) - 1; i >= 0; i-- {
 		node := u.doc.nodes[i]
@@ -273,7 +279,16 @@ func (u *xcprojUnlinker) unlink() {
 		}
 		if p, err := u.doc.nodePath(node); err == nil && p == u.doc.siblingPath {
 			removeElement(node.list, node.index)
+			removedEntry = true
 		}
+	}
+
+	if !removedEntry {
+		return
+	}
+	// No configuration may reference the sibling any more, but its file still goes with its entry.
+	if info, err := u.osProxy.Stat(u.doc.siblingPath); err == nil && !info.IsDir() {
+		u.xcconfigs = appendUnique(u.xcconfigs, u.doc.siblingPath)
 	}
 }
 
@@ -503,7 +518,7 @@ func (d *xcprojDoc) nodePath(node *fileNode) (string, error) {
 	return filepath.Join(parentDir, rel), nil
 }
 
-// resolveConfigFile treats the sibling's bare name as ours when no entry has it or one of its namesakes is the sibling.
+// resolveConfigFile treats the sibling's bare name as ours when no top-level entry has it or one of them is the sibling.
 func (d *xcprojDoc) resolveConfigFile(ref hujson.ValueTrimmed) (string, bool, error) {
 	resolved, err := d.resolveRef(ref)
 	if errors.Is(err, errXcprojRefNotFound) || (errors.Is(err, errXcprojRefAmbiguous) && d.hasSiblingEntry()) {
