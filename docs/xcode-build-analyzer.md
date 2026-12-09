@@ -106,10 +106,11 @@ plan when it names none; build.db is shared by every plan.
 
 "Later build" is the hosts' check: a newer activity log, or a build.db more
 than 1 s newer than the log. The newest plan is the `<32-hex>.xcbuilddata`
-dir with the newest mtime, which Xcode bumps when a build reuses the plan.
-A named plan counts as missing only when the DerivedData has an XCBuildData
-directory; a log with no DerivedData, or one whose DerivedData has no
-XCBuildData (e.g. a log copied out of DerivedData), reads as none named.
+dir with the newest mtime, which Xcode bumps when a build reuses the plan;
+one dated in the future ranks below every other. A named plan counts as
+missing only when the DerivedData has an XCBuildData directory; a log with
+no DerivedData, or one whose DerivedData has no XCBuildData (e.g. a log
+copied out of DerivedData), reads as none named.
 
 ## Inputs — what Xcode drops on disk for every build
 

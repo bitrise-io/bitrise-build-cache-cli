@@ -56,7 +56,7 @@ func ReadManifest(path string) (Manifest, error) {
 // Locate returns the `manifest.json` of the build plan derivedData's
 // last build used: the `<32-hex>.xcbuilddata` dir with the newest mtime,
 // which Xcode bumps when a build reuses the plan, the first by name on a tie;
-// "" when there is none.
+// one dated in the future only when no other is; "" when there is none.
 func Locate(derivedData string) (string, error) {
 	return locate(derivedData, time.Now())
 }
@@ -100,8 +100,8 @@ func locate(derivedData string, now time.Time) (string, error) {
 	}
 
 	var (
-		newest      string
-		newestMtime time.Time
+		newest, future string
+		newestMtime    time.Time
 	)
 
 	for _, e := range entries {
@@ -120,15 +120,23 @@ func locate(derivedData string, now time.Time) (string, error) {
 			continue
 		}
 
-		// A future mtime (clock skew, an imaged disk) counts as now, so future-dated plans tie and fall to name order.
+		// A future mtime (clock skew, an imaged disk) can't be ranked against now, so such plans come last, by name.
 		mtime := info.ModTime()
 		if mtime.After(now) {
-			mtime = now
+			if future == "" {
+				future = manifestPath
+			}
+
+			continue
 		}
 
 		if newest == "" || mtime.After(newestMtime) {
 			newest, newestMtime = manifestPath, mtime
 		}
+	}
+
+	if newest == "" {
+		return future, nil
 	}
 
 	return newest, nil
