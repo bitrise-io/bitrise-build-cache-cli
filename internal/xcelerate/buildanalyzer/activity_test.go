@@ -465,6 +465,32 @@ func TestReadReport_CommandLineBuildLog(t *testing.T) {
 	assert.Len(t, report.Tasks, 2)
 }
 
+// Package preparation writes its plan inside the build's window, ahead of the main one.
+func TestReadReport_CommandLineBuildLog_PackagePlanFirst(t *testing.T) {
+	const (
+		base        = 817467066.12388
+		stop        = 817467125.972554
+		packagePlan = "11111111111111111111111111111111"
+		mainPlan    = "7d51fd30678a682f67f3d160cb08c0bb"
+	)
+
+	b := &slfBuilder{}
+	b.magic().intTok(13)
+	b.classNameTok("IDECommandLineBuildLog") // pool[1]
+	b.section(1, "Building project Nuke with scheme Nuke and configuration Debug", base, stop)
+	b.classNameTok("IDEActivityLogSection") // pool[2]
+	b.section(2, "Prepare packages", base+0.0097, base+0.0100)
+	b.classNameTok("IDEActivityLogCommandInvocationSection") // pool[3]
+	b.task(3, createBuildDescriptionTask(packagePlan, base+0.0098))
+	b.task(3, createBuildDescriptionTask(mainPlan, base+0.05))
+	path := writeSynthLog(t, "cli-package-plan.xcactivitylog", gzipBody(t, b.bytes()))
+
+	report, err := buildanalyzer.ReadReport(path)
+	require.NoError(t, err)
+
+	assert.Equal(t, mainPlan, report.Build.BuildDescriptionHash)
+}
+
 // An IDEActivityLogMajorGroupSection is read as a build section, not a task.
 func TestReadReport_MajorGroupSection(t *testing.T) {
 	const base = 812533954.0

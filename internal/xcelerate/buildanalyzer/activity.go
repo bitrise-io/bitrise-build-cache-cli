@@ -197,9 +197,9 @@ func (s *parseState) sectionStart() time.Time {
 	return time.Time{}
 }
 
-// buildDescriptionFor is the first plan named inside build's window; the flat walk can't tell which build a section belongs to.
+// buildDescriptionFor is the last plan named inside build's window; package preparation writes its plan before the main build's.
 func (s *parseState) buildDescriptionFor(build BuildMeta) string {
-	for _, d := range s.buildDescriptions {
+	for _, d := range slices.Backward(s.buildDescriptions) {
 		if !d.at.Before(build.StartedAt) && !d.at.After(build.FinishedAt) {
 			return d.hash
 		}
