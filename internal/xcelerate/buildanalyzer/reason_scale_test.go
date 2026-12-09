@@ -94,7 +94,7 @@ func changedUpstream(snap builddb.Snapshot, start string) map[string]bool {
 			}
 
 			seen[dep] = true
-			if isCommandKey(dep) {
+			if builddb.IsCommandKey(dep) {
 				found[dep] = true
 			}
 			walk(dep)

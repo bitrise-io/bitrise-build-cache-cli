@@ -131,7 +131,9 @@ observed on Xcode 26.x:
   Command rule (manifest-command-keyed), `N` for a Node rule (file /
   virtual node). The classifier looks up a Task's rule as
   `builddb.CommandKey(Task.ManifestKey)`, `"C"` + the key; a Task without
-  one gets no reason.
+  one gets no reason. Attribution tells a Command's rule apart with
+  `builddb.IsCommandKey` and reads its manifest key back with
+  `builddb.ManifestKey`.
 - `rule_results (key_id, value BLOB, signature INTEGER, built_at INTEGER,
   computed_at INTEGER, start REAL, end REAL, dependencies BLOB)`.
   - `built_at` is **an iteration counter, not a timestamp**: the
@@ -614,9 +616,10 @@ rule's output flips, so the diff is on Value bytes; render
 `computed_at` is past the rule's `built_at`, and `computed_at` moves only
 when the input's value changes. So for each task whose rule ran this build
 (`ran-this-build` or `ran-unlogged`), Classify walks the current build.db's
-dependencies through the inputs whose value changed this build
-(`computed_at` == `info.iteration`), of any rule kind (file nodes,
-directory listings, …), and stops at each Command it reaches:
+dependencies (`builddb.Snapshot.Deps`) through the inputs whose value
+changed this build (`computed_at` == `info.iteration`), of any rule kind
+(file nodes, directory listings, …), and stops at each Command
+(`builddb.IsCommandKey`) it reaches:
 
 - `Task.ChangeCauseKeys`: the Task.Keys of the tasks that represent those
   nearest changed Commands, sorted; at most 10, with
@@ -798,10 +801,11 @@ in `buildanalyzer`, which nothing under it imports.
   - `builddb/` — the `modernc.org/sqlite` reader for build.db:
     `builddb.Locate` finds it, `builddb.Read` returns a `Snapshot` of its
     rules, adjacency included, and `builddb.CommandKey` names a manifest
-    command's rule (S4); `Snapshot.WithPrior` and `precedes()` (S6); the
-    `FileInfo` value decode and the node-key kinds (S6b); `builddb.WrittenAt`
-    and `builddb.Unchanged` (S7); `builddb.WhileUnchanged` (S8).
-    `builddbtest/` writes build.db fixtures for tests.
+    command's rule (S4); `builddb.IsCommandKey` and `builddb.ManifestKey`
+    (S5); `Snapshot.WithPrior` and `precedes()` (S6); the `FileInfo` value
+    decode and the node-key kinds (S6b); `builddb.WrittenAt` and
+    `builddb.Unchanged` (S7); `builddb.WhileUnchanged` (S8). `builddbtest/`
+    writes build.db fixtures for tests.
   - `filehash/` — the stat-checked, budgeted hashing of input files (S6b).
   - `internal/ctxio/` — reads a context can cut short, shared by the
     readers (S7).

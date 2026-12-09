@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	_ "modernc.org/sqlite" // pure-Go sqlite driver registration
@@ -56,9 +57,22 @@ type Snapshot struct {
 	ClientVersion int64
 }
 
+// commandKind is the one-byte tag a Command rule's key starts with.
+const commandKind = "C"
+
 // CommandKey is the rule key build.db gives the manifest command keyed manifestKey.
 func CommandKey(manifestKey string) string {
-	return "C" + manifestKey
+	return commandKind + manifestKey
+}
+
+// IsCommandKey reports whether key is a Command rule's, not a node's or another kind's.
+func IsCommandKey(key string) bool {
+	return strings.HasPrefix(key, commandKind)
+}
+
+// ManifestKey is the manifest command key of the Command rule key ruleKey, CommandKey's inverse.
+func ManifestKey(ruleKey string) string {
+	return strings.TrimPrefix(ruleKey, commandKind)
 }
 
 // Locate returns `<derivedData>/Build/Intermediates.noindex/XCBuildData/build.db`:
