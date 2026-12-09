@@ -9,10 +9,6 @@ import (
 // keyListLimit caps a task's ChangeCauseKeys.
 const keyListLimit = 10
 
-const ruleKindCommand = 'C'
-
-func isCommandKey(key string) bool { return key != "" && key[0] == ruleKindCommand }
-
 type attribution struct {
 	upstream  int
 	causes    []string
@@ -97,7 +93,7 @@ func (x *causeIndex) nearestCauses(start int32) []int32 {
 			}
 
 			x.nearMark[dep] = x.nearGen
-			if isCommandKey(key) {
+			if builddb.IsCommandKey(key) {
 				causes = append(causes, dep)
 
 				continue
@@ -140,7 +136,7 @@ func (x *causeIndex) causeKeys(id int32) ([]string, bool) {
 	nearest := x.nearestCauses(id)
 	manifestKeys := make([]string, len(nearest))
 	for i, dep := range nearest {
-		manifestKeys[i] = x.keys[dep][1:]
+		manifestKeys[i] = builddb.ManifestKey(x.keys[dep])
 	}
 
 	return taskKeyList(manifestKeys, x.taskKeys)
