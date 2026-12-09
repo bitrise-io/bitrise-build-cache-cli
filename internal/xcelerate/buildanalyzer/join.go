@@ -201,6 +201,11 @@ func matchSwiftDriver(tasks []Task, i int, swiftDrivers swiftDriverIndex) (comma
 	}
 
 	entry, lookup := swiftDrivers.find(driver)
+	// A plan with no Requirements driver emits the module in the plain one.
+	if lookup == driverMissing && driver.requirements {
+		driver.requirements = false
+		entry, lookup = swiftDrivers.find(driver)
+	}
 
 	return entry, lookup == driverFound
 }
