@@ -397,10 +397,21 @@ func TestLinkXcproj_errorsWriteNothing(t *testing.T) {
 			wantErr: "Synced/Configs is a directory, not an xcconfig",
 		},
 		{
+			name: "xcconfig in a missing directory",
+			content: fillXcprojBase(base, `{ "name": "Debug", "file": "Gen/Env.xcconfig" },`,
+				`{ "kind": "group", "path": "Gen", "children": [ { "path": "Env.xcconfig" } ] },`),
+			wantErr: "Gen/Env.xcconfig: its directory does not exist",
+		},
+		{
+			name:    "xcconfig path through a regular file",
+			content: fillXcprojBase(base, `{ "name": "Debug", "file": "Inner.xcconfig" },`, `{ "path": "Target.xcconfig/Inner.xcconfig" },`),
+			wantErr: "not a directory",
+		},
+		{
 			name: "ambiguous sibling entries",
 			content: fillXcprojBase(base, `{ "name": "Debug", "file": ".bitrise-build-cache.xcconfig" },`,
 				`{ "path": ".bitrise-build-cache.xcconfig" }, { "path": ".bitrise-build-cache.xcconfig" },`),
-			wantErr: "the files list has more than one top-level entry named .bitrise-build-cache.xcconfig: remove the duplicates",
+			wantErr: "the files list has more than one top-level entry named .bitrise-build-cache.xcconfig: rename or remove all but one",
 		},
 		{
 			name:    "empty configurations",
@@ -559,7 +570,7 @@ func TestXcproj_ambiguousSiblingReference(t *testing.T) {
 	})
 
 	_, err := Link(utils.DefaultOsProxy{}, LinkParams{ProjectPath: projPath, OverrideXCConfigPath: writeOverride(t, tmp)})
-	assert.ErrorContains(t, err, "the files list has more than one top-level entry named .bitrise-build-cache.xcconfig: remove the duplicates")
+	assert.ErrorContains(t, err, "the files list has more than one top-level entry named .bitrise-build-cache.xcconfig: rename or remove all but one")
 	assert.Equal(t, content, readXcproj(t, projPath))
 	assert.Equal(t, linkedSibling, readFile(t, siblingPath))
 
@@ -577,6 +588,35 @@ func TestXcproj_ambiguousSiblingReference(t *testing.T) {
   ],
 }
 `, readXcproj(t, projPath))
+}
+
+func TestXcproj_ambiguousNamesakesNotTheSibling(t *testing.T) {
+	const content = `{
+  "configurations": [
+    { "name": "Debug", "file": ".bitrise-build-cache.xcconfig" },
+  ],
+  "files": [
+    { "path": "A/.bitrise-build-cache.xcconfig" },
+    { "path": "B/.bitrise-build-cache.xcconfig" },
+  ],
+}
+`
+	tmp := t.TempDir()
+	projPath := writeXcprojProject(t, tmp, "App.xcodeproj", content, nil)
+	projectFile := filepath.Join(projPath, paths.XcodeProjectXcprojFileName)
+
+	_, err := Link(utils.DefaultOsProxy{}, LinkParams{ProjectPath: projPath, OverrideXCConfigPath: writeOverride(t, tmp)})
+	require.ErrorContains(t, err, `name ".bitrise-build-cache.xcconfig" matches more than one entry`)
+	assert.Equal(t, content, readXcproj(t, projPath))
+	assert.NoFileExists(t, filepath.Join(tmp, paths.XcodeAppSiblingXCConfigFileName))
+
+	result, err := Unlink(utils.DefaultOsProxy{}, LinkParams{ProjectPath: projPath})
+	require.NoError(t, err)
+	assert.Equal(t, []string{
+		`".bitrise-build-cache.xcconfig" in ` + projectFile + ` (name ".bitrise-build-cache.xcconfig" matches more than one entry)`,
+	}, result.UnresolvedRefs)
+	assert.Empty(t, result.RemovedSiblings)
+	assert.Equal(t, content, readXcproj(t, projPath))
 }
 
 // TestUnlinkXcproj_orphanEntries covers target entries for configurations removed from the project after link.

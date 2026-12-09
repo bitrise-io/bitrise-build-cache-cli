@@ -50,12 +50,19 @@ func prepareXcprojLink(osProxy utils.OsProxy, projectPath string) (*xcprojLinker
 		if err := checkXCConfigPath(osProxy, xcconfigPath); err != nil {
 			return nil, fmt.Errorf("%s: %w", doc.filePath, err)
 		}
+		dirExists, err := fileExists(osProxy, filepath.Dir(xcconfigPath))
+		switch {
+		case err != nil:
+			return nil, fmt.Errorf("%s: %w", doc.filePath, err)
+		case !dirExists:
+			return nil, fmt.Errorf("%s: cannot create %s: its directory does not exist", doc.filePath, xcconfigPath)
+		}
 	}
 
 	return linker, nil
 }
 
-// checkXCConfigPath accepts a missing file, which link creates.
+// checkXCConfigPath accepts a missing file, which link creates when its directory exists.
 func checkXCConfigPath(osProxy utils.OsProxy, xcconfigPath string) error {
 	info, err := osProxy.Stat(xcconfigPath)
 	switch {
@@ -496,10 +503,10 @@ func (d *xcprojDoc) nodePath(node *fileNode) (string, error) {
 	return filepath.Join(parentDir, rel), nil
 }
 
-// resolveConfigFile treats the sibling's bare name as ours when no single files entry has it, needing its entry back.
+// resolveConfigFile treats the sibling's bare name as ours when no entry has it or one of its namesakes is the sibling.
 func (d *xcprojDoc) resolveConfigFile(ref hujson.ValueTrimmed) (string, bool, error) {
 	resolved, err := d.resolveRef(ref)
-	if errors.Is(err, errXcprojRefNotFound) || errors.Is(err, errXcprojRefAmbiguous) {
+	if errors.Is(err, errXcprojRefNotFound) || (errors.Is(err, errXcprojRefAmbiguous) && d.hasSiblingEntry()) {
 		if s, ok := stringValue(ref); ok && s == paths.XcodeAppSiblingXCConfigFileName {
 			return d.siblingPath, true, nil
 		}
@@ -509,6 +516,14 @@ func (d *xcprojDoc) resolveConfigFile(ref hujson.ValueTrimmed) (string, bool, er
 	}
 
 	return resolved, false, nil
+}
+
+func (d *xcprojDoc) hasSiblingEntry() bool {
+	return slices.ContainsFunc(d.topLevel, func(n *fileNode) bool {
+		p, err := d.nodePath(n)
+
+		return n.kind == xcprojKindFileReference && err == nil && p == d.siblingPath
+	})
 }
 
 func (d *xcprojDoc) resolveRef(ref hujson.ValueTrimmed) (string, error) {
@@ -642,7 +657,7 @@ func (d *xcprojDoc) ensureSiblingFileEntry() error {
 
 		return nil
 	case errors.Is(err, errXcprojRefAmbiguous):
-		return fmt.Errorf("the files list has more than one top-level entry named %s: remove the duplicates",
+		return fmt.Errorf("the files list has more than one top-level entry named %s: rename or remove all but one",
 			paths.XcodeAppSiblingXCConfigFileName)
 	case err == nil && node.kind == xcprojKindFileReference:
 		if p, err := d.nodePath(node); err == nil && p == d.siblingPath {
