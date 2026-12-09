@@ -205,7 +205,7 @@ func (u *xcprojUnlinker) apply(osProxy utils.OsProxy, result *UnlinkResult) erro
 		}
 	}
 	for _, ref := range u.unresolved {
-		result.WarnBaseRefs = appendUnique(result.WarnBaseRefs, ref)
+		result.UnresolvedRefs = appendUnique(result.UnresolvedRefs, ref)
 	}
 
 	return nil
@@ -213,7 +213,8 @@ func (u *xcprojUnlinker) apply(osProxy utils.OsProxy, result *UnlinkResult) erro
 
 func (u *xcprojUnlinker) unlink() {
 	root := u.doc.rootObj
-	for _, cfg := range readConfigs(memberValue(root, "configurations")) {
+	projectConfigs := readConfigs(memberValue(root, "configurations"))
+	for _, cfg := range projectConfigs {
 		if u.pointsAtSibling(cfg) && detachSibling(cfg) {
 			cfg.elem.Value = cfg.nameLit
 		}
@@ -222,7 +223,7 @@ func (u *xcprojUnlinker) unlink() {
 	if targets, ok := arrayOf(memberValue(root, "targets")); ok {
 		for i := range targets.Elements {
 			if target, ok := targets.Elements[i].Value.(*hujson.Object); ok {
-				u.unlinkTarget(target)
+				u.unlinkTarget(target, projectConfigs)
 			}
 		}
 	}
@@ -239,7 +240,7 @@ func (u *xcprojUnlinker) unlink() {
 	}
 }
 
-func (u *xcprojUnlinker) unlinkTarget(target *hujson.Object) {
+func (u *xcprojUnlinker) unlinkTarget(target *hujson.Object, projectConfigs []xcprojConfig) {
 	specIndex := memberIndex(target, xcprojSpecializedConfigs)
 	if specIndex < 0 {
 		return
@@ -252,7 +253,10 @@ func (u *xcprojUnlinker) unlinkTarget(target *hujson.Object) {
 	removed := false
 	for i := len(spec.Elements) - 1; i >= 0; i-- {
 		cfg, ok := readConfig(&spec.Elements[i])
-		if ok && u.pointsAtSibling(cfg) && detachSibling(cfg) {
+		if !ok || (!isProjectConfig(projectConfigs, cfg.name) && !u.refersToSibling(cfg)) {
+			continue
+		}
+		if u.pointsAtSibling(cfg) && detachSibling(cfg) {
 			removeElement(spec, i)
 			removed = true
 		}
@@ -271,13 +275,28 @@ func (u *xcprojUnlinker) pointsAtSibling(cfg xcprojConfig) bool {
 	}
 	xcconfigPath, _, err := u.doc.resolveConfigFile(file.Value)
 	if err != nil {
-		u.unresolved = appendUnique(u.unresolved, fmt.Sprintf("%s (unresolved in %s: %v)", packTrimmed(file.Value), u.doc.filePath, err))
+		u.unresolved = appendUnique(u.unresolved, fmt.Sprintf("%s in %s (%v)", packTrimmed(file.Value), u.doc.filePath, err))
 
 		return false
 	}
 	u.xcconfigs = appendUnique(u.xcconfigs, xcconfigPath)
 
 	return xcconfigPath == u.doc.siblingPath
+}
+
+// refersToSibling covers entries link never wires: one still naming the sibling would dangle once its files entry goes.
+func (u *xcprojUnlinker) refersToSibling(cfg xcprojConfig) bool {
+	file := cfg.file()
+	if file == nil {
+		return false
+	}
+	xcconfigPath, _, err := u.doc.resolveConfigFile(file.Value)
+
+	return err == nil && xcconfigPath == u.doc.siblingPath
+}
+
+func isProjectConfig(projectConfigs []xcprojConfig, name string) bool {
+	return slices.ContainsFunc(projectConfigs, func(pc xcprojConfig) bool { return pc.name == name })
 }
 
 // detachSibling drops the file member, or reports that the entry only carries our file and goes whole.
@@ -455,15 +474,14 @@ func (d *xcprojDoc) nodePath(node *fileNode) (string, error) {
 	return filepath.Join(parentDir, rel), nil
 }
 
-// resolveConfigFile treats a dangling reference by the sibling's bare name as ours, needing its files entry back.
+// resolveConfigFile treats an unresolvable reference by the sibling's bare name as ours, needing its files entry back.
 func (d *xcprojDoc) resolveConfigFile(ref hujson.ValueTrimmed) (string, bool, error) {
 	resolved, err := d.resolveRef(ref)
-	if errors.Is(err, errXcprojRefNotFound) {
+	if err != nil {
 		if s, ok := stringValue(ref); ok && s == paths.XcodeAppSiblingXCConfigFileName {
 			return d.siblingPath, true, nil
 		}
-	}
-	if err != nil {
+
 		return "", false, err
 	}
 
@@ -473,20 +491,20 @@ func (d *xcprojDoc) resolveConfigFile(ref hujson.ValueTrimmed) (string, bool, er
 func (d *xcprojDoc) resolveRef(ref hujson.ValueTrimmed) (string, error) {
 	obj, ok := ref.(*hujson.Object)
 	if !ok {
-		return d.resolveTreeRefPath(ref)
+		return d.resolveFileRef(ref)
 	}
 
 	anchor := memberValue(obj, "anchor")
 	if anchor == nil {
 		return "", errors.New("reference has no anchor")
 	}
-	dir, err := d.resolveTreeRefPath(anchor.Value)
-	if err != nil {
-		return "", err
-	}
 	relPath := memberValue(obj, "relative-path")
 	if relPath == nil {
-		return dir, nil
+		return d.resolveFileRef(anchor.Value)
+	}
+	dir, _, err := d.resolveTreeRef(anchor.Value)
+	if err != nil {
+		return "", err
 	}
 	components, err := parseNamePath(relPath.Value)
 	if err != nil {
@@ -496,33 +514,51 @@ func (d *xcprojDoc) resolveRef(ref hujson.ValueTrimmed) (string, error) {
 	return joinNamePath(dir, components), nil
 }
 
-func (d *xcprojDoc) resolveTreeRefPath(ref hujson.ValueTrimmed) (string, error) {
+func (d *xcprojDoc) resolveFileRef(ref hujson.ValueTrimmed) (string, error) {
+	resolved, node, err := d.resolveTreeRef(ref)
+	if err != nil {
+		return "", err
+	}
+	if node != nil && node.kind != xcprojKindFileReference {
+		return "", fmt.Errorf("names a %s, not a file", node.kind)
+	}
+
+	return resolved, nil
+}
+
+// resolveTreeRef also returns the node the reference ends at, or nil when it continues into a folder.
+func (d *xcprojDoc) resolveTreeRef(ref hujson.ValueTrimmed) (string, *fileNode, error) {
 	if s, ok := stringValue(ref); ok && strings.HasPrefix(s, xcprojIDPrefix) {
 		id := strings.TrimPrefix(s, xcprojIDPrefix)
 		switch nodes := d.byID[id]; len(nodes) {
 		case 0:
-			return "", fmt.Errorf("id %s: %w", id, errXcprojRefNotFound)
+			return "", nil, fmt.Errorf("id %s: %w", id, errXcprojRefNotFound)
 		case 1:
-			return d.nodePath(nodes[0])
+			resolved, err := d.nodePath(nodes[0])
+
+			return resolved, nodes[0], err
 		default:
-			return "", fmt.Errorf("id %s is used by more than one entry", id)
+			return "", nil, fmt.Errorf("id %s is used by more than one entry", id)
 		}
 	}
 
 	components, err := parseNamePath(ref)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	node, rest, err := d.walk(components)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	dir, err := d.nodePath(node)
 	if err != nil {
-		return "", err
+		return "", nil, err
+	}
+	if len(rest) > 0 {
+		return joinNamePath(dir, rest), nil, nil
 	}
 
-	return joinNamePath(dir, rest), nil
+	return dir, node, nil
 }
 
 // walk follows a name path from the top level; inside a synced folder the rest is a filesystem path.

@@ -195,13 +195,17 @@ func TestLinkXcproj_layouts(t *testing.T) {
 			assert.Empty(t, again.CreatedSiblings)
 			assert.Equal(t, linked, readXcproj(t, projPath))
 
-			_, err = Unlink(utils.DefaultOsProxy{}, LinkParams{ProjectPath: projPath})
+			unlinked, err := Unlink(utils.DefaultOsProxy{}, LinkParams{ProjectPath: projPath})
 			require.NoError(t, err)
 			assert.Equal(t, original, readXcproj(t, projPath))
 			assert.NoFileExists(t, filepath.Join(tmp, paths.XcodeAppSiblingXCConfigFileName))
+			ownXCConfigs := make([]string, 0, len(tc.files))
 			for relPath, body := range tc.files {
 				assert.Equal(t, body, readFile(t, filepath.Join(tmp, relPath)), relPath)
+				ownXCConfigs = append(ownXCConfigs, filepath.Join(tmp, relPath))
 			}
+			assert.ElementsMatch(t, ownXCConfigs, unlinked.WarnBaseRefs, "a configuration the project lacks is not reported")
+			assert.Empty(t, unlinked.UnresolvedRefs)
 		})
 	}
 }
@@ -334,6 +338,7 @@ func TestLinkXcproj_errorsWriteNothing(t *testing.T) {
 	tests := []struct {
 		name    string
 		content string
+		dirs    []string
 		wantErr string
 	}{
 		{
@@ -367,13 +372,31 @@ func TestLinkXcproj_errorsWriteNothing(t *testing.T) {
 			wantErr: `project configuration "Debug": xcconfig reference "Gone.xcconfig"`,
 		},
 		{
+			name:    "reference to a group",
+			content: fillXcprojBase(base, `{ "name": "Debug", "file": "Grp" },`, `{ "kind": "group", "path": "Grp", "children": [] },`),
+			dirs:    []string{"Grp"},
+			wantErr: `xcconfig reference "Grp": names a group, not a file`,
+		},
+		{
+			name:    "anchored reference to a folder without a relative path",
+			content: fillXcprojBase(base, `{ "name": "Debug", "file": { "anchor": "Config" } },`, `{ "kind": "folder", "path": "Config" },`),
+			dirs:    []string{"Config"},
+			wantErr: "names a folder, not a file",
+		},
+		{
+			name: "ambiguous sibling entries",
+			content: fillXcprojBase(base, `{ "name": "Debug", "file": ".bitrise-build-cache.xcconfig" },`,
+				`{ "path": ".bitrise-build-cache.xcconfig" }, { "path": ".bitrise-build-cache.xcconfig" },`),
+			wantErr: "already has a top-level entry named .bitrise-build-cache.xcconfig",
+		},
+		{
 			name:    "empty configurations",
 			content: fillXcprojBase(base, "", ""),
 			wantErr: "no build configurations",
 		},
 		{
 			name:    "no configurations member",
-			content: noConfigurations(base),
+			content: noConfigurations(t, base),
 			wantErr: "no build configurations",
 		},
 	}
@@ -387,6 +410,9 @@ func TestLinkXcproj_errorsWriteNothing(t *testing.T) {
 			})
 			sub := filepath.Join(tmp, "Sub")
 			bad := writeXcprojProject(t, sub, "Bad.xcodeproj", tc.content, map[string]string{"Target.xcconfig": "T = 1\n"})
+			for _, dir := range tc.dirs {
+				require.NoError(t, os.MkdirAll(filepath.Join(sub, dir), 0o755))
+			}
 			ws := writeWorkspace(t, tmp, "group:Healthy.xcodeproj", "group:Sub/Bad.xcodeproj")
 			override := writeOverride(t, tmp)
 
@@ -408,8 +434,13 @@ func fillXcprojBase(base, config, file string) string {
 	return strings.Replace(strings.Replace(base, "%s", config, 1), "%s", file, 1)
 }
 
-func noConfigurations(base string) string {
-	return strings.Replace(fillXcprojBase(base, "", ""), "  \"configurations\": [\n    \n  ],\n", "", 1)
+func noConfigurations(t *testing.T, base string) string {
+	t.Helper()
+
+	content := strings.Replace(fillXcprojBase(base, "", ""), "  \"configurations\": [\n    \n  ],\n", "", 1)
+	require.NotContains(t, content, `"configurations"`)
+
+	return content
 }
 
 func TestXcprojPrepare_reparseFailureIsAPrepareError(t *testing.T) {
@@ -469,9 +500,85 @@ func TestUnlinkXcproj_reportsUnresolvedReferences(t *testing.T) {
 	const content = `{
   "configurations": [
     { "name": "Debug", "file": "Gone.xcconfig" },
+    { "name": "Release", "file": "Grp" },
   ],
   "files": [
     { "path": "Other.swift" },
+    { "kind": "group", "path": "Grp", "children": [] },
+  ],
+}
+`
+	tmp := t.TempDir()
+	projPath := writeXcprojProject(t, tmp, "App.xcodeproj", content, nil)
+	projectFile := filepath.Join(projPath, paths.XcodeProjectXcprojFileName)
+
+	result, err := Unlink(utils.DefaultOsProxy{}, LinkParams{ProjectPath: projPath})
+	require.NoError(t, err)
+	assert.Equal(t, []string{
+		`"Gone.xcconfig" in ` + projectFile + ` ("Gone.xcconfig": no such entry in the project's files tree)`,
+		`"Grp" in ` + projectFile + ` (names a group, not a file)`,
+	}, result.UnresolvedRefs)
+	assert.Empty(t, result.WarnBaseRefs)
+	assert.Equal(t, content, readXcproj(t, projPath))
+}
+
+func TestXcproj_ambiguousSiblingReference(t *testing.T) {
+	const content = `{
+  "configurations": [
+    { "name": "Debug", "file": ".bitrise-build-cache.xcconfig" },
+  ],
+  "files": [
+    { "path": ".bitrise-build-cache.xcconfig" },
+    { "path": "Other.swift" },
+    { "path": ".bitrise-build-cache.xcconfig" },
+  ],
+}
+`
+	tmp := t.TempDir()
+	siblingPath := filepath.Join(tmp, paths.XcodeAppSiblingXCConfigFileName)
+	linkedSibling := LinkBlockStart + "\n#include? \"/override.xcconfig\"\n" + LinkBlockEnd + "\n"
+	projPath := writeXcprojProject(t, tmp, "App.xcodeproj", content, map[string]string{
+		paths.XcodeAppSiblingXCConfigFileName: linkedSibling,
+	})
+
+	_, err := Link(utils.DefaultOsProxy{}, LinkParams{ProjectPath: projPath, OverrideXCConfigPath: writeOverride(t, tmp)})
+	assert.ErrorContains(t, err, "already has a top-level entry named .bitrise-build-cache.xcconfig")
+	assert.Equal(t, content, readXcproj(t, projPath))
+	assert.Equal(t, linkedSibling, readFile(t, siblingPath))
+
+	result, err := Unlink(utils.DefaultOsProxy{}, LinkParams{ProjectPath: projPath})
+	require.NoError(t, err)
+	assert.Empty(t, result.UnresolvedRefs)
+	assert.Equal(t, []string{siblingPath}, result.RemovedSiblings)
+	assert.NoFileExists(t, siblingPath)
+	assert.Equal(t, `{
+  "configurations": [
+    "Debug",
+  ],
+  "files": [
+    { "path": "Other.swift" },
+  ],
+}
+`, readXcproj(t, projPath))
+}
+
+func TestUnlinkXcproj_orphanSiblingEntryIsDetached(t *testing.T) {
+	const content = `{
+  "configurations": [
+    "Debug",
+  ],
+  "files": [
+    { "path": ".bitrise-build-cache.xcconfig" },
+    { "path": "Other.swift" },
+  ],
+  "targets": [
+    {
+      "name": "App",
+      "specialized-configurations": [
+        { "name": "Profile", "file": ".bitrise-build-cache.xcconfig" },
+        { "name": "Staging", "file": "Gone.xcconfig" },
+      ],
+    },
   ],
 }
 `
@@ -480,9 +587,10 @@ func TestUnlinkXcproj_reportsUnresolvedReferences(t *testing.T) {
 
 	result, err := Unlink(utils.DefaultOsProxy{}, LinkParams{ProjectPath: projPath})
 	require.NoError(t, err)
-	require.Len(t, result.WarnBaseRefs, 1)
-	assert.True(t, strings.HasPrefix(result.WarnBaseRefs[0], `"Gone.xcconfig" (unresolved in `+filepath.Join(projPath, paths.XcodeProjectXcprojFileName)), result.WarnBaseRefs[0])
-	assert.Equal(t, content, readXcproj(t, projPath))
+	assert.Empty(t, result.UnresolvedRefs)
+	unlinked := readXcproj(t, projPath)
+	assert.NotContains(t, unlinked, paths.XcodeAppSiblingXCConfigFileName, "no reference to the removed files entry is left")
+	assert.Equal(t, []any{map[string]any{"name": "Staging", "file": "Gone.xcconfig"}}, specializedConfigs(t, unlinked))
 }
 
 func TestUnlinkXcproj_noConfigurationsIsANoOp(t *testing.T) {
@@ -539,10 +647,7 @@ func TestLinkXcproj_bareNamesInTargetList(t *testing.T) {
 	require.NoError(t, err)
 	unlinked := readXcproj(t, projPath)
 	assert.NotContains(t, unlinked, paths.XcodeAppSiblingXCConfigFileName)
-	for _, entry := range specializedConfigs(t, unlinked) {
-		obj, isObj := entry.(map[string]any)
-		assert.True(t, isObj && len(obj) > 1, "name-only entry survived: %v", entry)
-	}
+	assert.NotContains(t, decodeXcproj(t, unlinked)["targets"].([]any)[0].(map[string]any), xcprojSpecializedConfigs)
 }
 
 func specializedConfigs(t *testing.T, content string) []any {
@@ -628,6 +733,7 @@ func TestUnlinkXcproj_danglingSiblingReference(t *testing.T) {
 	result, err := Unlink(utils.DefaultOsProxy{}, LinkParams{ProjectPath: projPath})
 	require.NoError(t, err)
 	assert.Empty(t, result.WarnBaseRefs)
+	assert.Empty(t, result.RemovedSiblings, "the sibling never existed")
 	assert.Equal(t, strings.Replace(dangling, `{ "name": "Debug", "file": ".bitrise-build-cache.xcconfig" },`, `"Debug",`, 1), readXcproj(t, projPath))
 }
 
@@ -748,6 +854,7 @@ func TestXcprojResolveRef(t *testing.T) {
     { "kind": "folder", "path": "Synced" },
     {
       "kind": "group",
+      "id": "ID03",
       "name": "Display Name",
       "path": "OnDisk",
       "children": [
@@ -798,6 +905,11 @@ func TestXcprojResolveRef(t *testing.T) {
 		{name: "build setting base", ref: `"User.xcconfig"`, wantErr: "unsupported path base"},
 		{name: "home-relative path", ref: `"Home.xcconfig"`, wantErr: "unsupported path base"},
 		{name: "into a synced folder", ref: `"Synced/Configs/Folder.xcconfig"`, want: "/proj/Synced/Configs/Folder.xcconfig"},
+		{name: "a group", ref: `"Display Name"`, wantErr: "names a group, not a file"},
+		{name: "a folder", ref: `"Synced"`, wantErr: "names a folder, not a file"},
+		{name: "a group by id", ref: `"id:ID03"`, wantErr: "names a group, not a file"},
+		{name: "anchored folder without relative path", ref: `{ "anchor": "Synced" }`, wantErr: "names a folder, not a file"},
+		{name: "anchored file without relative path", ref: `{ "anchor": "id:ID01" }`, want: "/proj/Top.xcconfig"},
 		{name: "anchored", ref: `{ "anchor": "Synced", "relative-path": "Configs/Anchored.xcconfig" }`, want: "/proj/Synced/Configs/Anchored.xcconfig"},
 		{name: "anchored by id", ref: `{ "anchor": "id:ID01", "relative-path": [ "..", "Next.xcconfig" ] }`, want: "/proj/Next.xcconfig"},
 		{name: "ambiguous", ref: `"Dup.xcconfig"`, wantErr: "matches more than one entry"},

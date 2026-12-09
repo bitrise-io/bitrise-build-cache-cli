@@ -38,6 +38,7 @@ type UnlinkResult struct {
 	ModifiedXCConfigs []string
 	RemovedSiblings   []string
 	WarnBaseRefs      []string
+	UnresolvedRefs    []string
 }
 
 func Link(osProxy utils.OsProxy, p LinkParams) (LinkResult, error) {
@@ -193,7 +194,7 @@ func unwireXCConfig(osProxy utils.OsProxy, xcconfigPath, siblingPath string, vis
 	}
 	visited[xcconfigPath] = struct{}{}
 
-	stripped, changed, err := stripIncludeMarker(osProxy, xcconfigPath)
+	stripped, found, changed, err := stripIncludeMarker(osProxy, xcconfigPath)
 	if err != nil {
 		return err
 	}
@@ -201,18 +202,19 @@ func unwireXCConfig(osProxy utils.OsProxy, xcconfigPath, siblingPath string, vis
 		result.ModifiedXCConfigs = appendUnique(result.ModifiedXCConfigs, xcconfigPath)
 	}
 
-	if xcconfigPath != siblingPath {
+	switch {
+	case xcconfigPath != siblingPath:
 		result.WarnBaseRefs = appendUnique(result.WarnBaseRefs, xcconfigPath)
 
 		return nil
+	case !found, hasNonMarkerContent(stripped):
+		return nil
 	}
 
-	if !hasNonMarkerContent(stripped) {
-		if err := osProxy.Remove(xcconfigPath); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return fmt.Errorf("remove %s: %w", xcconfigPath, err)
-		}
-		result.RemovedSiblings = appendUnique(result.RemovedSiblings, xcconfigPath)
+	if err := osProxy.Remove(xcconfigPath); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("remove %s: %w", xcconfigPath, err)
 	}
+	result.RemovedSiblings = appendUnique(result.RemovedSiblings, xcconfigPath)
 
 	return nil
 }
@@ -470,25 +472,25 @@ func appendIncludeMarker(osProxy utils.OsProxy, path, overridePath string) (bool
 	return true, nil
 }
 
-func stripIncludeMarker(osProxy utils.OsProxy, path string) (string, bool, error) {
+func stripIncludeMarker(osProxy utils.OsProxy, path string) (string, bool, bool, error) {
 	existing, found, err := osProxy.ReadFileIfExists(path)
 	if err != nil {
-		return "", false, fmt.Errorf("read %s: %w", path, err)
+		return "", false, false, fmt.Errorf("read %s: %w", path, err)
 	}
 	if !found {
-		return "", false, nil
+		return "", false, false, nil
 	}
 
 	updated := stringmerge.RemoveBlock(existing, LinkBlockStart, LinkBlockEnd)
 	if updated == existing {
-		return existing, false, nil
+		return existing, true, false, nil
 	}
 
 	if err := osProxy.WriteFile(path, []byte(updated), 0o644); err != nil { //nolint:gosec // Xcode must read xcconfig
-		return "", false, fmt.Errorf("write %s: %w", path, err)
+		return "", true, false, fmt.Errorf("write %s: %w", path, err)
 	}
 
-	return updated, true, nil
+	return updated, true, true, nil
 }
 
 func hasNonMarkerContent(content string) bool {

@@ -49,8 +49,11 @@ Idempotent.`,
 			logger.Donef("Removed sibling xcconfig: %s", f)
 		}
 		if len(result.WarnBaseRefs) > 0 {
-			logger.Warnf("Project references left in place (the project's own xcconfigs, and any reference unlink could not resolve, which may still carry the include): %s",
+			logger.Warnf("Project references to these xcconfigs were left in place, as link did not add them: %s",
 				strings.Join(result.WarnBaseRefs, ", "))
+		}
+		for _, ref := range result.UnresolvedRefs {
+			logger.Warnf("Could not resolve project reference %s; left it untouched. If link wired it, remove the include block from that xcconfig by hand.", ref)
 		}
 
 		return nil
