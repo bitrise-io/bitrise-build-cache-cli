@@ -42,3 +42,13 @@ func TestHitRateCapturer_ColdCacheHasNoCASErrors(t *testing.T) {
 	assert.Zero(t, stats.CacheStats.CASErrors)
 	assert.Equal(t, int64(2746), stats.CacheStats.TotalTasks)
 }
+
+func TestHitRateCapturer_SingularTask(t *testing.T) {
+	var stats RunStats
+	capture := (&DefaultRunner{}).hitRateCapturer(&stats)
+
+	capture("note: 1 hit / 1 cacheable task (100%)")
+
+	assert.Equal(t, int64(1), stats.CacheStats.Hits)
+	assert.Equal(t, int64(1), stats.CacheStats.TotalTasks)
+}
