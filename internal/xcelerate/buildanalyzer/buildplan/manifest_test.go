@@ -1,6 +1,6 @@
 //go:build unit
 
-package buildanalyzer_test
+package buildplan_test
 
 import (
 	"fmt"
@@ -15,7 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/paths"
-	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/buildanalyzer"
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/buildanalyzer/buildplan"
 )
 
 // synthManifest is a minimal manifest.json in the shape Xcode 26 writes.
@@ -47,7 +47,7 @@ func TestReadManifest_DecodesCommands(t *testing.T) {
 	path := filepath.Join(dir, "manifest.json")
 	require.NoError(t, os.WriteFile(path, []byte(synthManifest), 0o600))
 
-	m, err := buildanalyzer.ReadManifest(path)
+	m, err := buildplan.ReadManifest(path)
 	require.NoError(t, err)
 	require.Len(t, m.Commands, 3)
 
@@ -64,7 +64,7 @@ func TestReadManifest_DecodesCommands(t *testing.T) {
 }
 
 func TestReadManifest_MissingFile(t *testing.T) {
-	_, err := buildanalyzer.ReadManifest(filepath.Join(t.TempDir(), "nope.json"))
+	_, err := buildplan.ReadManifest(filepath.Join(t.TempDir(), "nope.json"))
 	require.ErrorIs(t, err, fs.ErrNotExist)
 }
 
@@ -73,8 +73,26 @@ func TestReadManifest_BadJSON(t *testing.T) {
 	path := filepath.Join(dir, "manifest.json")
 	require.NoError(t, os.WriteFile(path, []byte("{not json"), 0o600))
 
-	_, err := buildanalyzer.ReadManifest(path)
+	_, err := buildplan.ReadManifest(path)
 	require.Error(t, err)
+}
+
+func TestParseKey(t *testing.T) {
+	const guid = "3bebe025f6553e4f4763e06c2b1fbff0a44a791fbff50acbc3175a13e3689a81"
+	type parsed struct {
+		priority int
+		target   string
+	}
+	for key, want := range map[string]parsed{
+		"P2:target-Nuke-" + guid + "-SDKROOT:macosx27.2:SDK_VARIANT:macos:Debug:Ld /dd/Nuke normal": {2, "Nuke"},
+		"P0:target-Notification Service Extension-" + guid + "-:Debug:ExtractAppIntentsMetadata":    {0, "Notification Service Extension"},
+		"P0:target-cmark-gfm-PACKAGE-TARGET:cmark-gfm-SDKROOT:iphonesimulator27.2:Debug:Ld /dd/x":   {0, "cmark-gfm"},
+		"P0:::CreateBuildDirectory /dd/Build/Products":                                              {0, ""},
+		"<all>": {0, ""},
+	} {
+		priority, target := buildplan.ParseKey(key)
+		assert.Equal(t, want, parsed{priority, target}, key)
+	}
 }
 
 // planHash is the i-th 32-hex build plan name, ordered by name as i is.
@@ -94,19 +112,19 @@ func writeBuildDataManifest(t *testing.T, derivedData, name string, dirMtime tim
 	return path
 }
 
-func TestLocateManifest_PicksNewestXCBuildData(t *testing.T) {
+func TestLocate_PicksNewestXCBuildData(t *testing.T) {
 	dir := t.TempDir()
 	base := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
 
 	newer := writeBuildDataManifest(t, dir, planHash(1), base.Add(time.Minute))
 	writeBuildDataManifest(t, dir, planHash(2), base)
 
-	path, err := buildanalyzer.LocateManifest(dir)
+	path, err := buildplan.Locate(dir)
 	require.NoError(t, err)
 	assert.Equal(t, newer, path)
 }
 
-func TestLocateManifest_AReusedPlanOutranksANewerManifest(t *testing.T) {
+func TestLocate_AReusedPlanOutranksANewerManifest(t *testing.T) {
 	dir := t.TempDir()
 	base := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
 
@@ -116,24 +134,24 @@ func TestLocateManifest_AReusedPlanOutranksANewerManifest(t *testing.T) {
 	other := writeBuildDataManifest(t, dir, planHash(2), base.Add(time.Minute))
 	require.NoError(t, os.Chtimes(other, base.Add(time.Minute), base.Add(time.Minute)))
 
-	path, err := buildanalyzer.LocateManifest(dir)
+	path, err := buildplan.Locate(dir)
 	require.NoError(t, err)
 	assert.Equal(t, reused, path)
 }
 
-func TestLocateManifest_AFutureMtimeCountsAsNow(t *testing.T) {
+func TestLocate_AFutureMtimeCountsAsNow(t *testing.T) {
 	dir := t.TempDir()
 	now := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
 
 	current := writeBuildDataManifest(t, dir, planHash(1), now)
 	writeBuildDataManifest(t, dir, planHash(2), now.Add(time.Hour))
 
-	path, err := buildanalyzer.LocateManifestAt(dir, now)
+	path, err := buildplan.LocateAt(dir, now)
 	require.NoError(t, err)
 	assert.Equal(t, current, path, "the future-dated plan ties at now, and the tie goes to the first by name")
 }
 
-func TestLocateManifest_SkipsWhatIsNoBuildPlan(t *testing.T) {
+func TestLocate_SkipsWhatIsNoBuildPlan(t *testing.T) {
 	dir := t.TempDir()
 	base := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
 
@@ -145,12 +163,12 @@ func TestLocateManifest_SkipsWhatIsNoBuildPlan(t *testing.T) {
 	require.NoError(t, os.Mkdir(noManifest, 0o755))
 	require.NoError(t, os.Chtimes(noManifest, base.Add(time.Minute), base.Add(time.Minute)))
 
-	path, err := buildanalyzer.LocateManifest(dir)
+	path, err := buildplan.Locate(dir)
 	require.NoError(t, err)
 	assert.Equal(t, plan, path)
 }
 
-func TestLocateManifest_TieKeepsFirstByName(t *testing.T) {
+func TestLocate_TieKeepsFirstByName(t *testing.T) {
 	dir := t.TempDir()
 	newest := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
 
@@ -168,22 +186,22 @@ func TestLocateManifest_TieKeepsFirstByName(t *testing.T) {
 		}
 	}
 
-	path, err := buildanalyzer.LocateManifest(dir)
+	path, err := buildplan.Locate(dir)
 	require.NoError(t, err)
 	assert.Equal(t, first, path)
 }
 
-func TestLocateManifest_NoXCBuildDataDir(t *testing.T) {
-	path, err := buildanalyzer.LocateManifest(t.TempDir())
+func TestLocate_NoXCBuildDataDir(t *testing.T) {
+	path, err := buildplan.Locate(t.TempDir())
 	require.NoError(t, err)
 	assert.Empty(t, path)
 }
 
-func TestLocateManifest_EmptyXCBuildDataDir(t *testing.T) {
+func TestLocate_EmptyXCBuildDataDir(t *testing.T) {
 	dir := t.TempDir()
 	require.NoError(t, os.MkdirAll(paths.XcodeBuildDataDir(dir), 0o755))
 
-	path, err := buildanalyzer.LocateManifest(dir)
+	path, err := buildplan.Locate(dir)
 	require.NoError(t, err)
 	assert.Empty(t, path)
 }

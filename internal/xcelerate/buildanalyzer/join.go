@@ -1,11 +1,11 @@
 package buildanalyzer
 
 import (
-	"regexp"
 	"slices"
 	"sort"
-	"strconv"
 	"strings"
+
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/buildanalyzer/buildplan"
 )
 
 // JoinManifest extends report in place: it matches each ran Task to the
@@ -18,7 +18,7 @@ import (
 //
 // report.Tasks must be in ReadReport's order: a file-less SwiftCompile row's
 // driver is read off the row before it.
-func JoinManifest(report *Report, manifest Manifest) {
+func JoinManifest(report *Report, manifest buildplan.Manifest) {
 	entries := describedCommands(manifest)
 
 	byDescription := make(map[string][]commandEntry, len(entries))
@@ -123,14 +123,14 @@ func JoinManifest(report *Report, manifest Manifest) {
 
 // describedCommands lists the Commands that carry a description, sorted by
 // key since map order would shuffle the planned-only Tasks between runs.
-func describedCommands(manifest Manifest) []commandEntry {
+func describedCommands(manifest buildplan.Manifest) []commandEntry {
 	entries := make([]commandEntry, 0, len(manifest.Commands))
 	for key, cmd := range manifest.Commands {
 		if cmd.Description == "" {
 			continue
 		}
 
-		priority, target := parseManifestKey(key)
+		priority, target := buildplan.ParseKey(key)
 		entries = append(entries, commandEntry{
 			manifestKey: key,
 			target:      target,
@@ -216,7 +216,7 @@ type commandEntry struct {
 	manifestKey string
 	target      string
 	priority    int
-	cmd         ManifestCommand
+	cmd         buildplan.Command
 }
 
 // deriveDependencies emits one edge per file a Command outputs and another
@@ -352,32 +352,11 @@ func plannedTaskKey(entry commandEntry) string {
 	}
 }
 
-// manifestKeyRegexp reads the priority and, when target-scoped, the target
-// name off `P<N>:target-<name>-<guid>-…`; guid is 64 hex, or
-// `PACKAGE-<KIND>:<name>` on a Swift package's target.
-//
-//nolint:gochecknoglobals // compiled once, read-only
-var manifestKeyRegexp = regexp.MustCompile(`^P(\d+):(?:target-(.+?)-(?:[0-9a-f]{64}|PACKAGE-[A-Z]+:))?`)
-
-func parseManifestKey(key string) (int, string) {
-	m := manifestKeyRegexp.FindStringSubmatch(key)
-	if m == nil {
-		return 0, ""
-	}
-
-	priority, err := strconv.Atoi(m[1])
-	if err != nil {
-		priority = 0
-	}
-
-	return priority, m[2]
-}
-
 // parseSwiftDriver reads `SwiftDriver Compilation [Requirements ]<target>
 // <variant> <arch> <compiler>`, whose target may hold spaces; false when cmd
 // is no such command. The tool label, not the description, tells the
 // Requirements driver apart, since a target's name may start with `Requirements `.
-func parseSwiftDriver(cmd ManifestCommand) (swiftDriver, bool) {
+func parseSwiftDriver(cmd buildplan.Command) (swiftDriver, bool) {
 	rest, ok := strings.CutPrefix(cmd.Description, "SwiftDriver Compilation ")
 	if !ok {
 		return swiftDriver{}, false

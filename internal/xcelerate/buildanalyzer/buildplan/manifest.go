@@ -1,4 +1,5 @@
-package buildanalyzer
+// Package buildplan reads the llbuild manifest of an Xcode build plan, a `<hash>.xcbuilddata` dir under XCBuildData.
+package buildplan
 
 import (
 	"encoding/json"
@@ -7,6 +8,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -21,11 +24,11 @@ type Manifest struct {
 	// Commands is keyed by the llbuild command name,
 	// `P<priority>:<configured target>:<configuration>:` then, on a described
 	// command, its description.
-	Commands map[string]ManifestCommand `json:"commands"`
+	Commands map[string]Command `json:"commands"`
 }
 
-// ManifestCommand is one planned task inside `commands`.
-type ManifestCommand struct {
+// Command is one planned task inside `commands`.
+type Command struct {
 	Tool        string   `json:"tool"`
 	Description string   `json:"description,omitempty"`
 	Inputs      []string `json:"inputs,omitempty"`
@@ -50,17 +53,40 @@ func ReadManifest(path string) (Manifest, error) {
 	return m, nil
 }
 
-// LocateManifest returns the `manifest.json` of the build plan derivedData's
+// Locate returns the `manifest.json` of the build plan derivedData's
 // last build used: the `<32-hex>.xcbuilddata` dir with the newest mtime,
 // which Xcode bumps when a build reuses the plan, the first by name on a tie;
 // "" when there is none.
-func LocateManifest(derivedData string) (string, error) {
-	return locateManifest(derivedData, time.Now())
+func Locate(derivedData string) (string, error) {
+	return locate(derivedData, time.Now())
+}
+
+// manifestKeyRegexp reads the priority and, when target-scoped, the target
+// name off `P<N>:target-<name>-<guid>-…`; guid is 64 hex, or
+// `PACKAGE-<KIND>:<name>` on a Swift package's target.
+//
+//nolint:gochecknoglobals // compiled once, read-only
+var manifestKeyRegexp = regexp.MustCompile(`^P(\d+):(?:target-(.+?)-(?:[0-9a-f]{64}|PACKAGE-[A-Z]+:))?`)
+
+// ParseKey returns the priority and target a manifest key encodes; 0 and ""
+// where it encodes none.
+func ParseKey(key string) (int, string) {
+	m := manifestKeyRegexp.FindStringSubmatch(key)
+	if m == nil {
+		return 0, ""
+	}
+
+	priority, err := strconv.Atoi(m[1])
+	if err != nil {
+		priority = 0
+	}
+
+	return priority, m[2]
 }
 
 // Private — manifest location
 
-func locateManifest(derivedData string, now time.Time) (string, error) {
+func locate(derivedData string, now time.Time) (string, error) {
 	root := paths.XcodeBuildDataDir(derivedData)
 
 	// ReadDir sorts by name, so keeping only a strictly newer entry breaks ties by name.
@@ -80,7 +106,7 @@ func locateManifest(derivedData string, now time.Time) (string, error) {
 
 	for _, e := range entries {
 		hash, ok := strings.CutSuffix(e.Name(), paths.XcodeBuildDataDirSuffix)
-		if !ok || !e.IsDir() || !isBuildDescriptionHash(hash) {
+		if !ok || !e.IsDir() || !paths.IsXcodeBuildDataHash(hash) {
 			continue
 		}
 
@@ -106,21 +132,4 @@ func locateManifest(derivedData string, now time.Time) (string, error) {
 	}
 
 	return newest, nil
-}
-
-// buildDescriptionHashLen is the length of the lowercase hex Xcode names a build plan by.
-const buildDescriptionHashLen = 32
-
-func isBuildDescriptionHash(s string) bool {
-	if len(s) != buildDescriptionHashLen {
-		return false
-	}
-
-	for i := range len(s) {
-		if (s[i] < '0' || s[i] > '9') && (s[i] < 'a' || s[i] > 'f') {
-			return false
-		}
-	}
-
-	return true
 }

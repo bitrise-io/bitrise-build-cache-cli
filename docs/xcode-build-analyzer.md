@@ -151,8 +151,8 @@ before the build: the pre-build capture above.
 
 ### 2. `manifest.json` — static planned task graph
 
-Path: `<DerivedData>/Build/Intermediates.noindex/XCBuildData/<build-hex>.xcbuilddata/manifest.json`.
-It is JSON (not the YAML `manifest-*.xcbuild` older write-ups describe):
+Path: `<DerivedData>/Build/Intermediates.noindex/XCBuildData/<build-hex>.xcbuilddata/manifest.json`,
+read by `buildplan`. It is JSON (not the YAML `manifest-*.xcbuild` older write-ups describe):
 
 ```jsonc
 {
@@ -188,7 +188,7 @@ The manifest is the authoritative "what Xcode planned to do" input.
 
 ### 3. `.xcactivitylog` — executed tasks + timing
 
-Path: `<DerivedData>/Logs/Build/<UUID>.xcactivitylog`
+Path: `<DerivedData>/Logs/Build/<UUID>.xcactivitylog`, read by `activitylog`.
 
 Gzipped SLF; current logs start `SLF013#` (format version 13). Source of
 "did this plan actually run, and for how long"; per-task outcomes wait on
@@ -506,40 +506,66 @@ Command Values get the byte-level diff only.
 
 ## Placement in the repo
 
+A reader package reads one source (locates, opens and decodes it, and
+enforces that source's own invariants) and returns its raw records, never a
+`Task`; comparing or combining sources and giving Tasks their meaning stays
+in `buildanalyzer`, which nothing under it imports.
+
+- `internal/xcactivitylog/slf/` — the tokenizer for the activity log's SLF
+  encoding; `slftest/` writes synthetic logs for tests (S2).
 - `internal/xcelerate/buildanalyzer/` — pure data + readers, no network,
   no auth.
-  - `activitylog/` — SLF walker: `activitylog.Read` returns the log's
-    primary build section and one `Command` per
-    `IDEActivityLogCommandInvocationSection`; `activitylog.MostRecent`
-    finds a DerivedData's newest log. The tokenizer for the SLF encoding
-    is `internal/xcactivitylog/slf`.
-  - `report.go` — `ReadReport` turns those Commands into Tasks, target and
-    tool read off the signature; `JoinManifest` annotates them with
-    Planned/Inputs/Outputs/Args and emits `Dependency` edges from the
-    manifest's input/output file-path join.
-  - `manifest.go` — `manifest.json` decoder and `LocateManifest`.
+  - `activitylog/` — `activitylog.Read` returns the log's primary build
+    section and one `Command` per `IDEActivityLogCommandInvocationSection`;
+    `activitylog.MostRecent` finds a DerivedData's newest log (S2).
+  - `buildplan/` — `buildplan.ReadManifest` decodes `manifest.json`,
+    `buildplan.Locate` finds the newest plan and `buildplan.ParseKey` reads
+    a command key's priority and target (S3); `buildplan.Container` reads
+    the plan's `build-request.json` (S6b); `buildplan.ManifestFor` names a
+    plan's manifest (S7).
+  - `builddb/` — the `modernc.org/sqlite` reader for build.db:
+    `builddb.Read` returns a `Snapshot` of its rules, adjacency included
+    (S4); `Snapshot.WithPrior` and `precedes()` (S6); the `FileInfo` value
+    decode and the node-key kinds (S6b); `builddb.WrittenAt` and
+    `builddb.Unchanged` (S7); `builddb.WhileUnchanged` (S8). `builddbtest/`
+    writes build.db fixtures for tests.
+  - `filehash/` — the stat-checked, budgeted hashing of input files (S6b).
+  - `internal/ctxio/` — reads a context can cut short, shared by the
+    readers (S7).
+  - `priorcopy/` — `priorcopy.Copies`: the pre-build capture, the kept copy
+    and the sweeps under `Paths.BuildAnalyzerPriorDir()`; `clonefile` on
+    darwin, unsupported elsewhere (S8).
   - `task.go` — the `Report`, `Task` and `Dependency` structs.
-  - `ruledb.go` — `modernc.org/sqlite` reader for build.db, adjacency
-    included (S4).
-  - `reason.go` — the execution-reason classifier (S4), extended with
-    attribution (S5).
-  - `attribution.go` — iterative DFS over the adjacency with a
-    Command-level visited set, stepping over Node intermediates (S5).
-  - `historical.go`, `valuediff.go`, `fileinfo.go` — reading a prior copy
-    alongside the current build.db, `precedes()`, the value diff and
-    `FileInfo` (S6).
-  - `run.go` — `Run` (S7).
-  - the capture primitive and the per-DerivedData kept copy, under
-    `paths.BuildAnalyzerPriorDir`; `clonefile` sits behind a darwin build
-    tag (S8).
+  - `report.go` — `ReadReport` turns the log's Commands into Tasks, target
+    and tool read off the signature (S2).
+  - `join.go` — `JoinManifest` annotates Tasks with
+    Planned/Inputs/Outputs/Args, appends the planned-only ones and emits
+    `Dependency` edges from the manifest's input/output file-path join (S3).
+  - `reason.go` — the execution-reason classifier (S4), which also
+    attributes reruns (S5) and sets `valueChanged` and the skip reason
+    (S6).
+  - `attribution.go` — the walk through changed inputs to the nearest
+    changed Commands (S5).
+  - `priordiff.go` — the per-task diff against the prior copy (S6).
+  - `inputfiles.go` — `ListInputFiles`: the plan's input files, their
+    classes and the cap (S6b).
+  - `roots.go` — `PlanRoots` (S6b).
+  - `normalize.go` — `Report.NormalizePaths` (S6b).
+  - `run.go` — `Run`: the stages, their budgets and which plan and build.db
+    go with the log (S7).
+- `internal/paths/` — `IsXcodeBuildDataHash`, the plan-name check
+  `activitylog` and `buildplan` share (S3).
+- `internal/xcelerate/prefixmap/` — the roots, their virtual names,
+  `Roots.ClangRules` (the wrapper's `OTHER_CFLAGS` prefix maps) and the
+  `Mapper` that rewrites paths (S6b).
 - `internal/xcelerate/analytics/` — `PutInvocationDetails` (S9).
 - `internal/xcelerate/analyzerupload/` — redaction, the uploader (S9) and
   the Producer (S10).
 - `internal/config/xcelerate/` — `DetailsUploadEnabled` and
   `EnvDetailsUpload`; `cmd/xcode/activate_xcode.go` — the
   `--details-upload` flag (S11).
-- The wrapper's pre-launch capture and the wrapperless `PriorStore` with
-  its Start hook (S13).
+- The wrapper's pre-launch capture and the wrapperless Start-hook capture
+  with its per-build claim, both over `priorcopy.Copies` (S13).
 - `docs/xcode-build-analyzer.md` — this file.
 
 ## Runtime integration
