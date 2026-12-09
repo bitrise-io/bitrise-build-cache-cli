@@ -184,6 +184,10 @@ read by `buildplan`. It is JSON (not the YAML `manifest-*.xcbuild` older write-u
 - Orchestration commands (`phony`, Gate aggregation nodes included, and
   `stale-file-removal`) carry no description. The join skips them, so its
   dependency edges are direct file edges between described tasks.
+- An input ending in `/` is a directory-tree node (a `Copy` of a module
+  file, `CodeSign` of the framework's `Info.plist`): it reads that path and
+  everything under it, so the join links it to the commands that output
+  either.
 
 The manifest is the authoritative "what Xcode planned to do" input.
 

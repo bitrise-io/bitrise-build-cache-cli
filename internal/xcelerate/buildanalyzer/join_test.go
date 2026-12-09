@@ -131,6 +131,47 @@ func TestJoinManifest_DerivesDependencyEdgesFromFilePaths(t *testing.T) {
 	}, report.Dependencies)
 }
 
+func TestJoinManifest_LinksDirectoryTreeInputsToTheCommandsThatWriteUnderThem(t *testing.T) {
+	const (
+		objects      = "/dd/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/Objects-normal/arm64/"
+		resources    = "/dd/Build/Products/Debug/Nuke.framework/Versions/A/Resources/"
+		requirements = "SwiftDriver Compilation Requirements Nuke normal arm64 com.apple.xcode.tools.swift.compiler"
+		copyABI      = "Copy /dd/Build/Products/Debug/Nuke.framework/Versions/A/Modules/Nuke.swiftmodule/arm64-apple-macos.abi.json " + objects + "Nuke.abi.json"
+		infoPlist    = "ProcessInfoPlistFile " + resources + "Info.plist /dd/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/empty-Nuke.plist"
+		codeSign     = "CodeSign /dd/Build/Products/Debug/Nuke.framework/Versions/A"
+		bundle       = "PhaseScriptExecution Bundle /dd/Script-1.sh"
+		lint         = "PhaseScriptExecution Lint /dd/Script-2.sh"
+	)
+	manifest := buildplan.Manifest{Commands: map[string]buildplan.Command{
+		targetKey(2, "Nuke", requirements): {
+			Tool: "swift-driver-compilation-requirement", Description: requirements,
+			Outputs: []string{objects + "Nuke.abi.json", objects + "Nuke.swiftmodule", objects + "Nuke-Swift.h"},
+		},
+		targetKey(2, "Nuke", copyABI): {
+			Tool: "file-copy", Description: copyABI,
+			Inputs:  []string{objects + "Nuke.abi.json/"},
+			Outputs: []string{"/dd/Build/Products/Debug/Nuke.framework/Versions/A/Modules/Nuke.swiftmodule/arm64-apple-macos.abi.json"},
+		},
+		targetKey(0, "Nuke", infoPlist): {Tool: "info-plist-processor", Description: infoPlist, Outputs: []string{resources + "Info.plist"}},
+		targetKey(0, "Nuke", codeSign): {
+			Tool: "code-sign-task", Description: codeSign,
+			Inputs: []string{"/src/Nuke/ImageTask.swift/", resources + "Info.plist/"}, Outputs: []string{"/dd/Build/Products/Debug/Nuke.framework/Versions/A/_CodeSignature"},
+		},
+		targetKey(0, "Nuke", bundle): {Tool: "shell", Description: bundle, Inputs: []string{resources}, Args: []string{"/bin/sh", "-c", "/dd/Script-1.sh"}},
+		// Nuke.abi.json and Nuke-Swift.h are not under `Nuke/`.
+		targetKey(0, "Nuke", lint): {Tool: "shell", Description: lint, Inputs: []string{objects + "Nuke/"}, Args: []string{"/bin/sh", "-c", "/dd/Script-2.sh"}},
+	}}
+	report := buildanalyzer.Report{}
+
+	buildanalyzer.JoinManifest(&report, manifest)
+
+	assert.ElementsMatch(t, []buildanalyzer.Dependency{
+		{From: plannedKey(requirements, "Nuke"), To: plannedKey(copyABI, "Nuke")},
+		{From: plannedKey(infoPlist, "Nuke"), To: plannedKey(codeSign, "Nuke")},
+		{From: plannedKey(infoPlist, "Nuke"), To: plannedKey(bundle, "Nuke")},
+	}, report.Dependencies)
+}
+
 func TestJoinManifest_UnescapesBackslashSpace(t *testing.T) {
 	// SwiftDriver signatures carry `\ ` (backslash-space) in the activity log
 	// that the manifest description omits.
