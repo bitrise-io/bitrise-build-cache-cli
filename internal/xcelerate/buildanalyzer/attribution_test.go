@@ -123,6 +123,80 @@ func TestClassify_WalksThroughEveryKindOfChangedInput(t *testing.T) {
 	assert.Equal(t, []string{"Requirements"}, report.RootCauseKeys)
 }
 
+func TestClassify_WalksThroughACommandNoTaskRepresents(t *testing.T) {
+	snap := builddb.Snapshot{
+		Iteration: 2,
+		Rules:     rules(2, 2, "CA", "CGate", "CT", "N/src/a.swift", "N/obj/a.o", "N<gate>"),
+		Deps: map[string][]string{
+			"CA":        {"N/src/a.swift"},
+			"N/obj/a.o": {"CA"},
+			"CGate":     {"N/obj/a.o"},
+			"N<gate>":   {"CGate"},
+			"CT":        {"N<gate>"},
+		},
+	}
+	report := ranTasks("A", "T")
+
+	require.NoError(t, Classify(t.Context(), report, snap))
+
+	task := report.Tasks[1]
+	assert.False(t, task.RootCause)
+	assert.Equal(t, 2, task.UpstreamChangedCount, "the Gate counts too")
+	assert.Equal(t, []string{"A"}, task.ChangeCauseKeys)
+	assert.Equal(t, []string{"A"}, report.RootCauseKeys)
+}
+
+func TestClassify_NamesARootNoTaskRepresentsByItsManifestKey(t *testing.T) {
+	snap := builddb.Snapshot{
+		Iteration: 2,
+		Rules:     merge(rules(2, 2, "CGate", "CT", "N<gate>"), rules(1, 1, "N/unchanged")),
+		Deps: map[string][]string{
+			"CGate":   {"N/unchanged"},
+			"N<gate>": {"CGate"},
+			"CT":      {"N<gate>"},
+		},
+	}
+	report := ranTasks("T")
+
+	require.NoError(t, Classify(t.Context(), report, snap))
+
+	task := report.Tasks[0]
+	assert.False(t, task.RootCause)
+	assert.Equal(t, 1, task.UpstreamChangedCount)
+	assert.Equal(t, []string{"Gate"}, task.ChangeCauseKeys)
+	assert.Equal(t, []string{"Gate"}, report.RootCauseKeys)
+}
+
+func TestClassify_NamesTheRootsBeyondCommandsNoTaskRepresents(t *testing.T) {
+	// T <- {A, Gate1}; Gate1 <- {B, Gate2}; Gate2 reran with no changed input.
+	snap := builddb.Snapshot{
+		Iteration: 3,
+		Rules: merge(
+			rules(3, 3, "CA", "CB", "CGate1", "CGate2", "CT", "N/src/a", "N/src/b", "N/a.o", "N/b.o", "N<g1>", "N<g2>"),
+			rules(1, 1, "N/unchanged"),
+		),
+		Deps: map[string][]string{
+			"CA":     {"N/src/a"},
+			"CB":     {"N/src/b"},
+			"N/a.o":  {"CA"},
+			"N/b.o":  {"CB"},
+			"CGate2": {"N/unchanged"},
+			"N<g2>":  {"CGate2"},
+			"CGate1": {"N/b.o", "N<g2>"},
+			"N<g1>":  {"CGate1"},
+			"CT":     {"N/a.o", "N<g1>"},
+		},
+	}
+	report := ranTasks("A", "B", "T")
+
+	require.NoError(t, Classify(t.Context(), report, snap))
+
+	task := report.Tasks[2]
+	assert.Equal(t, 4, task.UpstreamChangedCount)
+	assert.Equal(t, []string{"A", "B", "Gate2"}, task.ChangeCauseKeys, "Gate1 is walked through, not named")
+	assert.Equal(t, []string{"A", "B", "Gate2"}, report.RootCauseKeys)
+}
+
 func TestClassify_CountsEachUpstreamCommandOnce(t *testing.T) {
 	snap := builddb.Snapshot{
 		Iteration: 3,
@@ -155,6 +229,21 @@ func TestClassify_AttributionEndsOnACycle(t *testing.T) {
 
 	assert.Equal(t, 1, report.Tasks[0].UpstreamChangedCount)
 	assert.Equal(t, []string{"B"}, report.Tasks[0].ChangeCauseKeys, "a task is not its own cause")
+}
+
+func TestClassify_ACycleNoTaskRepresentsStillNamesACause(t *testing.T) {
+	snap := builddb.Snapshot{
+		Iteration: 2,
+		Rules:     rules(2, 2, "CG1", "CG2", "CT", "N<g1>", "N<g2>"),
+		Deps:      map[string][]string{"N<g1>": {"CG1"}, "N<g2>": {"CG2"}, "CG1": {"N<g2>"}, "CG2": {"N<g1>"}, "CT": {"N<g1>"}},
+	}
+	report := ranTasks("T")
+
+	require.NoError(t, Classify(t.Context(), report, snap))
+
+	assert.Equal(t, 2, report.Tasks[0].UpstreamChangedCount)
+	assert.Equal(t, []string{"G1"}, report.Tasks[0].ChangeCauseKeys, "the nearest stands in, as nothing upstream is a root")
+	assert.Empty(t, report.RootCauseKeys)
 }
 
 func TestClassify_AttributesNothingOnABuildDBsFirstBuild(t *testing.T) {

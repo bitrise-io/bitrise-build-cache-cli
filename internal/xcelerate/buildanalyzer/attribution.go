@@ -1,6 +1,7 @@
 package buildanalyzer
 
 import (
+	"maps"
 	"sort"
 
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/buildanalyzer/builddb"
@@ -25,17 +26,25 @@ type causeIndex struct {
 	nearest  [][]int32
 	ready    []bool
 
-	// Separate marks: the upstream walk resolves nearest while it runs.
+	// Separate marks: the upstream and naming walks resolve nearest while they run.
 	mark, nearMark []uint32
 	gen, nearGen   uint32
 	stack, near    []int32
 
 	// byRule is per rule key: a swift driver's rule backs every one of its sub-events.
 	byRule map[string]attribution
+	// unrepresentedRoots are the manifest keys of the named roots no task represents.
+	unrepresentedRoots map[string]struct{}
 }
 
 func newCauseIndex(snap builddb.Snapshot, taskKeys map[string]string) *causeIndex {
-	return &causeIndex{snap: snap, taskKeys: taskKeys, ids: make(map[string]int32, len(snap.Deps)), byRule: map[string]attribution{}}
+	return &causeIndex{
+		snap:               snap,
+		taskKeys:           taskKeys,
+		ids:                make(map[string]int32, len(snap.Deps)),
+		byRule:             map[string]attribution{},
+		unrepresentedRoots: map[string]struct{}{},
+	}
 }
 
 func (x *causeIndex) attribute(ruleKey string) attribution {
@@ -132,21 +141,30 @@ func (x *causeIndex) upstreamCount(start int32) int {
 	return count
 }
 
+// causeKeys names id's causes: a Task.Key for a Command a task represents, else its manifest key.
 func (x *causeIndex) causeKeys(id int32) ([]string, bool) {
-	nearest := x.nearestCauses(id)
-	manifestKeys := make([]string, len(nearest))
-	for i, dep := range nearest {
-		manifestKeys[i] = builddb.ManifestKey(x.keys[dep])
+	// A report not joined in this process can't tell represented Commands apart.
+	if x.taskKeys == nil {
+		return nil, false
 	}
 
-	return taskKeyList(manifestKeys, x.taskKeys)
-}
+	named := x.namedCauses(id)
+	if len(named) == 0 {
+		return nil, false
+	}
 
-func taskKeyList(manifestKeys []string, taskKeys map[string]string) ([]string, bool) {
-	var keys []string
-	for _, manifestKey := range manifestKeys {
-		if key, ok := taskKeys[manifestKey]; ok {
+	keys := make([]string, 0, len(named))
+	for _, dep := range named {
+		manifestKey := builddb.ManifestKey(x.keys[dep])
+		if key, ok := x.taskKeys[manifestKey]; ok {
 			keys = append(keys, key)
+
+			continue
+		}
+
+		keys = append(keys, manifestKey)
+		if len(x.nearestCauses(dep)) == 0 {
+			x.unrepresentedRoots[manifestKey] = struct{}{}
 		}
 	}
 
@@ -158,12 +176,63 @@ func taskKeyList(manifestKeys []string, taskKeys map[string]string) ([]string, b
 	return keys[:keyListLimit], true
 }
 
-func rootCauseKeys(tasks []Task, taskKeys map[string]string) []string {
+// namedCauses is start's nearest changed Commands, each one no task represents replaced by the
+// nearest beyond it, down to one with no changed Command upstream.
+func (x *causeIndex) namedCauses(start int32) []int32 {
+	x.gen++
+	x.mark[start] = x.gen
+	x.stack = x.stack[:0]
+
+	nearest := x.nearestCauses(start)
+	for _, dep := range nearest {
+		x.mark[dep] = x.gen
+		x.stack = append(x.stack, dep)
+	}
+
+	var named []int32
+	for len(x.stack) > 0 {
+		current := x.stack[len(x.stack)-1]
+		x.stack = x.stack[:len(x.stack)-1]
+
+		if _, ok := x.taskKeys[builddb.ManifestKey(x.keys[current])]; ok {
+			named = append(named, current)
+
+			continue
+		}
+
+		upstream := x.nearestCauses(current)
+		if len(upstream) == 0 {
+			named = append(named, current)
+
+			continue
+		}
+
+		for _, dep := range upstream {
+			if x.mark[dep] != x.gen {
+				x.mark[dep] = x.gen
+				x.stack = append(x.stack, dep)
+			}
+		}
+	}
+
+	// Only a cycle of unrepresented Commands names none; the nearest stand in then.
+	if len(named) == 0 {
+		return nearest
+	}
+
+	return named
+}
+
+func rootCauseKeys(tasks []Task, taskKeys map[string]string, causes *causeIndex) []string {
 	seen := map[string]struct{}{}
 	for _, task := range tasks {
 		if key, ok := taskKeys[task.ManifestKey]; ok && task.RootCause {
 			seen[key] = struct{}{}
 		}
+	}
+
+	if causes != nil {
+		maps.Copy(seen, causes.unrepresentedRoots)
 	}
 
 	if len(seen) == 0 {

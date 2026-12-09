@@ -206,16 +206,20 @@ func TestJoinClassify_NamesCausesByTheirTaskKeys(t *testing.T) {
 	require.NoError(t, buildanalyzer.Classify(t.Context(), &report, snap))
 
 	linkTask, signTask := report.Tasks[2], report.Tasks[3]
-	assert.Equal(t, []string{simulator, macos}, linkTask.ChangeCauseKeys, "rows of one signature take their manifest keys")
-	assert.Equal(t, 3, linkTask.UpstreamChangedCount, "the Gate is counted though no task represents it")
+	assert.Equal(t, []string{gate, simulator, macos}, linkTask.ChangeCauseKeys, "rows of one signature take their manifest keys, as does the Gate no task represents")
+	assert.Equal(t, 3, linkTask.UpstreamChangedCount)
 	assert.Equal(t, []string{logKey(ld, "App")}, signTask.ChangeCauseKeys)
-	assert.Equal(t, []string{simulator, macos}, report.RootCauseKeys)
+	assert.Equal(t, []string{gate, simulator, macos}, report.RootCauseKeys)
 
 	tasksByKey := map[string]int{}
 	for _, task := range report.Tasks {
 		tasksByKey[task.Key]++
 	}
 	for _, key := range slices.Concat(linkTask.ChangeCauseKeys, signTask.ChangeCauseKeys, report.RootCauseKeys) {
-		assert.Equal(t, 1, tasksByKey[key], "%q names one task", key)
+		want := 1
+		if key == gate {
+			want = 0
+		}
+		assert.Equal(t, want, tasksByKey[key], "%q names one task, the Gate none", key)
 	}
 }

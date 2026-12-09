@@ -137,6 +137,45 @@ func TestClassify_UpstreamChangedCountMatchesAPlainWalk(t *testing.T) {
 	assert.Less(t, roots, attributed-100)
 }
 
+func TestClassify_ANonZeroUpstreamCountAlwaysNamesACause(t *testing.T) {
+	built, snap := layeredBuild(12, 30, 3)
+	first := builddb.CommandKey("P0:target-T0:Compile 0")
+	snap.Deps[first] = append(snap.Deps[first], "N/out/11/0.o", "N/out/11/1.o", "N/out/11/3.o")
+	// Every third Command has no task, as a Gate.
+	report := Report{taskKeys: map[string]string{}}
+	unrepresented := map[string]bool{}
+	for i, task := range built.Tasks {
+		if i%3 == 0 {
+			unrepresented[task.ManifestKey] = true
+
+			continue
+		}
+		report.Tasks = append(report.Tasks, task)
+		report.taskKeys[task.ManifestKey] = task.Key
+	}
+
+	require.NoError(t, Classify(t.Context(), &report, snap))
+
+	namedUnrepresented := 0
+	for _, task := range report.Tasks {
+		if task.UpstreamChangedCount == 0 {
+			continue
+		}
+
+		assert.NotEmpty(t, task.ChangeCauseKeys, task.Key)
+		for _, key := range task.ChangeCauseKeys {
+			if !unrepresented[key] {
+				continue
+			}
+
+			namedUnrepresented++
+			assert.Empty(t, changedUpstream(snap, builddb.CommandKey(key)), "%q is named only as a root", key)
+			assert.Contains(t, report.RootCauseKeys, key)
+		}
+	}
+	assert.Positive(t, namedUnrepresented, "the fixture names roots no task represents")
+}
+
 func TestClassify_StopsOnCancelledContext(t *testing.T) {
 	report, snap := ranBuild(30)
 	ctx, cancel := context.WithCancel(t.Context())
