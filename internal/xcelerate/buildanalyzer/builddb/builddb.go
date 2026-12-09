@@ -2,6 +2,7 @@
 package builddb
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/binary"
@@ -55,6 +56,62 @@ type Snapshot struct {
 	Iteration int64
 	// ClientVersion is llbuild's key and value encoding version; unchecked, as no bump re-encoded `C` command keys.
 	ClientVersion int64
+
+	// prior is the rules of the build.db the build started from.
+	prior map[string]RuleResult
+}
+
+// ErrPriorNotPreceding is wrapped, with the precedes() check the prior failed, by WithPrior's error.
+var ErrPriorNotPreceding = errors.New("prior build.db is not the state the build started from")
+
+// WithPrior returns s with prior attached, for Classify to diff against. When prior is not the
+// build.db s's build started from, it returns s without a prior and ErrPriorNotPreceding.
+func (s Snapshot) WithPrior(prior Snapshot) (Snapshot, error) {
+	s.prior = nil
+	if err := precedes(prior, s); err != nil {
+		return s, fmt.Errorf("%w: %w", ErrPriorNotPreceding, err)
+	}
+
+	s.prior = prior.Rules
+
+	return s, nil
+}
+
+// Prior is the rules of the prior WithPrior attached, nil when none is.
+func (s Snapshot) Prior() map[string]RuleResult {
+	return s.prior
+}
+
+// precedes returns the check prior fails, if any; the row check catches a sibling build.db only through rows this build kept, so it needs one.
+func precedes(prior, current Snapshot) error {
+	if prior.Iteration != current.Iteration-1 {
+		return fmt.Errorf("prior iteration %d is not the one before build iteration %d", prior.Iteration, current.Iteration)
+	}
+
+	kept, differ := 0, 0
+	for key, rule := range current.Rules {
+		if rule.Iteration == current.Iteration {
+			continue
+		}
+
+		kept++
+		before, ok := prior.Rules[key]
+		if !ok || before.Iteration != rule.Iteration || before.ComputedAt != rule.ComputedAt ||
+			!bytes.Equal(before.Signature, rule.Signature) || !bytes.Equal(before.Value, rule.Value) {
+			differ++
+		}
+	}
+
+	switch {
+	case kept == 0:
+		return errors.New("no kept rows to compare")
+	case differ == 0:
+		return nil
+	case differ == 1:
+		return errors.New("1 kept row differs from the prior's")
+	default:
+		return fmt.Errorf("%d kept rows differ from the prior's", differ)
+	}
 }
 
 // commandKind is the one-byte tag a Command rule's key starts with.
