@@ -182,7 +182,8 @@ func pickCommand(cands []commandEntry, target string, match targetMatch, taken m
 
 // matchSwiftDriver attributes the swift-driver sub-event row tasks[i] to its
 // target's driver for its arch: `SwiftDriver Compilation Requirements` for the
-// emit-module job's rows, `SwiftDriver Compilation` for the rest.
+// emit-module job's rows, `SwiftDriver Compilation` for the rest, the driver's
+// planning row included.
 func matchSwiftDriver(tasks []Task, i int, swiftDrivers swiftDriverIndex) (commandEntry, bool) {
 	action, driver, rest := splitSwiftSubEvent(tasks[i].Key)
 
@@ -215,6 +216,9 @@ const (
 	swiftCompileAction      = "SwiftCompile"
 	swiftEmitModuleAction   = "SwiftEmitModule"
 	swiftJobDiscoveryAction = "SwiftDriverJobDiscovery"
+	// swiftPlanningAction starts `SwiftDriver <target> <variant> <arch> <compiler>`,
+	// unescaped, unlike the driver's own `SwiftDriver\ Compilation` row.
+	swiftPlanningAction = "SwiftDriver"
 )
 
 const swiftRequirementsDriverTool = "swift-driver-compilation-requirement"
@@ -519,12 +523,23 @@ func splitSwiftSubEvent(taskKey string) (string, swiftDriver, string) {
 	action, rest, _ := strings.Cut(stripInTargetSuffix(taskKey), " ")
 
 	switch action {
-	case swiftCompileAction, swiftEmitModuleAction, swiftJobDiscoveryAction:
-		if target := extractTarget(taskKey); target != "" {
-			rest = normalizeMatchKey(rest)
-
-			return action, swiftDriver{target: target, variantArch: swiftVariantArch(rest), project: extractProject(taskKey)}, rest
+	case swiftCompileAction, swiftEmitModuleAction, swiftJobDiscoveryAction, swiftPlanningAction:
+		target := extractTarget(taskKey)
+		if target == "" {
+			break
 		}
+
+		rest = normalizeMatchKey(rest)
+		variantArch := rest
+
+		if action == swiftPlanningAction {
+			var ok bool
+			if variantArch, ok = strings.CutPrefix(rest, target+" "); !ok {
+				break
+			}
+		}
+
+		return action, swiftDriver{target: target, variantArch: swiftVariantArch(variantArch), project: extractProject(taskKey)}, rest
 	}
 
 	return "", swiftDriver{}, ""
