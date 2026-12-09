@@ -226,6 +226,102 @@ Both outputs come from the same internal `Report` struct — adding
 another sink (NDJSON, protobuf for a BE push) is a renderer swap, not
 a re-parse.
 
+## Data model
+
+A `Report` is one build: `build` (a `BuildMeta`) describes the log's
+primary build section, and `tasks` holds one `Task` per command the log
+ran, in log order. A Task's `key` is its identity within the Report.
+Each stage fills its own fields; the tables say which stage sets each.
+
+### Report
+
+| Field | Set by | Meaning |
+|---|---|---|
+| `build` | log read (S2) | The log's primary build, a `BuildMeta`. |
+| `tasks` | log read (S2) | One `Task` per command section in the log, in log order. |
+
+### BuildMeta
+
+| Field | Set by | Meaning |
+|---|---|---|
+| `title` | log read (S2) | Title of the log's longest build section, e.g. `Build CasProbe`. |
+| `startedAt`, `finishedAt` | log read (S2) | That section's start and stop, UTC. |
+| `duration` | log read (S2) | `finishedAt` − `startedAt`, in nanoseconds. |
+| `buildDescriptionHash` | log read (S2) | The last plan a `CreateBuildDescription` section names inside the build's window: `XCBuildData/<hash>.xcbuilddata`. Absent when none does. |
+
+### Task
+
+| Field | Set by | Meaning |
+|---|---|---|
+| `key` | log read (S2) | The section signature. |
+| `target` | log read (S2) | The name in the signature's `in target 'X'` clause; absent when there is none. |
+| `tool` | log read (S2) | The signature's first word (`Ld`, `SwiftCompile`, …). |
+| `startedAt` | log read (S2) | When the section started, UTC. |
+| `duration` | log read (S2) | How long it ran, in nanoseconds. |
+| `ran` | log read (S2) | True: the log has a section for the task. |
+
+### Example
+
+`ReadReport` on the CasProbe sample log
+(`internal/xcactivitylog/testdata/sample.xcactivitylog`), three of its 340
+tasks:
+
+```jsonc
+{
+  "build": {
+    "title": "Build CasProbe",
+    "startedAt": "2026-10-01T07:52:34.738515973Z",
+    "finishedAt": "2026-10-01T07:52:40.401641011Z",
+    "duration": 5663125038,
+    "buildDescriptionHash": "edd98fcade2eb33aa542593a7cd8b696"
+  },
+  "tasks": [
+    {
+      "key": "CreateBuildDescription",
+      "tool": "CreateBuildDescription",
+      "startedAt": "2026-10-01T07:52:34.920847058Z",
+      "duration": 87491989,
+      "ran": true
+    },
+    {
+      "key": "SwiftCompile normal arm64 /tmp/cas-probe/Source/App.swift (in target 'CasProbe' from project 'CasProbe')",
+      "target": "CasProbe",
+      "tool": "SwiftCompile",
+      "startedAt": "2026-10-01T07:52:40.13738501Z",
+      "duration": 221967,
+      "ran": true
+    },
+    {
+      "key": "Ld /Users/<user>/Library/Developer/Xcode/DerivedData/CasProbe-<hash>/Build/Products/Debug-iphonesimulator/CasProbe.app/CasProbe normal (in target 'CasProbe' from project 'CasProbe')",
+      "target": "CasProbe",
+      "tool": "Ld",
+      "startedAt": "2026-10-01T07:52:40.311517953Z",
+      "duration": 21604061,
+      "ran": true
+    }
+  ]
+}
+```
+
+### Source records
+
+What each reader returns, and the Report fields it feeds.
+
+| Reader | Record | Feeds |
+|---|---|---|
+| `activitylog` | `Build` | `build`: `DescriptionHash` → `buildDescriptionHash`, the other fields by name. |
+| `activitylog` | `Command` | One `Task`: `Signature` → `key`, with `target` and `tool` read off it; `StartedAt` → `startedAt`; `Duration` → `duration`; `ran` is true. |
+
+The `Command` behind the `Ld` task above:
+
+```go
+activitylog.Command{
+	Signature: "Ld /Users/<user>/Library/Developer/Xcode/DerivedData/CasProbe-<hash>/Build/Products/Debug-iphonesimulator/CasProbe.app/CasProbe normal (in target 'CasProbe' from project 'CasProbe')",
+	StartedAt: time.Date(2026, 10, 1, 7, 52, 40, 311517953, time.UTC),
+	Duration:  21604061 * time.Nanosecond,
+}
+```
+
 ## Execution reasons — how we classify
 
 v2 classifies with a single snapshot — the current build's `build.db`. B.2
