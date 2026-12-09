@@ -13,8 +13,8 @@ import (
 type ExecutionReason string
 
 const (
-	// ReasonCold — the task's command has no build.db row: llbuild never finished it since build.db was created.
-	ReasonCold ExecutionReason = "cold"
+	// ReasonNeverBuilt — the task's command has no build.db row: llbuild never finished it in this DerivedData.
+	ReasonNeverBuilt ExecutionReason = "never-built"
 	// ReasonRanThisBuild — the task's rule row carries the current build's iteration AND the activity log
 	// confirmed the command executed.
 	ReasonRanThisBuild ExecutionReason = "ran-this-build"
@@ -53,7 +53,7 @@ func Classify(ctx context.Context, report *Report, snap builddb.Snapshot) error 
 
 		rule, found := lookupRule(snap.Rules, task)
 		if !found {
-			task.ExecutionReason = ReasonCold
+			task.ExecutionReason = ReasonNeverBuilt
 
 			continue
 		}

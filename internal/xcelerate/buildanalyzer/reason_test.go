@@ -3,6 +3,7 @@
 package buildanalyzer
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -63,7 +64,7 @@ func TestClassify_FourBuckets(t *testing.T) {
 
 	require.Equal(t, ReasonUnclassified, report.Tasks[2].ExecutionReason)
 
-	require.Equal(t, ReasonCold, report.Tasks[3].ExecutionReason)
+	require.Equal(t, ReasonNeverBuilt, report.Tasks[3].ExecutionReason)
 	require.Equal(t, int64(0), report.Tasks[3].Iteration)
 	require.Empty(t, report.Tasks[3].Signature)
 
@@ -94,7 +95,7 @@ func TestClassify_RowsUnderIterationZeroAreUnclassified(t *testing.T) {
 
 	assert.Equal(t, ReasonUnclassified, report.Tasks[0].ExecutionReason)
 	assert.Equal(t, ReasonUnclassified, report.Tasks[1].ExecutionReason)
-	assert.Equal(t, ReasonCold, report.Tasks[2].ExecutionReason)
+	assert.Equal(t, ReasonNeverBuilt, report.Tasks[2].ExecutionReason)
 }
 
 func TestClassify_OnlyTheCommandRuleMatches(t *testing.T) {
@@ -120,7 +121,7 @@ func TestClassify_OnlyTheCommandRuleMatches(t *testing.T) {
 
 	assert.Equal(t, ReasonRanThisBuild, report.Tasks[0].ExecutionReason)
 	assert.Equal(t, "ff", report.Tasks[0].Signature)
-	assert.Equal(t, ReasonCold, report.Tasks[1].ExecutionReason, "an unprefixed key is not a command rule")
+	assert.Equal(t, ReasonNeverBuilt, report.Tasks[1].ExecutionReason, "an unprefixed key is not a command rule")
 	assert.Empty(t, report.Tasks[2].ExecutionReason, "no ManifestKey, no llbuild command to classify")
 	assert.Zero(t, report.Tasks[2].Iteration)
 	assert.Empty(t, report.Tasks[2].Signature)
@@ -155,7 +156,17 @@ func TestClassify_RerunReplacesEarlierResults(t *testing.T) {
 
 	require.NoError(t, Classify(t.Context(), report, builddb.Snapshot{Iteration: 3}))
 
-	assert.Equal(t, ReasonCold, report.Tasks[0].ExecutionReason)
+	assert.Equal(t, ReasonNeverBuilt, report.Tasks[0].ExecutionReason)
 	assert.Zero(t, report.Tasks[0].Iteration)
 	assert.Empty(t, report.Tasks[0].Signature)
+}
+
+func TestClassify_ATaskWithNoRuleIsNeverBuiltOnTheWire(t *testing.T) {
+	report := &Report{Tasks: []Task{{Key: "Ld X", ManifestKey: "P0:::Ld X", Ran: true}}}
+
+	require.NoError(t, Classify(t.Context(), report, builddb.Snapshot{Iteration: 3}))
+
+	out, err := json.Marshal(report.Tasks[0])
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"key":"Ld X","ran":true,"manifestKey":"P0:::Ld X","executionReason":"never-built"}`, string(out))
 }

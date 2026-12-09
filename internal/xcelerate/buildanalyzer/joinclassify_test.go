@@ -52,7 +52,7 @@ func TestJoinClassify_EndToEnd(t *testing.T) {
 	assert.Equal(t, map[string]buildanalyzer.ExecutionReason{
 		ldKey:        buildanalyzer.ReasonRanThisBuild,
 		compileKey:   buildanalyzer.ReasonSkippedUpToDate,
-		pngKey:       buildanalyzer.ReasonCold,
+		pngKey:       buildanalyzer.ReasonNeverBuilt,
 		cachingQuery: "",
 	}, reasons)
 }
