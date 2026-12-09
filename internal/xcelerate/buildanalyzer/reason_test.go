@@ -3,7 +3,9 @@
 package buildanalyzer
 
 import (
+	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -218,4 +220,116 @@ func TestClassify_ATaskWithNoRuleIsNeverBuiltOnTheWire(t *testing.T) {
 	out, err := json.Marshal(report.Tasks[0])
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"key":"Ld X","ran":true,"manifestKey":"P0:::Ld X","executionReason":"never-built"}`, string(out))
+}
+
+// Values from a Nuke build.db that continued after a Swift error: the arm64 Ld llbuild skipped, its
+// swift driver, cancelled as a compile job failed, and the Ld's successful run once the error was fixed.
+const (
+	skippedLdValue    = "0c"
+	failedDriverValue = "0d"
+	successfulLdValue = "0a0300000000000000000000000000000000000000ed81000000000000e85d4400000000003da6166b00000000cc59cf2d000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000a4810000000000006c670300000000003da6166b0000000042f7792d000000000000000000000000000000000000000000000000000000000000000000000000"
+)
+
+// skippedVariantValue is the value of each Kickstarter `CompileAssetCatalogVariant unthinned` row.
+const skippedVariantValue = "0e"
+
+func decodeValue(t *testing.T, s string) []byte {
+	t.Helper()
+
+	b, err := hex.DecodeString(s)
+	require.NoError(t, err)
+
+	return b
+}
+
+// linkAfterDriver is a failed-build snapshot; its prior has no row for Ld.
+func linkAfterDriver(t *testing.T, ldValue string) (builddb.Snapshot, builddb.Snapshot) {
+	t.Helper()
+
+	value := func(s string) []byte { return decodeValue(t, s) }
+	current := builddb.Snapshot{
+		Iteration: 2,
+		Rules: map[string]builddb.RuleResult{
+			"CDriver":   {Key: "CDriver", Iteration: 2, ComputedAt: 2, Value: value(failedDriverValue)},
+			"N/obj/a.o": {Key: "N/obj/a.o", Iteration: 2, ComputedAt: 2},
+			"CLd":       {Key: "CLd", Iteration: 2, ComputedAt: 2, Value: value(ldValue)},
+			"CKept":     {Key: "CKept", Iteration: 1, ComputedAt: 1},
+		},
+		Deps: map[string][]string{"N/obj/a.o": {"CDriver"}, "CLd": {"N/obj/a.o"}},
+	}
+	prior := builddb.Snapshot{Iteration: 1, Rules: rules(1, 1, "CDriver", "N/obj/a.o", "CKept")}
+
+	return current, prior
+}
+
+func TestClassify_ACommandSkippedForAFailedInputDidNotRun(t *testing.T) {
+	current, prior := linkAfterDriver(t, skippedLdValue)
+
+	for name, snap := range map[string]builddb.Snapshot{"no prior": current, "new since the prior": withPrior(t, current, prior)} {
+		// A command skipped for a missing input is logged, with that error.
+		for _, logged := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, logged %v", name, logged), func(t *testing.T) {
+				report := ranTasks("Driver", "Ld")
+				report.Tasks[1].Ran = logged
+
+				require.NoError(t, Classify(t.Context(), report, snap))
+
+				driver, ld := report.Tasks[0], report.Tasks[1]
+				assert.Equal(t, ReasonRanThisBuild, driver.ExecutionReason, "the driver ran and failed")
+				assert.True(t, driver.ValueChanged)
+				assert.Equal(t, ReasonSkippedFailedInput, ld.ExecutionReason)
+				assert.False(t, ld.ValueChanged, "the value only records the skip")
+				assert.False(t, ld.RootCause)
+				assert.Zero(t, ld.UpstreamChangedCount)
+				assert.Empty(t, ld.ChangeCauseKeys)
+				assert.Equal(t, []string{"Driver"}, report.RootCauseKeys)
+			})
+		}
+	}
+}
+
+func TestClassify_ASuccessfulCommandAfterAFailedOneRan(t *testing.T) {
+	current, _ := linkAfterDriver(t, successfulLdValue)
+	report := ranTasks("Driver", "Ld")
+	report.Tasks[1].Ran = false
+
+	require.NoError(t, Classify(t.Context(), report, current))
+
+	ld := report.Tasks[1]
+	assert.Equal(t, ReasonRanUnlogged, ld.ExecutionReason)
+	assert.True(t, ld.ValueChanged)
+	assert.Equal(t, []string{"Driver"}, ld.ChangeCauseKeys)
+}
+
+func TestClassify_ACommandSwiftBuildDidNotStartDidNotRun(t *testing.T) {
+	current := builddb.Snapshot{
+		Iteration: 2,
+		Rules: map[string]builddb.RuleResult{
+			"CPhase":   {Key: "CPhase", Iteration: 2, ComputedAt: 2},
+			"N<entry>": {Key: "N<entry>", Iteration: 2, ComputedAt: 2},
+			"CVariant": {Key: "CVariant", Iteration: 2, ComputedAt: 2, Value: decodeValue(t, skippedVariantValue)},
+			"CKept":    {Key: "CKept", Iteration: 1, ComputedAt: 1},
+		},
+		Deps: map[string][]string{"N<entry>": {"CPhase"}, "CVariant": {"N<entry>"}},
+	}
+	prior := builddb.Snapshot{Iteration: 1, Rules: rules(1, 1, "CPhase", "N<entry>", "CKept")}
+
+	for name, snap := range map[string]builddb.Snapshot{"no prior": current, "new since the prior": withPrior(t, current, prior)} {
+		for _, logged := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, logged %v", name, logged), func(t *testing.T) {
+				report := ranTasks("Phase", "Variant")
+				report.Tasks[1].Ran = logged
+
+				require.NoError(t, Classify(t.Context(), report, snap))
+
+				variant := report.Tasks[1]
+				assert.Equal(t, ReasonSkippedNotStarted, variant.ExecutionReason)
+				assert.False(t, variant.ValueChanged, "the value only records the skip")
+				assert.False(t, variant.RootCause)
+				assert.Zero(t, variant.UpstreamChangedCount)
+				assert.Empty(t, variant.ChangeCauseKeys)
+				assert.Equal(t, []string{"Phase"}, report.RootCauseKeys)
+			})
+		}
+	}
 }
