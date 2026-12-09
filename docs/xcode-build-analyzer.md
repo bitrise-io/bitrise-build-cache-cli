@@ -459,8 +459,15 @@ Command Values get the byte-level diff only.
   so they carry no `planned`, inputs, outputs or execution reason.
 - **Swift sub-events of one target built for two SDKs on one arch.** A
   `SwiftCompile` / `SwiftEmitModule` / `SwiftDriverJobDiscovery` row names
-  its target and arch but not its SDK, so the join can't tell which SDK's
-  driver it belongs to and attaches it to the lowest manifest key's.
+  its target, project and arch but not its SDK. Among several drivers that
+  fit, the join takes the one whose intermediates dir
+  (`<Project>.build/<config>/<target dir>/Objects-<variant>/<arch>/`) names
+  the row's project, and none when that leaves more than one, e.g. a
+  package library both a macro and an iOS app use, built for macOS and the
+  simulator under one project. A driver no row joins is planned-only
+  (`ran-unlogged` from S4 when it ran). The drivers' own `SwiftDriver
+  Compilation` rows share one signature, so they join the SDKs' commands in
+  manifest-key order and may swap their times.
 - **Whole-module builds attach compile rows to the wrong driver.** Their one
   compile job emits the module and `SwiftDriver Compilation Requirements`
   declares its `.o`, but the join attaches every compile row to
@@ -469,8 +476,9 @@ Command Values get the byte-level diff only.
   default, as is the Release config of a project made from Xcode's
   templates.
 - **Same-named targets of two projects can join each other's commands**
-  when their descriptions carry no path: the join reads no `from project`
-  clause, and a manifest key carries the target's guid, not its project.
+  when their descriptions carry no path: the join reads the `from project`
+  clause only to tell swift drivers apart, and a manifest key carries the
+  target's guid, not its project.
 - **Head-of-chain rules excluded from `RootCauseKeys` (S5).** `ClangStatCache`
   (header stat cache, refreshed every build), llbuild's
   `stale-file-removal` and `build-headers-stale-file-removal` fire on every
@@ -493,7 +501,7 @@ Command Values get the byte-level diff only.
 | Slice | Adds |
 |---|---|
 | S2 | xcactivitylog → flat list of tasks with duration. No manifest, no build.db. |
-| S3 | manifest join: `Planned`, Inputs / Outputs / Args and `Priority` / `ManifestKey` from the Command a row's description and target match (`\X` escapes and whitespace runs normalized); swift sub-events attributed to their target's driver for their arch, `SwiftDriver Compilation Requirements` for the emit-module job's rows and `SwiftDriver Compilation` for the rest, each driver's file lists on one row; planned-only tasks; Dependency edges between Task.Keys. |
+| S3 | manifest join: `Planned`, Inputs / Outputs / Args and `Priority` / `ManifestKey` from the Command a row's description and target match (`\X` escapes and whitespace runs normalized); swift sub-events attributed to their target's driver for their arch, `SwiftDriver Compilation Requirements` for the emit-module job's rows and `SwiftDriver Compilation` for the rest, told apart by project among same-arch drivers and left unmatched when that leaves several, each driver's file lists on one row; planned-only tasks; Dependency edges between Task.Keys. |
 | S4 | build.db read (`modernc.org/sqlite`, pure Go) → `Task.ExecutionReason` / `Task.Iteration` / `Task.Signature`; `Iteration` is `built_at`, an iteration counter, not a wall-clock timestamp. |
 | S5 | Upstream attribution over the `rule_results.dependencies` adjacency: `C -> N -> C` two-hop walks, `Task.UpstreamRanCount`, `Task.RootCause`, `Task.ChangeCauseKeys` (truncated at 10 + `…`), Report-level `RootCauseKeys`; head-of-chain filter, Gate walk-through, nearest-ran-ancestor fallthrough. |
 | S6 | Classification against the prior copy: `Task.SignatureChanged`, `PriorValueHex` / `CurrentValueHex`, byte-level diff and `FileInfo`, `new-task`, `Report.FileChanges`; `precedes()` drops a copy another build came between. |
