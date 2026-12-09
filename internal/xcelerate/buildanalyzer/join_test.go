@@ -352,6 +352,58 @@ func TestJoinManifest_TellsTheRequirementsDriverApartByItsToolLabel(t *testing.T
 	}
 }
 
+func TestJoinManifest_EmitModuleRowsFallBackToThePlainDriver(t *testing.T) {
+	const (
+		compilation  = "SwiftDriver Compilation App normal arm64 com.apple.xcode.tools.swift.compiler"
+		requirements = "SwiftDriver Compilation Requirements App normal arm64 com.apple.xcode.tools.swift.compiler"
+	)
+	plain := targetKey(0, "App", compilation)
+	rows := []string{
+		logKey(`SwiftEmitModule normal arm64 Emitting\ module\ for\ App`, "App"),
+		logKey(`SwiftCompile normal arm64`, "App"),
+		logKey(`SwiftDriverJobDiscovery normal arm64 Emitting module for App`, "App"),
+		logKey(`SwiftCompile normal arm64 /src/A.swift`, "App"),
+	}
+	requirementsDriver := func(project string) buildplan.Command {
+		return buildplan.Command{
+			Tool: "swift-driver-compilation-requirement", Description: requirements,
+			Outputs: []string{"/dd/Build/Intermediates.noindex/" + project + ".build/Debug/App.build/Objects-normal/arm64/App.swiftmodule"},
+		}
+	}
+
+	for name, tc := range map[string]struct {
+		commands map[string]buildplan.Command
+		want     []string
+	}{
+		"the plan has no Requirements driver": {
+			commands: map[string]buildplan.Command{plain: {Tool: "swift-driver-compilation", Description: compilation}},
+			want:     []string{plain, plain, plain, plain},
+		},
+		"the Requirements slot is ambiguous": {
+			commands: map[string]buildplan.Command{
+				plain: {Tool: "swift-driver-compilation", Description: compilation},
+				"P2:target-App-" + strings.Repeat("ab", 32) + "-SDKROOT:macosx27.2:SDK_VARIANT:macos:Debug:" + requirements: requirementsDriver("Other"),
+				"P2:target-App-" + strings.Repeat("cd", 32) + "-SDKROOT:macosx27.2:SDK_VARIANT:macos:Debug:" + requirements: requirementsDriver("Another"),
+			},
+			want: []string{"", "", "", plain},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			report := buildanalyzer.Report{}
+			for _, row := range rows {
+				report.Tasks = append(report.Tasks, buildanalyzer.Task{Key: row, Ran: true})
+			}
+
+			buildanalyzer.JoinManifest(&report, buildplan.Manifest{Commands: tc.commands})
+
+			for i, want := range tc.want {
+				assert.Equal(t, want, report.Tasks[i].ManifestKey, "row %d", i)
+			}
+			assert.Len(t, report.Tasks, len(rows)+len(tc.commands)-1, "only the plain driver is represented by a row")
+		})
+	}
+}
+
 func TestJoinManifest_AttachesSwiftSubEventsToTheirArchsDriver(t *testing.T) {
 	report := buildanalyzer.Report{
 		Tasks: []buildanalyzer.Task{
