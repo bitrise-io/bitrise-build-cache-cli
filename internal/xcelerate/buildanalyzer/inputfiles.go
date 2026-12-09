@@ -11,8 +11,12 @@ import (
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/paths"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/buildanalyzer/builddb"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/buildanalyzer/buildplan"
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/buildanalyzer/filehash"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/prefixmap"
 )
+
+//go:generate moq -stub -out inputfiles_mock_test.go . fileSystem
+//go:generate moq -stub -pkg buildanalyzer -out inputfiles_file_mock_test.go ./filehash File:fileMock
 
 // InputFile is a file the build's plan read, with llbuild's stat of it.
 type InputFile struct {
@@ -80,7 +84,15 @@ func ListInputFiles(ctx context.Context, report *Report, snap builddb.Snapshot, 
 
 // Private — input file listing
 
-const maxInputFiles = 20_000
+const (
+	maxInputFiles     = 20_000
+	defaultHashBudget = 5 * time.Second
+)
+
+// fileSystem is the host's files: the container's Package.resolved is stat-ed, and project files hashed.
+type fileSystem interface {
+	filehash.FileSystem
+}
 
 // fileClass orders the classes by the cap's priority.
 type fileClass int
@@ -250,9 +262,49 @@ func packageResolved(rows []inputRow, mapper prefixmap.Mapper, finishedAt time.T
 			Path:    path,
 			Size:    uint64(info.Size()), //nolint:gosec // checked non-negative
 			ModTime: info.ModTime().UTC(),
-			Mode:    modeRegular | uint64(info.Mode().Perm()),
+			Mode:    filehash.ModeRegular | uint64(info.Mode().Perm()),
 		},
 	}}
+}
+
+// hashProjectFiles sets the SHA256 of each project row it can, reporting whether the budget ran
+// out first; a ctx error is returned.
+func hashProjectFiles(ctx context.Context, rows []inputRow, opts InputFileOptions) (bool, error) {
+	var (
+		hashed []int
+		want   []filehash.Want
+	)
+
+	for i, row := range rows {
+		if row.class == classProject && !row.changedAfterBuild && filehash.Hashable(row.file.Mode, row.file.Size) {
+			hashed = append(hashed, i)
+			want = append(want, filehash.Want{Path: row.file.Path, Size: row.file.Size, ModTime: row.file.ModTime})
+		}
+	}
+
+	budget := opts.HashBudget
+	if budget <= 0 {
+		budget = defaultHashBudget
+	}
+
+	sums, incomplete, err := filehash.HashAll(ctx, opts.fileSystem(), want, time.Now().Add(budget))
+	if err != nil {
+		return false, fmt.Errorf("list input files: %w", err)
+	}
+
+	for j, i := range hashed {
+		rows[i].file.SHA256 = sums[j]
+	}
+
+	return incomplete, nil
+}
+
+func (o InputFileOptions) fileSystem() fileSystem {
+	if o.files == nil {
+		return filehash.OS{}
+	}
+
+	return o.files
 }
 
 func capInputRows(rows, kept []inputRow) ([]inputRow, bool) {

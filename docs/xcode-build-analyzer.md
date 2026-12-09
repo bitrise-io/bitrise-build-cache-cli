@@ -1018,17 +1018,17 @@ Each file takes the class of the narrowest root it is under:
 The build's Xcode version stands for the Xcode files. Toolchain files are
 left out with Xcode's; a change inside a toolchain is not seen.
 
-**Hashing.** `sha256` is the hex SHA-256 of a project regular file, read
-only while the file has llbuild's size and mtime, to the nanosecond: by
-`os.Stat` before the open, and on the open file before and after the read.
-The open does not block, so a FIFO moved to the path is never read. Empty
-means unknown: the file changed since the build read it, could not be
-read, is larger than 128 MB, or was not reached in the budget; the
-`Package.resolved` row has none either when its mtime is after the build's
-`finishedAt` or the build has no `finishedAt`. Up to
-min(8, `GOMAXPROCS`) files hash at once, within `HashBudget` (5 s by
-default); past it the remaining rows stay, unhashed, and
-`inputFileHashesIncomplete` is set. A ctx cancel returns its error and
+**Hashing.** `sha256` is the hex SHA-256 of a project regular file
+(`filehash.Hashable`), read by `filehash.HashAll` only while the file has
+llbuild's size and mtime, to the nanosecond: by `os.Stat` before the open,
+and on the open file before and after the read. The open does not block,
+so a FIFO moved to the path is never read. Empty means unknown: the file
+changed since the build read it, could not be read, is larger than 128 MB,
+or was not reached in the budget; the `Package.resolved` row has none
+either when its mtime is after the build's `finishedAt` or the build has
+no `finishedAt`. Up to min(8, `GOMAXPROCS`) files hash at once, within
+`HashBudget` (5 s by default); past it the remaining rows stay, unhashed,
+and `inputFileHashesIncomplete` is set. A ctx cancel returns its error and
 leaves the report as it was.
 
 **Cap.** Past 20,000 rows, before hashing, the table keeps the
@@ -1255,7 +1255,7 @@ key names one task.
 | S4 | build.db read (`builddb.Read`, `modernc.org/sqlite`, pure Go) → `Task.ExecutionReason` / `Task.Iteration` / `Task.Signature`; `Iteration` is `built_at`, an iteration counter, not a wall-clock timestamp. |
 | S5 | Upstream attribution over the `rule_results.dependencies` adjacency: from each task whose rule ran this build, through the inputs whose value changed this build (`computed_at` == `info.iteration`) to the nearest changed Commands: `Task.ChangeCauseKeys` (Task.Keys, or the manifest key of a Command no task represents, at most 10) and `ChangeCauseKeysTruncated`, `Task.UpstreamChangedCount`, `Task.RootCause`, `Report.RootCauseKeys`; none on a build.db's first build. |
 | S6 | `Task.ValueChanged` from `computed_at` == `info.iteration`, none on a build.db's first build; `skipped-failed-input` and `skipped-not-started` from the value's kind (`builddb.IsPropagatedFailure`, `builddb.IsSkippedCommand`), with no `ValueChanged`, root cause or attribution of their own. Against the prior build.db, attached by `builddb.Snapshot.WithPrior` behind `precedes()` (`builddb.ErrNotPreceding`, naming the failed check): `PriorValueHash` / `CurrentValueHash`, `Task.SignatureChanged` / `PriorSignature`, `new-task`, and a rule new since the prior as a root cause with no causes. |
-| S6b | `Report.InputFiles` from build.db: the plan's Commands' input file nodes, directory trees expanded through their `S` and `D` rules, Xcode and toolchain files left out, and the container's `Package.resolved`, which no Command reads, capped at 20,000 by class; project regular files hashed while their stat matches llbuild's, within `HashBudget`; `InputFilesTruncated`, `InputFileHashesIncomplete`. `PlanRoots`, and `Report.NormalizePaths` over every path in the report, one key space kept, through the new `prefixmap` package the wrapper's prefix maps also use. |
+| S6b | `Report.InputFiles` from build.db: the plan's Commands' input file nodes, directory trees expanded through their `S` and `D` rules, Xcode and toolchain files left out, and the container's `Package.resolved`, which no Command reads, capped at 20,000 by class; project regular files hashed (`filehash.HashAll`) while their stat matches llbuild's, within `HashBudget`; `InputFilesTruncated`, `InputFileHashesIncomplete`. `PlanRoots`, and `Report.NormalizePaths` over every path in the report, one key space kept, through the new `prefixmap` package the wrapper's prefix maps also use. |
 | S7 | `Run`, one entry point: partial reports, `build.derivedDataPath`, the prior status, the build.db stage's budget. |
 | S8 | Pre-build capture: clone (copy fallback up to a cap) bracketed by `whileUnchanged`; the copy kept between builds, one per DerivedData; dead-owner and TTL sweeps. |
 | S9 (ACI-5714) | Upload: `analytics.PutInvocationDetails` (`{schemaVersion, report}` envelope), redaction, uploader with a deadline, golden v1 body. |
@@ -1296,7 +1296,9 @@ in `buildanalyzer`, which nothing under it imports.
     `builddb.NodePath` (S6b); `builddb.WrittenAt` and `builddb.Unchanged`
     (S7); `builddb.WhileUnchanged` (S8). `builddbtest/` writes build.db
     fixtures for tests.
-  - `filehash/` — the stat-checked, budgeted hashing of input files (S6b).
+  - `filehash/` — `filehash.HashAll`, the stat-checked hashing of input
+    files up to a deadline, over a `filehash.FileSystem` (`filehash.OS` on
+    the host); `filehash.Hashable` picks the files it reads (S6b).
   - `internal/ctxio/` — reads a context can cut short, shared by the
     readers (S7).
   - `priorcopy/` — `priorcopy.Copies`: the pre-build capture, the kept copy
@@ -1315,7 +1317,7 @@ in `buildanalyzer`, which nothing under it imports.
     changed Commands, each rule's resolved once per Classify (S5).
   - `priordiff.go` — the per-task diff against the prior copy (S6).
   - `inputfiles.go` — `ListInputFiles`: the plan's input files, their
-    classes and the cap (S6b).
+    classes, the cap and which rows `filehash` hashes (S6b).
   - `roots.go` — `PlanRoots` (S6b).
   - `normalize.go` — `Report.NormalizePaths` (S6b).
   - `run.go` — `Run`: the stages, their budgets and which plan and build.db

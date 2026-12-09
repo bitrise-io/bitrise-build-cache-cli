@@ -9,12 +9,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -23,6 +21,7 @@ import (
 
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/buildanalyzer/builddb"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/buildanalyzer/buildplan"
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/buildanalyzer/filehash"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/prefixmap"
 )
 
@@ -83,29 +82,12 @@ func (s statInfo) Sys() any           { return nil }
 
 // fakeFiles serves every path as a regular file with stat and content.
 func fakeFiles(stat statInfo, content string) *fileSystemMock {
-	return fakeFilesChangingTo(stat, stat, content)
-}
-
-// fakeFilesChangingTo serves files whose stat reads after once read from.
-func fakeFilesChangingTo(stat, after statInfo, content string) *fileSystemMock {
 	return &fileSystemMock{
 		StatFunc: func(string) (fs.FileInfo, error) { return stat, nil },
-		OpenFunc: func(string) (statReader, error) {
-			read, r := false, strings.NewReader(content)
-
-			return &statReaderMock{
-				ReadFunc: func(p []byte) (int, error) {
-					read = true
-
-					return r.Read(p)
-				},
-				StatFunc: func() (fs.FileInfo, error) {
-					if read {
-						return after, nil
-					}
-
-					return stat, nil
-				},
+		OpenFunc: func(string) (filehash.File, error) {
+			return &fileMock{
+				ReadFunc: strings.NewReader(content).Read,
+				StatFunc: func() (fs.FileInfo, error) { return stat, nil },
 			}, nil
 		},
 	}
@@ -391,90 +373,6 @@ func TestListInputFiles_HashesProjectRegularFilesWithTheirBuildStat(t *testing.T
 	}, hashes)
 }
 
-func TestListInputFiles_DropsAHashWhenTheFileChangesWhileRead(t *testing.T) {
-	stat := statInfo{size: 4, mode: 0o644, modTime: buildTime}
-	values := map[string][]byte{"N/src/a.swift": fileValue(regularMode, 4, buildTime)}
-	deps := map[string][]string{"CA": {"N/src/a.swift"}}
-
-	for name, after := range map[string]statInfo{
-		"unchanged":         stat,
-		"a later mtime":     {size: 4, mode: 0o644, modTime: buildTime.Add(time.Nanosecond)},
-		"another size":      {size: 5, mode: 0o644, modTime: buildTime},
-		"no longer regular": {size: 4, mode: fs.ModeDir, modTime: buildTime},
-	} {
-		t.Run(name, func(t *testing.T) {
-			files := fakeFilesChangingTo(stat, after, "abcd")
-			report := &Report{}
-
-			err := ListInputFiles(t.Context(), report, inputSnap(values, deps), plan("A"), InputFileOptions{
-				Roots: prefixmap.Roots{ProjectDir: "/src"},
-				files: files,
-			})
-
-			require.NoError(t, err)
-			want := ""
-			if after == stat {
-				want = sha256Hex("abcd")
-			}
-			assert.Equal(t, want, report.InputFiles[0].SHA256)
-			assert.False(t, report.InputFileHashesIncomplete)
-		})
-	}
-}
-
-func TestHashInputFile_ReadsNoFileReplacedBeforeTheOpen(t *testing.T) {
-	file := InputFile{Path: "/src/a.swift", Mode: regularMode, Size: 4, ModTime: buildTime}
-	opened := &statReaderMock{
-		ReadFunc: func([]byte) (int, error) { return 0, io.EOF },
-		StatFunc: func() (fs.FileInfo, error) { return statInfo{size: 4, mode: fs.ModeNamedPipe, modTime: buildTime}, nil },
-	}
-	files := &fileSystemMock{
-		StatFunc: func(string) (fs.FileInfo, error) { return statInfo{size: 4, mode: 0o644, modTime: buildTime}, nil },
-		OpenFunc: func(string) (statReader, error) { return opened, nil },
-	}
-
-	_, err := hashInputFile(t.Context(), files, file)
-
-	require.ErrorIs(t, err, errInputFileChanged)
-	assert.Empty(t, opened.ReadCalls())
-}
-
-func TestHashInputFile_AFIFOSwappedInDoesNotBlockTheOpen(t *testing.T) {
-	fifo := filepath.Join(t.TempDir(), "a.swift")
-	require.NoError(t, syscall.Mkfifo(fifo, 0o600))
-	file := InputFile{Path: fifo, Mode: regularMode, Size: 4, ModTime: buildTime}
-	files := &fileSystemMock{
-		StatFunc: func(string) (fs.FileInfo, error) { return statInfo{size: 4, mode: 0o644, modTime: buildTime}, nil },
-		OpenFunc: osFiles{}.Open,
-	}
-	done := make(chan error, 1)
-
-	go func() {
-		_, err := hashInputFile(t.Context(), files, file)
-		done <- err
-	}()
-
-	select {
-	case err := <-done:
-		require.ErrorIs(t, err, errInputFileChanged)
-	case <-time.After(5 * time.Second):
-		t.Fatal("opening the FIFO blocked")
-	}
-}
-
-func TestListInputFiles_OpensNoFileWhoseStatDiffers(t *testing.T) {
-	files := fakeFiles(statInfo{size: 4, mode: 0o644, modTime: buildTime.Add(time.Second)}, "abcd")
-	report := &Report{}
-
-	err := ListInputFiles(t.Context(), report,
-		inputSnap(map[string][]byte{"N/src/a.swift": fileValue(regularMode, 4, buildTime)}, map[string][]string{"CA": {"N/src/a.swift"}}),
-		plan("A"), InputFileOptions{Roots: prefixmap.Roots{ProjectDir: "/src"}, files: files})
-
-	require.NoError(t, err)
-	assert.Empty(t, report.InputFiles[0].SHA256)
-	assert.Empty(t, files.OpenCalls())
-}
-
 func TestListInputFiles_HashesOnlyTheRowsTheCapKeeps(t *testing.T) {
 	values := map[string][]byte{}
 	deps := map[string][]string{}
@@ -496,20 +394,6 @@ func TestListInputFiles_HashesOnlyTheRowsTheCapKeeps(t *testing.T) {
 	require.Len(t, report.InputFiles, maxInputFiles)
 	assert.Equal(t, fmt.Sprintf("/src/%05d.swift", maxInputFiles-1), report.InputFiles[maxInputFiles-1].Path)
 	assert.Len(t, files.StatCalls(), maxInputFiles)
-}
-
-func TestListInputFiles_HashesNoFileOverTheSizeCap(t *testing.T) {
-	big := uint64(maxHashedFileSize + 1)
-	files := fakeFiles(statInfo{size: int64(big), mode: 0o644, modTime: buildTime}, "")
-	report := &Report{}
-
-	err := ListInputFiles(t.Context(), report,
-		inputSnap(map[string][]byte{"N/src/big.bin": fileValue(regularMode, big, buildTime)}, map[string][]string{"CA": {"N/src/big.bin"}}),
-		plan("A"), InputFileOptions{Roots: prefixmap.Roots{ProjectDir: "/src"}, files: files})
-
-	require.NoError(t, err)
-	assert.Empty(t, report.InputFiles[0].SHA256)
-	assert.Empty(t, files.StatCalls())
 }
 
 func TestListInputFiles_CapsTheRowsByClassThenPath(t *testing.T) {
@@ -601,51 +485,6 @@ func TestListInputFiles_TheCapKeepsAPackageResolvedACommandRead(t *testing.T) {
 	}, report.InputFiles[maxInputFiles-1])
 }
 
-func TestListInputFiles_KeepsTheRowsUnhashedPastTheBudget(t *testing.T) {
-	stat := statInfo{size: 4, mode: 0o644, modTime: buildTime}
-
-	for _, count := range []int{1, 20} {
-		t.Run(fmt.Sprintf("%d files", count), func(t *testing.T) {
-			files := &fileSystemMock{
-				StatFunc: func(string) (fs.FileInfo, error) { return stat, nil },
-				OpenFunc: func(string) (statReader, error) {
-					return &statReaderMock{
-						// A file that never ends.
-						ReadFunc: func(p []byte) (int, error) {
-							time.Sleep(5 * time.Millisecond)
-
-							return copy(p, "abcd"), nil
-						},
-						StatFunc: func() (fs.FileInfo, error) { return stat, nil },
-					}, nil
-				},
-			}
-			values := map[string][]byte{}
-			deps := map[string][]string{}
-			for i := range count {
-				key := fmt.Sprintf("N/src/%02d.swift", i)
-				values[key] = fileValue(regularMode, 4, buildTime)
-				deps["CA"] = append(deps["CA"], key)
-			}
-			report := &Report{}
-
-			err := ListInputFiles(t.Context(), report, inputSnap(values, deps), plan("A"), InputFileOptions{
-				Roots:      prefixmap.Roots{ProjectDir: "/src"},
-				HashBudget: 30 * time.Millisecond,
-				files:      files,
-			})
-
-			require.NoError(t, err)
-			assert.Len(t, report.InputFiles, count)
-			assert.True(t, report.InputFileHashesIncomplete)
-			for _, file := range report.InputFiles {
-				assert.Empty(t, file.SHA256, file.Path)
-			}
-			assert.LessOrEqual(t, len(files.OpenCalls()), maxHashWorkers, "no file is opened once the budget ran out")
-		})
-	}
-}
-
 func TestListInputFiles_ACtxErrorLeavesTheReportUntouched(t *testing.T) {
 	values := map[string][]byte{"N/src/a.swift": fileValue(regularMode, 4, buildTime)}
 	deps := map[string][]string{"CA": {"N/src/a.swift"}}
@@ -660,8 +499,8 @@ func TestListInputFiles_ACtxErrorLeavesTheReportUntouched(t *testing.T) {
 			}
 			files := &fileSystemMock{
 				StatFunc: func(string) (fs.FileInfo, error) { return stat, nil },
-				OpenFunc: func(string) (statReader, error) {
-					return &statReaderMock{
+				OpenFunc: func(string) (filehash.File, error) {
+					return &fileMock{
 						ReadFunc: func(p []byte) (int, error) {
 							cancel()
 
