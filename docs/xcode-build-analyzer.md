@@ -140,6 +140,8 @@ observed on Xcode 26.x:
   - `computed_at` is the iteration the rule's value last changed. llbuild
     reruns a rule when an input's `computed_at` is past the rule's
     `built_at`.
+  - A NULL `built_at` or `computed_at` reads as 0, which keeps the row in
+    the snapshot; a task over a NULL `built_at` is `unclassified`.
   - `start` / `end` are seconds on a clock that is not CoreFoundation
     absolute time, so they order rules within one build but can't be
     compared with the activity log's wall-clock.
@@ -154,7 +156,7 @@ observed on Xcode 26.x:
   id 0. `iteration` drives the classifier; llbuild commits it, from 1, in
   the same transaction as the build's rows. The reader refuses any
   `version` but 17, the dependency-slot layout it decodes, and a DB with
-  no info table or row (`builddb.ErrUnsupportedSchema`). `client_version`
+  no info table or row, or a NULL in it (`builddb.ErrUnsupportedSchema`). `client_version`
   is llbuild's key and value encoding version (9 on every DB seen),
   recorded but not checked.
 

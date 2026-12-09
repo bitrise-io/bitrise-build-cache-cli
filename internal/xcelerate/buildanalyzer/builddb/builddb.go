@@ -210,23 +210,25 @@ func readInfo(ctx context.Context, db queryer) (Snapshot, error) {
 		return Snapshot{}, fmt.Errorf("read info: %w", err)
 	}
 
-	var (
-		version int64
-		snap    Snapshot
-	)
+	var version, clientVersion, iteration sql.NullInt64
 	// No info table or row is version 0: llbuild itself recreates such a DB.
 	if hasInfo {
 		row := db.QueryRowContext(ctx, "SELECT version, client_version, iteration FROM info WHERE id = 0")
-		if err := row.Scan(&version, &snap.ClientVersion, &snap.Iteration); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		err := row.Scan(&version, &clientVersion, &iteration)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+		case err != nil:
 			return Snapshot{}, fmt.Errorf("read info: %w", err)
+		case !version.Valid || !clientVersion.Valid || !iteration.Valid:
+			return Snapshot{}, fmt.Errorf("%w: info has a NULL version, client_version or iteration", ErrUnsupportedSchema)
 		}
 	}
 
-	if version != buildDBSchemaVersion {
-		return Snapshot{}, fmt.Errorf("%w: version %d, client_version %d", ErrUnsupportedSchema, version, snap.ClientVersion)
+	if version.Int64 != buildDBSchemaVersion {
+		return Snapshot{}, fmt.Errorf("%w: version %d, client_version %d", ErrUnsupportedSchema, version.Int64, clientVersion.Int64)
 	}
 
-	return snap, nil
+	return Snapshot{Iteration: iteration.Int64, ClientVersion: clientVersion.Int64}, nil
 }
 
 // buildDBSchemaVersion is the llbuild schema whose dependency slots resolveDepBlob decodes; v15/16 carry barriers.
@@ -257,10 +259,11 @@ JOIN key_names k ON k.id = r.key_id
 
 	for rows.Next() {
 		var (
-			keyID      int64
-			key        string
-			builtAt    int64
-			computedAt int64
+			keyID int64
+			key   string
+			// NULL reads as 0, so one bad row can't fail the whole snapshot.
+			builtAt    sql.NullInt64
+			computedAt sql.NullInt64
 			start      sql.NullFloat64
 			signature  sql.NullInt64
 			value      []byte
@@ -273,8 +276,8 @@ JOIN key_names k ON k.id = r.key_id
 
 		rules[key] = RuleResult{
 			Key:          key,
-			Iteration:    builtAt,
-			ComputedAt:   computedAt,
+			Iteration:    builtAt.Int64,
+			ComputedAt:   computedAt.Int64,
 			BuiltAtStart: start.Float64,
 			Signature:    signatureBytes(signature),
 			Value:        value,
