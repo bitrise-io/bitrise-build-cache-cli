@@ -154,14 +154,7 @@ func (p Default) ResultBundlePath() string {
 // current working directory — clang rejects non-absolute inputs to
 // -fdepscan-prefix-map=.
 func (p Default) ProjectTempDir() string {
-	var last string
-	for _, arg := range p.OriginalArgs {
-		if v, ok := strings.CutPrefix(arg, "PROJECT_TEMP_DIR="); ok {
-			last = v
-		}
-	}
-
-	return absOrEmpty(last)
+	return LastBuildSettingPath(p.OriginalArgs, ProjectTempDirKey)
 }
 
 // ProjectDir returns the parent directory of the -project or -workspace value
@@ -239,12 +232,7 @@ func findLastFlagValue(argv []string, name string) string {
 // UserOtherCFlags returns the last OTHER_CFLAGS=... build-setting value from
 // OriginalArgs. Missing → empty.
 func (p Default) UserOtherCFlags() string {
-	var last string
-	for _, arg := range p.OriginalArgs {
-		if v, ok := strings.CutPrefix(arg, OtherCFlagsKey+"="); ok {
-			last = v
-		}
-	}
+	v, _ := LastBuildSetting(p.OriginalArgs, OtherCFlagsKey)
 
-	return last
+	return v
 }

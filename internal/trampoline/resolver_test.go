@@ -11,6 +11,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/paths"
 )
 
 type fakeFileInfo struct {
@@ -52,6 +54,18 @@ func TestResolveReal_PrimaryHit(t *testing.T) {
 
 	d := baseDeps(t, devDir)
 	got, err := resolveReal("swiftc", d)
+	require.NoError(t, err)
+	assert.Equal(t, real, got)
+}
+
+func TestResolveReal_PrimaryHitWithAppBundleDeveloperDir(t *testing.T) {
+	appDir := t.TempDir()
+	binDir := filepath.Join(appDir, "Contents", "Developer", "Toolchains", "XcodeDefault.xctoolchain", "usr", "bin")
+	require.NoError(t, os.MkdirAll(binDir, 0o755))
+	real := filepath.Join(binDir, "dsymutil")
+	require.NoError(t, os.WriteFile(real, []byte("#!/bin/sh\n"), 0o755))
+
+	got, err := resolveReal("dsymutil", baseDeps(t, appDir))
 	require.NoError(t, err)
 	assert.Equal(t, real, got)
 }
@@ -119,7 +133,7 @@ func TestResolveReal_CacheInvalidatesOnMTimeChange(t *testing.T) {
 
 func TestResolveReal_SelfReferenceIsFatal(t *testing.T) {
 	devDir := t.TempDir()
-	selfRef := filepath.Join(devDir, "Toolchains", toolchainBundleID, "usr", "bin", "swiftc")
+	selfRef := filepath.Join(devDir, "Toolchains", paths.XcodeToolchainBundleID, "usr", "bin", "swiftc")
 	require.NoError(t, os.MkdirAll(filepath.Dir(selfRef), 0o755))
 	require.NoError(t, os.WriteFile(selfRef, []byte("#!/bin/sh\n"), 0o755))
 
@@ -131,10 +145,25 @@ func TestResolveReal_SelfReferenceIsFatal(t *testing.T) {
 	assert.Contains(t, err.Error(), "self-reference")
 }
 
+func TestResolveReal_DsymutilToolchainSelfReferenceIsFatal(t *testing.T) {
+	selfRef := filepath.Join(t.TempDir(), "Library", "Developer", "Toolchains", paths.XcodeDsymutilToolchainBundleID, "usr", "bin", "dsymutil")
+	require.NoError(t, os.MkdirAll(filepath.Dir(selfRef), 0o755))
+	require.NoError(t, os.WriteFile(selfRef, []byte("#!/bin/sh\n"), 0o755))
+
+	d := baseDeps(t, t.TempDir())
+	d.xcrun = func(string) (string, error) { return selfRef, nil }
+
+	_, err := resolveReal("dsymutil", d)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "self-reference")
+	_, ok := readCache("dsymutil", d)
+	assert.False(t, ok, "a self-reference must not be cached")
+}
+
 func TestResolveReal_PrimarySelfReferenceSkipsToXcrun(t *testing.T) {
 	// Primary path happens to live in our bundle (DEVELOPER_DIR misconfigured);
 	// skip it and go to xcrun.
-	devDir := filepath.Join(t.TempDir(), "Developer-"+toolchainBundleID)
+	devDir := filepath.Join(t.TempDir(), "Developer-"+paths.XcodeToolchainBundleID)
 	primaryBin := filepath.Join(devDir, "Toolchains", "XcodeDefault.xctoolchain", "usr", "bin")
 	require.NoError(t, os.MkdirAll(primaryBin, 0o755))
 	primary := filepath.Join(primaryBin, "swiftc")
@@ -152,7 +181,8 @@ func TestResolveReal_PrimarySelfReferenceSkipsToXcrun(t *testing.T) {
 }
 
 func TestIsSelfReference(t *testing.T) {
-	assert.True(t, isSelfReference("/foo/"+toolchainBundleID+"/usr/bin/swiftc"))
+	assert.True(t, isSelfReference("/foo/"+paths.XcodeToolchainBundleID+"/usr/bin/swiftc"))
+	assert.True(t, isSelfReference("/foo/"+paths.XcodeDsymutilToolchainBundleID+"/usr/bin/dsymutil"))
 	assert.False(t, isSelfReference("/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc"))
 }
 

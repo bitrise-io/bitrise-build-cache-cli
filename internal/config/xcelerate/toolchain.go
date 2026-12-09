@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -16,6 +17,9 @@ import (
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcode_app"
 )
 
+// EnvSkipDsymutilShim, set at activate, skips the dsymutil toolchain.
+const EnvSkipDsymutilShim = "BITRISE_BUILD_CACHE_SKIP_DSYMUTIL_SHIM"
+
 // installXcodeToolchain installs the toolchain bundle and links it under
 // ~/Library/Developer/Toolchains. Best-effort: failures just mean SPM targets
 // miss the CAS wiring.
@@ -27,6 +31,8 @@ func installXcodeToolchain(
 	logger log.Logger,
 	osProxy utils.OsProxy,
 	proxySocketPath, developerDir, pluginPath string,
+	skipDsymutilShim bool,
+	dsymutilSupportsCAS func(ctx context.Context, dsymutilPath string) bool,
 ) {
 	home, err := osProxy.UserHomeDir()
 	if err != nil {
@@ -36,6 +42,14 @@ func installXcodeToolchain(
 	}
 
 	p := paths.FromHome(home)
+	if developerDir == "" {
+		if skipDsymutilShim {
+			removeDsymutilToolchain(logger, p)
+		}
+
+		return
+	}
+
 	installPath := p.XcodeToolchainBundleDir()
 	linkPath := p.XcodeToolchainsLinkPath()
 	defaultToolchainPath := filepath.Join(developerDir, "Toolchains", "XcodeDefault.xctoolchain")
@@ -46,6 +60,8 @@ func installXcodeToolchain(
 		logger.Warnf("Trampoline unavailable, installing pure-symlink toolchain: %s", err)
 		trampolinePath = ""
 	}
+
+	installDsymutilToolchain(ctx, logger, p, defaultToolchainPath, trampolinePath, skipDsymutilShim, dsymutilSupportsCAS)
 
 	if err := xcode_app.InstallToolchain(ctx, installPath, defaultToolchainPath, proxySocketPath, pluginPath, trampolinePath); err != nil {
 		logger.Warnf("Could not install Xcode toolchain bundle: %s", err)
@@ -62,6 +78,64 @@ func installXcodeToolchain(
 	logger.Infof("Installed Xcode toolchain bundle at %s (linked under %s)", installPath, linkPath)
 }
 
+func installDsymutilToolchain(
+	ctx context.Context,
+	logger log.Logger,
+	p paths.Paths,
+	defaultToolchainPath, trampolinePath string,
+	skip bool,
+	supportsCAS func(ctx context.Context, dsymutilPath string) bool,
+) {
+	installPath := p.XcodeDsymutilToolchainBundleDir()
+	linkPath := p.XcodeDsymutilToolchainsLinkPath()
+	dsymutilPath := filepath.Join(defaultToolchainPath, "usr", "bin", paths.DsymutilBinaryName)
+
+	reason := ""
+	switch {
+	case skip:
+		reason = EnvSkipDsymutilShim + " is set"
+	case trampolinePath == "":
+		reason = "trampoline unavailable"
+	case !supportsCAS(ctx, dsymutilPath):
+		reason = dsymutilPath + " lacks CAS support or its --help probe failed"
+	}
+	if reason != "" {
+		logger.Infof("Skipped the dsymutil CAS toolchain: %s", reason)
+		removeDsymutilToolchain(logger, p)
+
+		return
+	}
+
+	if err := xcode_app.InstallDsymutilToolchain(ctx, installPath, defaultToolchainPath, trampolinePath); err != nil {
+		logger.Warnf("Could not install the dsymutil CAS toolchain: %s", err)
+		removeDsymutilToolchain(logger, p)
+
+		return
+	}
+
+	if err := xcode_app.LinkToolchain(installPath, linkPath); err != nil {
+		logger.Warnf("Could not link the dsymutil CAS toolchain at %s: %s", linkPath, err)
+
+		return
+	}
+
+	logger.Infof("Installed the dsymutil CAS toolchain at %s (linked under %s)", installPath, linkPath)
+}
+
+func removeDsymutilToolchain(logger log.Logger, p paths.Paths) {
+	installPath := p.XcodeDsymutilToolchainBundleDir()
+	_, statErr := os.Lstat(installPath)
+
+	if err := xcode_app.UninstallToolchain(installPath, p.XcodeDsymutilToolchainsLinkPath()); err != nil {
+		logger.Warnf("Could not remove the dsymutil CAS toolchain: %s", err)
+
+		return
+	}
+	if statErr == nil {
+		logger.Infof("Removed the dsymutil CAS toolchain at %s", installPath)
+	}
+}
+
 // uninstallXcodeToolchain removes the bundle and discovery symlink.
 // Best-effort: deactivate must not block on a stale toolchain.
 func uninstallXcodeToolchain(logger log.Logger, osProxy utils.OsProxy) {
@@ -75,6 +149,8 @@ func uninstallXcodeToolchain(logger log.Logger, osProxy utils.OsProxy) {
 	p := paths.FromHome(home)
 	installPath := p.XcodeToolchainBundleDir()
 	linkPath := p.XcodeToolchainsLinkPath()
+
+	removeDsymutilToolchain(logger, p)
 
 	if err := xcode_app.UninstallToolchain(installPath, linkPath); err != nil {
 		logger.Warnf("Could not uninstall Xcode toolchain bundle: %s", err)
@@ -104,6 +180,34 @@ func resolveDeveloperDir(ctx context.Context, cmdFunc utils.CommandFunc, origina
 	}
 
 	return developerDir, nil
+}
+
+// UsesSelectedXcode reports whether a build through xcodebuildPath with
+// developerDirEnv as DEVELOPER_DIR runs the xcode-select Xcode, which the
+// toolchain bundles link into.
+func UsesSelectedXcode(xcodebuildPath, developerDirEnv string, evalSymlinks func(string) (string, error)) bool {
+	selected, err := evalSymlinks(paths.XcodeSelectLinkPath)
+	if err != nil {
+		return false
+	}
+
+	for _, dir := range []string{developerDirEnv, developerDirFromXcodebuildPath(xcodebuildPath)} {
+		if dir != "" && !resolvesTo(dir, selected, evalSymlinks) {
+			return false
+		}
+	}
+
+	return true
+}
+
+func resolvesTo(developerDir, selected string, evalSymlinks func(string) (string, error)) bool {
+	for _, candidate := range []string{developerDir, paths.AppBundleDeveloperDir(developerDir)} {
+		if resolved, err := evalSymlinks(candidate); err == nil && resolved == selected {
+			return true
+		}
+	}
+
+	return false
 }
 
 func developerDirFromXcodebuildPath(path string) string {

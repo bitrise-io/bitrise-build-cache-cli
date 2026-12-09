@@ -224,6 +224,31 @@ func (p Default) AcceptsDerivedDataPath() bool {
 	return AcceptsDerivedDataPath(p.OriginalArgs)
 }
 
+// LastBuildSetting returns the NAME=value build setting in argv; the last one wins, as in xcodebuild.
+func LastBuildSetting(argv []string, name string) (string, bool) {
+	var value string
+	var found bool
+	for _, arg := range argv {
+		if v, ok := strings.CutPrefix(arg, name+"="); ok {
+			value, found = v, true
+		}
+	}
+
+	return value, found
+}
+
+// LastBuildSettingPath is LastBuildSetting resolved against the working directory; missing → empty.
+func LastBuildSettingPath(argv []string, name string) string {
+	v, _ := LastBuildSetting(argv, name)
+
+	return absOrEmpty(v)
+}
+
+// LastFlagValue returns the last `-name value` / `-name=value` (or `--name`) value in argv; missing → empty.
+func LastFlagValue(argv []string, name string) string {
+	return findLastFlagValue(argv, name)
+}
+
 // packageResolvingQueryActions still populate SPM checkouts despite not building.
 var packageResolvingQueryActions = []string{
 	"-resolvePackageDependencies",

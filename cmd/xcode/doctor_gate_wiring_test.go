@@ -19,7 +19,7 @@ import (
 
 type stubXcodeRunner struct{}
 
-func (stubXcodeRunner) Run(context.Context, []string) xcodeargs.RunStats {
+func (stubXcodeRunner) Run(context.Context, []string, []string) xcodeargs.RunStats {
 	return xcodeargs.RunStats{Success: true}
 }
 

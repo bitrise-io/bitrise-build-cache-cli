@@ -16,8 +16,10 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/paths"
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/trampoline/download"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/utils"
 	utilsMocks "github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/utils/mocks"
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcode_app"
 )
 
 func TestInstallXcodeToolchain_endToEnd(t *testing.T) {
@@ -32,7 +34,7 @@ func TestInstallXcodeToolchain_endToEnd(t *testing.T) {
 	}
 
 	installXcodeToolchain(context.Background(), log.NewLogger(), osProxy,
-		"/tmp/proxy.sock", fakeDeveloperDir, "/anchor/plugin.dylib")
+		"/tmp/proxy.sock", fakeDeveloperDir, "/anchor/plugin.dylib", false, dsymutilCASSupported)
 
 	p := paths.FromHome(home)
 	assert.FileExists(t, filepath.Join(p.XcodeToolchainBundleDir(), "ToolchainInfo.plist"))
@@ -53,7 +55,7 @@ func TestInstallXcodeToolchain_writesPluginPathIntoPlist(t *testing.T) {
 	}
 
 	installXcodeToolchain(context.Background(), log.NewLogger(), osProxy,
-		"/tmp/proxy.sock", fakeDeveloperDir, "/opt/custom/libToolchainCASPlugin.dylib")
+		"/tmp/proxy.sock", fakeDeveloperDir, "/opt/custom/libToolchainCASPlugin.dylib", false, dsymutilCASSupported)
 
 	body := readToolchainPlist(t, home)
 	assert.Contains(t, body, "<string>/opt/custom/libToolchainCASPlugin.dylib</string>",
@@ -72,7 +74,7 @@ func TestUninstallXcodeToolchain_removesBundleAndSymlink(t *testing.T) {
 	}
 
 	installXcodeToolchain(context.Background(), log.NewLogger(), osProxy,
-		"/tmp/proxy.sock", fakeDeveloperDir, "/anchor/plugin.dylib")
+		"/tmp/proxy.sock", fakeDeveloperDir, "/anchor/plugin.dylib", false, dsymutilCASSupported)
 	uninstallXcodeToolchain(log.NewLogger(), osProxy)
 
 	p := paths.FromHome(home)
@@ -103,6 +105,8 @@ func failingCmdFunc(t *testing.T) utils.CommandFunc {
 		return nil
 	}
 }
+
+func dsymutilCASSupported(context.Context, string) bool { return true }
 
 func skipIfNonUnix(t *testing.T) {
 	t.Helper()
@@ -188,4 +192,150 @@ func TestResolveDeveloperDir_xcodeSelectEmptyIsError(t *testing.T) {
 
 	_, err := resolveDeveloperDir(context.Background(), cmdFunc, "/opt/not-matching/path")
 	require.Error(t, err)
+}
+
+func TestInstallXcodeToolchain_dsymutilToolchain(t *testing.T) {
+	skipIfNonUnix(t)
+
+	home := t.TempDir()
+	fakeDeveloperDir := filepath.Join(t.TempDir(), "Developer")
+	seedFakeDeveloperDir(t, fakeDeveloperDir)
+	trampoline := filepath.Join(t.TempDir(), "trampoline")
+	require.NoError(t, os.WriteFile(trampoline, []byte("TRAMPOLINE"), 0o755)) //nolint:gosec // test fixture
+	t.Setenv(download.EnvOverride, trampoline)
+
+	osProxy := &utilsMocks.OsProxyMock{
+		UserHomeDirFunc: func() (string, error) { return home, nil },
+	}
+	p := paths.FromHome(home)
+	installed := func() bool {
+		return xcode_app.DsymutilToolchainInstalled(p.XcodeDsymutilToolchainBundleDir(), p.XcodeDsymutilToolchainsLinkPath())
+	}
+
+	installXcodeToolchain(context.Background(), log.NewLogger(), osProxy, "/tmp/proxy.sock", fakeDeveloperDir, "/anchor/plugin.dylib", false, dsymutilCASSupported)
+	assert.True(t, installed())
+
+	installXcodeToolchain(context.Background(), log.NewLogger(), osProxy, "/tmp/proxy.sock", fakeDeveloperDir, "/anchor/plugin.dylib", true, dsymutilCASSupported)
+	assert.False(t, installed(), "killswitch must remove an earlier install")
+	assert.NoDirExists(t, p.XcodeDsymutilToolchainBundleDir())
+
+	installXcodeToolchain(context.Background(), log.NewLogger(), osProxy, "/tmp/proxy.sock", fakeDeveloperDir, "/anchor/plugin.dylib", false, dsymutilCASSupported)
+	installXcodeToolchain(context.Background(), log.NewLogger(), osProxy, "/tmp/proxy.sock", "", "/anchor/plugin.dylib", false, dsymutilCASSupported)
+	assert.True(t, installed(), "an activation without a developer dir keeps an earlier install")
+	installXcodeToolchain(context.Background(), log.NewLogger(), osProxy, "/tmp/proxy.sock", "", "/anchor/plugin.dylib", true, dsymutilCASSupported)
+	assert.False(t, installed(), "killswitch without a developer dir must remove an earlier install")
+	assert.FileExists(t, filepath.Join(p.XcodeToolchainBundleDir(), "usr", "bin", "swiftc"), "only the dsymutil toolchain goes")
+
+	installXcodeToolchain(context.Background(), log.NewLogger(), osProxy, "/tmp/proxy.sock", fakeDeveloperDir, "/anchor/plugin.dylib", false, dsymutilCASSupported)
+	uninstallXcodeToolchain(log.NewLogger(), osProxy)
+	assert.False(t, installed())
+	assert.NoDirExists(t, p.XcodeDsymutilToolchainBundleDir())
+	_, err := os.Lstat(p.XcodeDsymutilToolchainsLinkPath())
+	assert.True(t, errors.Is(err, fs.ErrNotExist))
+}
+
+func TestInstallXcodeToolchain_dsymutilWithoutCASSupport(t *testing.T) {
+	skipIfNonUnix(t)
+
+	home := t.TempDir()
+	fakeDeveloperDir := filepath.Join(t.TempDir(), "Developer")
+	seedFakeDeveloperDir(t, fakeDeveloperDir)
+	trampoline := filepath.Join(t.TempDir(), "trampoline")
+	require.NoError(t, os.WriteFile(trampoline, []byte("TRAMPOLINE"), 0o755)) //nolint:gosec // test fixture
+	t.Setenv(download.EnvOverride, trampoline)
+
+	osProxy := &utilsMocks.OsProxyMock{
+		UserHomeDirFunc: func() (string, error) { return home, nil },
+	}
+	p := paths.FromHome(home)
+	var probed string
+	noCASSupport := func(_ context.Context, dsymutilPath string) bool {
+		probed = dsymutilPath
+
+		return false
+	}
+
+	installXcodeToolchain(context.Background(), log.NewLogger(), osProxy, "/tmp/proxy.sock", fakeDeveloperDir, "/anchor/plugin.dylib", false, dsymutilCASSupported)
+	require.True(t, xcode_app.DsymutilToolchainInstalled(p.XcodeDsymutilToolchainBundleDir(), p.XcodeDsymutilToolchainsLinkPath()))
+
+	installXcodeToolchain(context.Background(), log.NewLogger(), osProxy, "/tmp/proxy.sock", fakeDeveloperDir, "/anchor/plugin.dylib", false, noCASSupport)
+
+	assert.Equal(t, filepath.Join(fakeDeveloperDir, "Toolchains", "XcodeDefault.xctoolchain", "usr", "bin", "dsymutil"), probed)
+	assert.False(t, xcode_app.DsymutilToolchainInstalled(p.XcodeDsymutilToolchainBundleDir(), p.XcodeDsymutilToolchainsLinkPath()))
+	assert.NoDirExists(t, p.XcodeDsymutilToolchainBundleDir())
+	assert.FileExists(t, filepath.Join(p.XcodeToolchainBundleDir(), "ToolchainInfo.plist"), "the main toolchain still installs")
+}
+
+func TestInstallXcodeAppIntegration_killswitchWithoutDeveloperDir(t *testing.T) {
+	skipIfNonUnix(t)
+
+	home := t.TempDir()
+	fakeDeveloperDir := filepath.Join(t.TempDir(), "Developer")
+	seedFakeDeveloperDir(t, fakeDeveloperDir)
+	trampoline := filepath.Join(t.TempDir(), "trampoline")
+	require.NoError(t, os.WriteFile(trampoline, []byte("TRAMPOLINE"), 0o755)) //nolint:gosec // test fixture
+	t.Setenv(download.EnvOverride, trampoline)
+
+	osProxy := &utilsMocks.OsProxyMock{
+		UserHomeDirFunc: func() (string, error) { return home, nil },
+		LstatFunc:       os.Lstat,
+		MkdirAllFunc:    os.MkdirAll,
+		WriteFileFunc:   os.WriteFile,
+	}
+	p := paths.FromHome(home)
+	installXcodeToolchain(context.Background(), log.NewLogger(), osProxy, "/tmp/proxy.sock", fakeDeveloperDir, "/anchor/plugin.dylib", false, dsymutilCASSupported)
+	require.True(t, xcode_app.DsymutilToolchainInstalled(p.XcodeDsymutilToolchainBundleDir(), p.XcodeDsymutilToolchainsLinkPath()))
+
+	failingXcodeSelect := func(_ context.Context, _ string, _ ...string) utils.Command {
+		return &utilsMocks.CommandMock{CombinedOutputFunc: func() ([]byte, error) { return nil, errors.New("xcode-select failed") }}
+	}
+	installXcodeAppIntegration(context.Background(), log.NewLogger(), osProxy, failingXcodeSelect,
+		map[string]string{EnvSkipDsymutilShim: "1"}, "/opt/wrapper/xcodebuild", "/tmp/proxy.sock")
+
+	assert.NoDirExists(t, p.XcodeDsymutilToolchainBundleDir())
+}
+
+func TestUsesSelectedXcode(t *testing.T) {
+	const selected = "/Applications/Xcode.app/Contents/Developer"
+	const other = "/Applications/Xcode-26.app/Contents/Developer"
+	links := map[string]string{
+		paths.XcodeSelectLinkPath: selected,
+		selected:                  selected,
+		other:                     other,
+	}
+	evalSymlinks := func(p string) (string, error) {
+		if v, ok := links[p]; ok {
+			return v, nil
+		}
+
+		return "", fs.ErrNotExist
+	}
+
+	for _, tt := range []struct {
+		name           string
+		xcodebuildPath string
+		developerDir   string
+		want           bool
+	}{
+		{name: "xcode-select shim", xcodebuildPath: "/usr/bin/xcodebuild", want: true},
+		{name: "no xcodebuild path", want: true},
+		{name: "selected Xcode by absolute path", xcodebuildPath: selected + "/usr/bin/xcodebuild", want: true},
+		{name: "other Xcode by absolute path", xcodebuildPath: other + "/usr/bin/xcodebuild"},
+		{name: "DEVELOPER_DIR on the selected Xcode", xcodebuildPath: "/usr/bin/xcodebuild", developerDir: selected, want: true},
+		{name: "DEVELOPER_DIR as app bundle", xcodebuildPath: "/usr/bin/xcodebuild", developerDir: "/Applications/Xcode.app", want: true},
+		{name: "DEVELOPER_DIR on another Xcode", xcodebuildPath: "/usr/bin/xcodebuild", developerDir: other},
+		{name: "DEVELOPER_DIR does not resolve", xcodebuildPath: "/usr/bin/xcodebuild", developerDir: "/nowhere"},
+		{name: "DEVELOPER_DIR on the selected Xcode, xcodebuild from another", xcodebuildPath: other + "/usr/bin/xcodebuild", developerDir: selected},
+		{name: "DEVELOPER_DIR and xcodebuild both on the selected Xcode", xcodebuildPath: selected + "/usr/bin/xcodebuild", developerDir: selected, want: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, UsesSelectedXcode(tt.xcodebuildPath, tt.developerDir, evalSymlinks))
+		})
+	}
+
+	t.Run("anchor does not resolve", func(t *testing.T) {
+		noLinks := func(string) (string, error) { return "", fs.ErrNotExist }
+		assert.False(t, UsesSelectedXcode("/usr/bin/xcodebuild", selected, noLinks))
+		assert.False(t, UsesSelectedXcode("/usr/bin/xcodebuild", "", noLinks))
+	})
 }

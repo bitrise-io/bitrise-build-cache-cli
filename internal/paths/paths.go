@@ -34,6 +34,15 @@ const (
 	// XcodeToolchainBundleID doubles as the TOOLCHAINS xcconfig value.
 	XcodeToolchainBundleID = "io.bitrise.cas.xctoolchain"
 
+	// XcodeDsymutilToolchainBundleID names the toolchain whose only tool is the dsymutil shim.
+	XcodeDsymutilToolchainBundleID = "io.bitrise.dsymutil.xctoolchain"
+
+	// DsymutilBinaryName is the usr/bin entry the trampoline serves as the dsymutil shim.
+	DsymutilBinaryName = "dsymutil"
+
+	// casPluginStoreSubdir is the CAS plugin's store dir under COMPILATION_CACHE_CAS_PATH.
+	casPluginStoreSubdir = "plugin"
+
 	xcodeToolchainSubdir = "toolchain"
 
 	// XcodeToolchainsLinkDirRelative is the per-user dir Xcode scans for toolchain bundles.
@@ -186,6 +195,13 @@ const TrampolineRemarkSentinelPrefix = "bitrise-xcelerate-remark-"
 // processes. Keyed by the derived InvocationID so each distinct xcodebuild /
 // Xcode / SWBBuildService anchor gets exactly one URL printed.
 const TrampolineVisitURLSentinelPrefix = "bitrise-xcelerate-visit-"
+
+// TrampolineDsymutilCASPathEnv and TrampolineDsymutilCASPluginPathEnv carry the
+// build's CAS store and plugin from the xcodebuild wrapper to the dsymutil shim.
+const (
+	TrampolineDsymutilCASPathEnv       = "BITRISE_XCELERATE_DSYMUTIL_CAS_PATH"
+	TrampolineDsymutilCASPluginPathEnv = "BITRISE_XCELERATE_DSYMUTIL_CAS_PLUGIN_PATH"
+)
 
 // CLIBinaryName is the on-disk name of the CLI executable.
 const CLIBinaryName = "bitrise-build-cache"
@@ -344,6 +360,16 @@ func (p Paths) XcodeToolchainsLinkPath() string {
 	return filepath.Join(p.Home, XcodeToolchainsLinkDirRelative, XcodeToolchainBundleID)
 }
 
+// XcodeDsymutilToolchainBundleDir is the install dir of the dsymutil-only toolchain.
+func (p Paths) XcodeDsymutilToolchainBundleDir() string {
+	return filepath.Join(p.XcelerateRoot(), xcodeToolchainSubdir, XcodeDsymutilToolchainBundleID)
+}
+
+// XcodeDsymutilToolchainsLinkPath is the Xcode discovery symlink for the dsymutil-only toolchain.
+func (p Paths) XcodeDsymutilToolchainsLinkPath() string {
+	return filepath.Join(p.Home, XcodeToolchainsLinkDirRelative, XcodeDsymutilToolchainBundleID)
+}
+
 // ProxySocketPath returns the xcelerate proxy unix-socket path under the supplied temp dir.
 func (p Paths) ProxySocketPath(tempDir string) string {
 	return filepath.Join(tempDir, ProxySocketName)
@@ -467,10 +493,20 @@ func XcodeSelectLinkCASPluginPath() string {
 	return filepath.Join(XcodeSelectLinkPath, AppleCASPluginRelative)
 }
 
+// CASPluginStoreDir returns the CAS plugin's store for a COMPILATION_CACHE_CAS_PATH value.
+func CASPluginStoreDir(casPath string) string {
+	return filepath.Join(casPath, casPluginStoreSubdir)
+}
+
 // XcodeSelectLinkDefaultToolchainPath returns the default toolchain rooted at
 // the xcode-select anchor so symlinks and references follow `xcode-select -s`.
 func XcodeSelectLinkDefaultToolchainPath() string {
 	return filepath.Join(XcodeSelectLinkPath, "Toolchains", "XcodeDefault.xctoolchain")
+}
+
+// AppBundleDeveloperDir returns the developer dir inside an Xcode.app path, the form DEVELOPER_DIR also accepts.
+func AppBundleDeveloperDir(xcodeApp string) string {
+	return filepath.Join(xcodeApp, "Contents", "Developer")
 }
 
 // DirMaker is the subset of utils.OsProxy that EnsureDir needs.

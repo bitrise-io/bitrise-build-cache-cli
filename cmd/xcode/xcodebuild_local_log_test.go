@@ -24,7 +24,7 @@ type fakeXcodeRunner struct {
 	stats xcodeargs.RunStats
 }
 
-func (f *fakeXcodeRunner) Run(_ context.Context, _ []string) xcodeargs.RunStats {
+func (f *fakeXcodeRunner) Run(_ context.Context, _ []string, _ []string) xcodeargs.RunStats {
 	return f.stats
 }
 

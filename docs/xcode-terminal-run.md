@@ -64,6 +64,44 @@ macOS with Xcode and CMake installed to check CMake compiler detection and C/Swi
 target builds with an empty project-level CAS path. The test uses the activated
 wrapper and its cache configuration; it does not change activation settings.
 
+## dSYM generation
+
+Compile-cached objects reference module debug info by CAS ID. Xcode runs `dsymutil`
+without CAS flags, so it cannot resolve those IDs: a cached archive logs
+`warning: 0~<id>: No such file or directory` and produces a smaller dSYM.
+
+`activate xcode` therefore installs `io.bitrise.dsymutil.xctoolchain`, a toolchain
+whose only `usr/bin` entry is a `dsymutil` shim; its `usr/lib`, `usr/libexec`,
+`usr/include`, `usr/share` and `Developer` link to the `xcode-select` Xcode. For
+`archive` and `install` invocations the wrapper puts it first with
+`TOOLCHAINS=io.bitrise.dsymutil.xctoolchain $(inherited)` and passes the command-line
+CAS store and the command-line (or `xcode-select`) CAS plugin to the shim, which adds
+`-cas-plugin-path` and `-cas` to the real `dsymutil` call and logs
+`note: Bitrise Build Cache: dsymutil reads compile-cached debug info from <path>`.
+If `dsymutil` fails with those flags, the shim logs a note with its first error and
+reruns it without them; if the store or plugin is unusable or this `dsymutil` has no
+CAS support, it logs why and runs `dsymutil` unchanged.
+Compilers still come from the default toolchain; in testing, compile-cache hits
+against a cache seeded without the toolchain stayed at the same rate. `TOOLCHAIN_DIR`
+does point at the shim toolchain, which an App Intents archive was verified to tolerate.
+In those invocations `$(TOOLCHAIN_DIR)/usr/bin/<tool>` references (in a Run Script
+phase or an xcconfig) resolve into the shim toolchain and fail; use `xcrun <tool>` or `$(DT_TOOLCHAIN_DIR)`,
+or set `BITRISE_BUILD_CACHE_SKIP_DSYMUTIL_SHIM`.
+
+Other actions (`build`, `test`, ...) keep the default toolchain, so a Release `build`
+still produces the smaller dSYM. The wrapper also leaves `TOOLCHAINS` alone when the
+invocation passes its own toolchain
+(`TOOLCHAINS=` or `-toolchain` argument, or `TOOLCHAINS` environment variable), or when
+`DEVELOPER_DIR` or the configured `xcodebuild` points at an Xcode other than the
+`xcode-select` one. A `TOOLCHAINS` set in the project or an xcconfig still applies
+behind the shim, but `dsymutil` then comes from Xcode, not from that toolchain. Set
+`BITRISE_BUILD_CACHE_SKIP_DSYMUTIL_SHIM` to any non-empty value when running
+`activate xcode` to remove and skip the toolchain; the next activation without it
+installs the toolchain again. Activation also skips it when the activated Xcode's
+`dsymutil` has no `-cas-plugin-path` option (Xcode 26.6, 27.0 and 27.2 have it).
+`--debug` logs why the wrapper did not select it. Re-running `activate xcode` while an
+archive runs can fail that build's dSYM step; re-run the build.
+
 ## Examples
 
 ```bash
@@ -104,7 +142,8 @@ bitrise-build-cache xcode link <path-to-project>    # wires it into pbxproj
 
 Then pick **Xcode → Toolchains → Bitrise Build Cache** in Xcode.app (one-time). The
 `TOOLCHAINS` line in the override xcconfig is not enough for IDE builds; see
-"SPM targets".
+"SPM targets". Do not pick **Bitrise Build Cache dSYM helper**: it only serves the
+CLI wrapper (see "dSYM generation") and carries no CAS settings.
 
 Accepts a `.xcodeproj` or `.xcworkspace`. For a workspace, every referenced
 `.xcodeproj` is processed; `Package.swift` references and nested project-of-project

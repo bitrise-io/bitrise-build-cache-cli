@@ -56,7 +56,7 @@ func Test_xcodebuildCmdFn(t *testing.T) {
 		}
 
 		xcodeRunner := &mocks.XcodeRunnerMock{
-			RunFunc: func(_ context.Context, _ []string) xcodeargs.RunStats { return xcodeargs.RunStats{} },
+			RunFunc: func(_ context.Context, _ []string, _ []string) xcodeargs.RunStats { return xcodeargs.RunStats{} },
 		}
 
 		SUT := &xcode.XcodebuildRunner{
@@ -99,7 +99,7 @@ func Test_xcodebuildCmdFn(t *testing.T) {
 		}
 
 		xcodeRunner := &mocks.XcodeRunnerMock{
-			RunFunc: func(_ context.Context, _ []string) xcodeargs.RunStats {
+			RunFunc: func(_ context.Context, _ []string, _ []string) xcodeargs.RunStats {
 				return xcodeargs.RunStats{Error: expected, ExitCode: 55}
 			},
 		}
@@ -163,7 +163,7 @@ func Test_xcodebuildCmdFn(t *testing.T) {
 				}
 
 				xcodeRunner := &mocks.XcodeRunnerMock{
-					RunFunc: func(_ context.Context, args []string) xcodeargs.RunStats { return xcodeargs.RunStats{} },
+					RunFunc: func(_ context.Context, args []string, _ []string) xcodeargs.RunStats { return xcodeargs.RunStats{} },
 				}
 
 				sessionClientMock := &mocks.SessionClientMock{}
@@ -230,7 +230,7 @@ func Test_xcodebuildCmdFn(t *testing.T) {
 					ShortCommandFunc: func() string { return "xcodebuild" },
 				}
 				xcodeRunner := &mocks.XcodeRunnerMock{
-					RunFunc: func(_ context.Context, args []string) xcodeargs.RunStats { return xcodeargs.RunStats{} },
+					RunFunc: func(_ context.Context, args []string, _ []string) xcodeargs.RunStats { return xcodeargs.RunStats{} },
 				}
 				sessionClientMock := &mocks.SessionClientMock{}
 				SUT := &xcode.XcodebuildRunner{
@@ -264,7 +264,7 @@ func Test_assembleArgs_prefixMapInjection(t *testing.T) {
 			Logger:       mockLogger,
 			CacheLogger:  mockLogger,
 			XcodeRunner: &mocks.XcodeRunnerMock{
-				RunFunc: func(_ context.Context, args []string) xcodeargs.RunStats {
+				RunFunc: func(_ context.Context, args []string, _ []string) xcodeargs.RunStats {
 					*capturedArgs = append([]string(nil), args...)
 
 					return xcodeargs.RunStats{}
@@ -505,7 +505,7 @@ func Test_xcodebuildCmdFn_callsEndSessionAfterRun(t *testing.T) {
 	}
 
 	xcodeRunner := &mocks.XcodeRunnerMock{
-		RunFunc: func(_ context.Context, _ []string) xcodeargs.RunStats { return xcodeargs.RunStats{} },
+		RunFunc: func(_ context.Context, _ []string, _ []string) xcodeargs.RunStats { return xcodeargs.RunStats{} },
 	}
 
 	SUT := &xcode.XcodebuildRunner{
@@ -541,7 +541,7 @@ func Test_queryActionSourcePackages(t *testing.T) {
 			Logger:       mockLogger,
 			CacheLogger:  mockLogger,
 			XcodeRunner: &mocks.XcodeRunnerMock{
-				RunFunc: func(_ context.Context, args []string) xcodeargs.RunStats {
+				RunFunc: func(_ context.Context, args []string, _ []string) xcodeargs.RunStats {
 					*capturedArgs = append([]string(nil), args...)
 
 					return xcodeargs.RunStats{}
@@ -668,7 +668,7 @@ func Test_queryActionDerivedData(t *testing.T) {
 			Logger:       mockLogger,
 			CacheLogger:  mockLogger,
 			XcodeRunner: &mocks.XcodeRunnerMock{
-				RunFunc: func(_ context.Context, args []string) xcodeargs.RunStats {
+				RunFunc: func(_ context.Context, args []string, _ []string) xcodeargs.RunStats {
 					*capturedArgs = append([]string(nil), args...)
 
 					return xcodeargs.RunStats{}
@@ -778,7 +778,7 @@ func Test_xcodebuildCmdFn_NoSwiftCache(t *testing.T) {
 		Logger:       mockLogger,
 		CacheLogger:  mockLogger,
 		XcodeRunner: &mocks.XcodeRunnerMock{
-			RunFunc: func(_ context.Context, _ []string) xcodeargs.RunStats { return xcodeargs.RunStats{} },
+			RunFunc: func(_ context.Context, _ []string, _ []string) xcodeargs.RunStats { return xcodeargs.RunStats{} },
 		},
 		ProxySessionClient: &mocks.SessionClientMock{},
 		XcodeArgs:          &xcodeArgProvider,
