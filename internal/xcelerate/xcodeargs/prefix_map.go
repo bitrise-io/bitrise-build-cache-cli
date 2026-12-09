@@ -34,7 +34,7 @@ const (
 type PrefixMapPaths = prefixmap.Roots
 
 // BuildOtherCFlagsValue returns the suffix to append after "$(inherited) " in
-// OTHER_CFLAGS: one -fdepscan-prefix-map rule per prefixmap.Roots.ClangRules entry.
+// OTHER_CFLAGS.
 func BuildOtherCFlagsValue(p PrefixMapPaths) string {
 	rules := p.ClangRules()
 

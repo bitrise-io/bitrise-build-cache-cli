@@ -127,6 +127,16 @@ func TestIsXcodeBuildDataHash(t *testing.T) {
 	}
 }
 
+func TestSwiftPackageResolvedFile(t *testing.T) {
+	for container, want := range map[string]string{
+		"/repo/App.xcodeproj":   "/repo/App.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved",
+		"/repo/App.xcworkspace": "/repo/App.xcworkspace/xcshareddata/swiftpm/Package.resolved",
+		"/repo/pkg":             "/repo/pkg/Package.resolved",
+	} {
+		assert.Equal(t, want, SwiftPackageResolvedFile(container), container)
+	}
+}
+
 func TestDerivedDataFromManifestPath_ValidShape(t *testing.T) {
 	// Canonical IDE layout: <DD>/Logs/Build/LogStoreManifest.plist
 	assert.Equal(t,
