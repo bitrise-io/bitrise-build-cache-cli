@@ -462,8 +462,9 @@ Command Values get the byte-level diff only.
   queries, build-service setup and other log-only sections join no command,
   so they carry no `planned`, inputs, outputs or execution reason.
 - **Swift sub-events of one target built for two SDKs on one arch.** A
-  `SwiftCompile` / `SwiftEmitModule` / `SwiftDriverJobDiscovery` row names
-  its target, project and arch but not its SDK. Among several drivers that
+  `SwiftCompile` / `SwiftEmitModule` / `SwiftDriverJobDiscovery` row, or the
+  driver's `SwiftDriver <target>` planning row, names its target, project
+  and arch but not its SDK. Among several drivers that
   fit, the join takes the one whose intermediates dir
   (`<Project>.build/<config>/<target dir>/Objects-<variant>/<arch>/`) names
   the row's project, and none when that leaves more than one, e.g. a
@@ -505,7 +506,7 @@ Command Values get the byte-level diff only.
 | Slice | Adds |
 |---|---|
 | S2 | xcactivitylog → flat list of tasks with duration. No manifest, no build.db. |
-| S3 | manifest join: `Planned`, Inputs / Outputs / Args and `Priority` / `ManifestKey` from the Command a row's description and target match (`\X` escapes and whitespace runs normalized); swift sub-events attributed to their target's driver for their arch, `SwiftDriver Compilation Requirements` for the emit-module job's rows (the plain driver when the plan has none) and `SwiftDriver Compilation` for the rest, told apart by project among same-arch drivers and left unmatched when that leaves several, each driver's file lists on one row; planned-only tasks; Dependency edges between Task.Keys. |
+| S3 | manifest join: `Planned`, Inputs / Outputs / Args and `Priority` / `ManifestKey` from the Command a row's description and target match (`\X` escapes and whitespace runs normalized); swift sub-events (`SwiftCompile`, `SwiftEmitModule`, `SwiftDriverJobDiscovery` and the driver's `SwiftDriver <target>` planning row) attributed to their target's driver for their arch, `SwiftDriver Compilation Requirements` for the emit-module job's rows (the plain driver when the plan has none) and `SwiftDriver Compilation` for the rest, told apart by project among same-arch drivers and left unmatched when that leaves several, each driver's file lists on one row; planned-only tasks; Dependency edges between Task.Keys. |
 | S4 | build.db read (`modernc.org/sqlite`, pure Go) → `Task.ExecutionReason` / `Task.Iteration` / `Task.Signature`; `Iteration` is `built_at`, an iteration counter, not a wall-clock timestamp. |
 | S5 | Upstream attribution over the `rule_results.dependencies` adjacency: `C -> N -> C` two-hop walks, `Task.UpstreamRanCount`, `Task.RootCause`, `Task.ChangeCauseKeys` (truncated at 10 + `…`), Report-level `RootCauseKeys`; head-of-chain filter, Gate walk-through, nearest-ran-ancestor fallthrough. |
 | S6 | Classification against the prior copy: `Task.SignatureChanged`, `PriorValueHex` / `CurrentValueHex`, byte-level diff and `FileInfo`, `new-task`, `Report.FileChanges`; `precedes()` drops a copy another build came between. |

@@ -445,6 +445,65 @@ func TestJoinManifest_EmitModuleRowsFallBackToThePlainDriver(t *testing.T) {
 	}
 }
 
+func TestJoinManifest_AttachesTheDriversPlanningRowToThePlainDriver(t *testing.T) {
+	const suffix = " normal arm64 com.apple.xcode.tools.swift.compiler"
+	compilation := func(target string) string { return "SwiftDriver Compilation " + target + suffix }
+	requirements := func(target string) string { return "SwiftDriver Compilation Requirements " + target + suffix }
+	drivers := func(target string, plain bool) map[string]buildplan.Command {
+		commands := map[string]buildplan.Command{
+			targetKey(2, target, requirements(target)): {Tool: "swift-driver-compilation-requirement", Description: requirements(target), Outputs: []string{"/dd/" + target + ".swiftmodule"}},
+		}
+		if plain {
+			commands[targetKey(0, target, compilation(target))] = buildplan.Command{Tool: "swift-driver-compilation", Description: compilation(target), Outputs: []string{"/dd/" + target + ".o"}}
+		}
+
+		return commands
+	}
+	type row struct {
+		key, manifestKey string
+		carriesLists     bool
+	}
+
+	for name, tc := range map[string]struct {
+		rows     []row
+		commands map[string]buildplan.Command
+	}{
+		"the drivers' own rows join by description": {
+			rows: []row{
+				{projectLogKey("SwiftDriver Nuke"+suffix, "Nuke", "Nuke"), targetKey(0, "Nuke", compilation("Nuke")), false},
+				{projectLogKey(`SwiftDriver\ Compilation\ Requirements Nuke`+suffix, "Nuke", "Nuke"), targetKey(2, "Nuke", requirements("Nuke")), true},
+				{projectLogKey(`SwiftDriver\ Compilation Nuke`+suffix, "Nuke", "Nuke"), targetKey(0, "Nuke", compilation("Nuke")), true},
+			},
+			commands: drivers("Nuke", true),
+		},
+		"the planning row is the driver's first sub-event": {
+			rows: []row{
+				{projectLogKey("SwiftDriver Core"+suffix, "Core", "Probe"), targetKey(0, "Core", compilation("Core")), true},
+				{projectLogKey("SwiftCompile normal arm64 /src/Core.swift", "Core", "Probe"), targetKey(0, "Core", compilation("Core")), false},
+			},
+			commands: drivers("Core", true),
+		},
+		"no plain driver": {
+			rows:     []row{{projectLogKey("SwiftDriver Core"+suffix, "Core", "Probe"), "", false}},
+			commands: drivers("Core", false),
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			report := buildanalyzer.Report{}
+			for _, r := range tc.rows {
+				report.Tasks = append(report.Tasks, buildanalyzer.Task{Key: r.key, Ran: true})
+			}
+
+			buildanalyzer.JoinManifest(&report, buildplan.Manifest{Commands: tc.commands})
+
+			for i, r := range tc.rows {
+				assert.Equal(t, r.manifestKey, report.Tasks[i].ManifestKey, "row %d", i)
+				assert.Equal(t, r.carriesLists, len(report.Tasks[i].Outputs) > 0, "row %d", i)
+			}
+		})
+	}
+}
+
 func TestJoinManifest_AttachesSwiftSubEventsToTheirArchsDriver(t *testing.T) {
 	report := buildanalyzer.Report{
 		Tasks: []buildanalyzer.Task{
