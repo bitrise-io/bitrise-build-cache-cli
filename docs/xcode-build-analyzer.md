@@ -167,8 +167,8 @@ observed on Xcode 26.x:
     `PropagatedFailureCommand` (`builddb.IsPropagatedFailure`), marks a
     command llbuild skipped for a failed or missing input, and 14,
     `SkippedCommand` (`builddb.IsSkippedCommand`), one swift-build
-    declined to start (`BuildValue.h`). It decodes an input file's value
-    (see [`FileInfo`](#fileinfo)).
+    declined to start (`BuildValue.h`). `builddb.DecodeFileInfo` decodes
+    an input file's value (see [`FileInfo`](#fileinfo)).
   - `dependencies` packs the adjacency (there is no `rule_dependencies`
     table since llbuild's schema v7): little-endian uint64 slots of
     `key_id<<2 | singleUse<<1 | orderOnly` (llbuild's `SQLiteBuildDB.cpp`).
@@ -978,24 +978,26 @@ them off build.db:
   DerivedData, so only the rules of the manifest's commands (`"C"` + the
   command key) count.
 - **Their input files.** A Command's dependencies (the ones the reader
-  keeps) that are `N` nodes with no dependencies of their own; a node with
-  dependencies is another Command's output. Virtual `<…>` nodes are
-  skipped.
-- **Directory trees.** A `<path>/` node (a `DirectoryTreeSignature` value,
-  kind 5) stands for a tree. The walk follows its `S` rule to each member
-  `N` and each subdirectory's `S`, and its `D` rule to the path's own
-  stat, each once; the `<path>/` node itself is not listed. On Nuke,
-  `CpResource` reads `PrivacyInfo.xcprivacy/`, a file, and no Command reads
-  the file's own node.
-- **Rows.** An `ExistingInput` value gives `size`, `modTime` and `mode`
-  (`st_mode`, file type bits included); a `MissingInput` value a `missing`
-  row with no stat. `readers` counts the plan's Commands that read the
-  file, directly or through a tree, each once.
+  keeps) that are `N` nodes (`builddb.IsFileNodeKey`) with no dependencies
+  of their own; a node with dependencies is another Command's output.
+  Virtual `<…>` nodes are skipped.
+- **Directory trees.** A `<path>/` node (`builddb.IsTreeNodeKey`, a
+  `DirectoryTreeSignature` value, kind 5) stands for a tree. The walk
+  follows its `S` rule to each member `N` and each subdirectory's `S`, and
+  its `D` rule to the path's own stat (`builddb.IsDirectoryKey`), each
+  once; the `<path>/` node itself is not listed. On Nuke, `CpResource`
+  reads `PrivacyInfo.xcprivacy/`, a file, and no Command reads the file's
+  own node.
+- **Rows.** An `ExistingInput` value (`builddb.DecodeFileInfo`) gives
+  `size`, `modTime` and `mode` (`st_mode`, file type bits included); a
+  `MissingInput` value (`builddb.IsMissingInput`) a `missing` row with no
+  stat. `readers` counts the plan's Commands that read the file, directly
+  or through a tree, each once.
 - **`Package.resolved`.** It pins the build's Swift packages, but no
   Command reads it, so build.db has no row for it (none on Kickstarter,
   Nuke or a minimal app). `ListInputFiles` adds the container's own from
   `InputFileOptions.Container`, the `containerPath` in the
-  `build-request.json` beside the manifest (`PlanContainer`):
+  `build-request.json` beside the manifest (`buildplan.Container`):
   `<name>.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/`,
   `<name>.xcworkspace/xcshareddata/swiftpm/` or a package dir's own, when
   it is a project file. It is a row with `readers` 0, which no other row
@@ -1051,7 +1053,8 @@ size are of the normalized table, 9,146 rows before the merge.
 ### `FileInfo`
 
 An input file's value is llbuild's `BuildValue` of kind `ExistingInput`
-(`BuildValue.h`, `FileInfo.h`), 85 bytes, little-endian:
+(`BuildValue.h`, `FileInfo.h`), 85 bytes, little-endian, which
+`builddb.DecodeFileInfo` decodes into a `builddb.FileInfo`:
 
 | Offset | Field |
 |---|---|
@@ -1069,7 +1072,8 @@ Xcode leaves device, inode and checksum zero: on all 69,755 stats of a
 Nuke and a Kickstarter build.db. A `SuccessfulCommand` value (kind 10)
 holds one such stat per output after the same 5-byte header. Any value
 other than a one-stat `ExistingInput` decodes to no `FileInfo`. A
-`MissingInput` value (kind 3) is the kind byte alone.
+`MissingInput` value (kind 3) is the kind byte alone
+(`builddb.IsMissingInput`).
 
 ## Paths (S6b)
 
@@ -1088,7 +1092,7 @@ neither is passed (`xcodeargs.ProjectDir`).
 |---|---|---|
 | `PROJECT_TEMP_DIR` | `/^obj` | the host |
 | the DerivedData | `/^dd` | the host |
-| the project | `/^src` | the host's project dir, else, from the `containerPath` in the `build-request.json` beside the plan's manifest, the dir holding a project or workspace, or a Swift package's own dir; then the git root holding it. A container dir or git root that holds home is not taken |
+| the project | `/^src` | the host's project dir, else, from the `containerPath` in the `build-request.json` beside the plan's manifest (`buildplan.Container`), the dir holding a project or workspace, or a Swift package's own dir; then the git root holding it. A container dir or git root that holds home is not taken |
 | home | `/^home` | the host, else the OS |
 | an Xcode developer dir, `<name>.app/Contents/Developer` | `/^xcode` | the path |
 
@@ -1285,11 +1289,13 @@ in `buildanalyzer`, which nothing under it imports.
     command's rule (S4); `builddb.IsCommandKey` and `builddb.ManifestKey`
     (S5); `builddb.Snapshot.WithPrior`, its `precedes()` check and
     `builddb.ErrNotPreceding`, `Snapshot.Prior`, and the value kinds
-    `builddb.IsPropagatedFailure` and `builddb.IsSkippedCommand` (S6); the
-    `FileInfo` value decode and the node-key kinds (S6b);
-    `builddb.WrittenAt` and `builddb.Unchanged` (S7);
-    `builddb.WhileUnchanged` (S8). `builddbtest/` writes build.db fixtures
-    for tests.
+    `builddb.IsPropagatedFailure` and `builddb.IsSkippedCommand` (S6);
+    `builddb.DecodeFileInfo` into a `builddb.FileInfo`,
+    `builddb.IsMissingInput`, and the node keys `builddb.IsFileNodeKey`,
+    `builddb.IsTreeNodeKey`, `builddb.IsDirectoryKey` and
+    `builddb.NodePath` (S6b); `builddb.WrittenAt` and `builddb.Unchanged`
+    (S7); `builddb.WhileUnchanged` (S8). `builddbtest/` writes build.db
+    fixtures for tests.
   - `filehash/` — the stat-checked, budgeted hashing of input files (S6b).
   - `internal/ctxio/` — reads a context can cut short, shared by the
     readers (S7).

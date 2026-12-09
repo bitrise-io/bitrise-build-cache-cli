@@ -132,6 +132,33 @@ func ManifestKey(ruleKey string) string {
 	return strings.TrimPrefix(ruleKey, commandKind)
 }
 
+// The one-byte tags of a Node rule's key and of a directory's listing and tree signature rules.
+const (
+	nodeKind              = "N"
+	directoryContentsKind = "D"
+	directoryTreeKind     = "S"
+)
+
+// IsFileNodeKey reports whether key is a file Node rule's, not a virtual `<…>` node's.
+func IsFileNodeKey(key string) bool {
+	return len(key) > 1 && strings.HasPrefix(key, nodeKind) && key[1] != '<'
+}
+
+// IsTreeNodeKey reports whether key is a `<path>/` file node, which stands for a directory tree.
+func IsTreeNodeKey(key string) bool {
+	return IsFileNodeKey(key) && strings.HasSuffix(key, "/")
+}
+
+// IsDirectoryKey reports whether key is a directory's tree signature (S) or listing (D) rule's.
+func IsDirectoryKey(key string) bool {
+	return strings.HasPrefix(key, directoryTreeKind) || strings.HasPrefix(key, directoryContentsKind)
+}
+
+// NodePath is the path of the file Node rule key ruleKey.
+func NodePath(ruleKey string) string {
+	return strings.TrimPrefix(ruleKey, nodeKind)
+}
+
 // llbuild's BuildValue kinds, a value's first byte, of a command it did not run.
 const (
 	valueKindPropagatedFailure = 12
@@ -146,6 +173,42 @@ func IsPropagatedFailure(value []byte) bool {
 // IsSkippedCommand reports whether value is a SkippedCommand: swift-build declined to start the command.
 func IsSkippedCommand(value []byte) bool {
 	return len(value) > 0 && value[0] == valueKindSkippedCommand
+}
+
+// FileInfo is llbuild's stat of an input file; Xcode leaves its device, inode and checksum zero.
+type FileInfo struct {
+	Mode    uint64
+	Size    uint64
+	ModTime time.Time
+}
+
+// An ExistingInput value is llbuild's BuildValue kind byte, a uint32 count of FileInfos (one), and
+// the FileInfo: device, inode, mode, size, mtime seconds and nanoseconds as uint64s, then a 32-byte
+// checksum; little-endian (BuildValue.h, FileInfo.h). A MissingInput value is its kind byte alone.
+const (
+	valueKindExistingInput = 2
+	valueKindMissingInput  = 3
+	existingInputValueLen  = 1 + 4 + 6*8 + 32
+)
+
+// DecodeFileInfo returns the stat an ExistingInput value holds, nil for any other value.
+func DecodeFileInfo(value []byte) *FileInfo {
+	if len(value) != existingInputValueLen || value[0] != valueKindExistingInput || binary.LittleEndian.Uint32(value[1:5]) != 1 {
+		return nil
+	}
+
+	field := func(i int) uint64 { return binary.LittleEndian.Uint64(value[5+8*i:]) }
+
+	return &FileInfo{
+		Mode:    field(2),
+		Size:    field(3),
+		ModTime: time.Unix(int64(field(4)), int64(field(5))).UTC(), //nolint:gosec // a Unix time and its nanoseconds
+	}
+}
+
+// IsMissingInput reports whether value is a MissingInput: the build looked for the file and did not find it.
+func IsMissingInput(value []byte) bool {
+	return len(value) == 1 && value[0] == valueKindMissingInput
 }
 
 // Locate returns `<derivedData>/Build/Intermediates.noindex/XCBuildData/build.db`:

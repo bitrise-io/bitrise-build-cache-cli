@@ -224,3 +224,40 @@ func TestLocate_EmptyXCBuildDataDir(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, path)
 }
+
+// requestDir writes a plan dir whose build-request.json holds body; it returns its manifest's path.
+func requestDir(t *testing.T, body string) string {
+	t.Helper()
+
+	dir := filepath.Join(t.TempDir(), "XCBuildData", "abc.xcbuilddata")
+	require.NoError(t, os.MkdirAll(dir, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "build-request.json"), []byte(body), 0o600))
+
+	return filepath.Join(dir, "manifest.json")
+}
+
+func TestContainer_ReadsTheBuildRequestsContainerPath(t *testing.T) {
+	assert.Equal(t, "/repo/ios/App.xcworkspace", buildplan.Container(requestDir(t, `{"containerPath":"/repo/ios/../ios/App.xcworkspace"}`)))
+}
+
+func TestContainer_NoManifestPathReadsNoBuildRequest(t *testing.T) {
+	cwd := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(cwd, "build-request.json"), []byte(`{"containerPath":"/repo/App.xcodeproj"}`), 0o600))
+	t.Chdir(cwd)
+
+	assert.Empty(t, buildplan.Container(""))
+}
+
+func TestContainer_NoneWithoutAUsableBuildRequest(t *testing.T) {
+	for name, body := range map[string]string{
+		"a relative container": `{"containerPath":"App.xcodeproj"}`,
+		"no container":         `{"qos":"default"}`,
+		"not JSON":             `{`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			assert.Empty(t, buildplan.Container(requestDir(t, body)))
+		})
+	}
+
+	assert.Empty(t, buildplan.Container(filepath.Join(t.TempDir(), "manifest.json")), "no build request")
+}

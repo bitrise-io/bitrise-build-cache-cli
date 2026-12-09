@@ -242,6 +242,22 @@ func TestCommandKey_RoundTripsAManifestKey(t *testing.T) {
 	}
 }
 
+func TestNodeKeys_TellFilesTreesAndDirectoriesApart(t *testing.T) {
+	for key, want := range map[string][3]bool{
+		"N/src/a.swift":     {true, false, false},
+		"N/src/Assets/":     {true, true, false},
+		"N<target-A-begin>": {false, false, false},
+		"S\x00/src/Assets":  {false, false, true},
+		"D/src/Assets":      {false, false, true},
+		"CP0:::Ld /dd/App":  {false, false, false},
+		"N":                 {false, false, false},
+		"":                  {false, false, false},
+	} {
+		assert.Equal(t, want, [3]bool{IsFileNodeKey(key), IsTreeNodeKey(key), IsDirectoryKey(key)}, "%q", key)
+	}
+	assert.Equal(t, "/src/a.swift", NodePath("N/src/a.swift"))
+}
+
 func TestValueKinds_ReadTheFirstByte(t *testing.T) {
 	assert.True(t, IsPropagatedFailure([]byte{12}))
 	assert.True(t, IsSkippedCommand([]byte{14, 0}))
@@ -251,6 +267,61 @@ func TestValueKinds_ReadTheFirstByte(t *testing.T) {
 	}
 	assert.False(t, IsPropagatedFailure([]byte{14}))
 	assert.False(t, IsSkippedCommand([]byte{12}))
+}
+
+// LinkedList.swift's ExistingInput value in Nuke's build.db after a `touch`.
+const linkedListAfterHex = "020100000000000000000000000000000000000000a481000000000000220d0000000000002195126b0000000038281d0a000000000000000000000000000000000000000000000000000000000000000000000000"
+
+func mustHex(t *testing.T, s string) []byte {
+	t.Helper()
+
+	b, err := hex.DecodeString(s)
+	require.NoError(t, err)
+
+	return b
+}
+
+func TestDecodeFileInfo_ReadsLlbuildsLayout(t *testing.T) {
+	info := DecodeFileInfo(mustHex(t, linkedListAfterHex))
+
+	require.NotNil(t, info)
+	assert.Equal(t, uint64(0o100644), info.Mode)
+	assert.Equal(t, uint64(3362), info.Size)
+	assert.Equal(t, time.Unix(1796379937, 169683000).UTC(), info.ModTime)
+}
+
+func TestDecodeFileInfo_IsNilForAnyOtherValue(t *testing.T) {
+	file := mustHex(t, linkedListAfterHex)
+	command := append([]byte{}, file...)
+	command[0] = 10 // SuccessfulCommand, one output
+	twoOutputs := append(append([]byte{}, file...), file[5:]...)
+	twoOutputs[1] = 2
+
+	for name, value := range map[string][]byte{
+		"a command's":       command,
+		"two files":         twoOutputs,
+		"a count that lies": append([]byte{2, 2, 0, 0, 0}, file[5:]...),
+		"cut short":         file[:84],
+		"a trailing byte":   append(append([]byte{}, file...), 0),
+		"a missing file":    {3},
+		"a directory's":     {5, 1, 2, 3, 4, 5, 6, 7, 8},
+		"none":              nil,
+	} {
+		assert.Nil(t, DecodeFileInfo(value), name)
+	}
+}
+
+func TestIsMissingInput_OnlyTheBareKindByte(t *testing.T) {
+	assert.True(t, IsMissingInput([]byte{3}))
+
+	for name, value := range map[string][]byte{
+		"an existing file": mustHex(t, linkedListAfterHex),
+		"a missing output": {8},
+		"a trailing byte":  {3, 0},
+		"none":             nil,
+	} {
+		assert.False(t, IsMissingInput(value), name)
+	}
 }
 
 // rules gives each key a row built at builtAt whose value last changed at computedAt.

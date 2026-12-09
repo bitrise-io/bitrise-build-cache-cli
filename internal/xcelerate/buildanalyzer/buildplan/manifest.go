@@ -1,4 +1,4 @@
-// Package buildplan reads the llbuild manifest of an Xcode build plan, a `<hash>.xcbuilddata` dir under XCBuildData.
+// Package buildplan reads the llbuild manifest and build request of an Xcode build plan, a `<hash>.xcbuilddata` dir under XCBuildData.
 package buildplan
 
 import (
@@ -82,6 +82,28 @@ func ParseKey(key string) (int, string) {
 	}
 
 	return priority, m[2]
+}
+
+// Container returns the absolute project, workspace or Swift package path the plan builds, from
+// the build-request.json beside manifestPath; "" when unknown.
+func Container(manifestPath string) string {
+	if manifestPath == "" {
+		return ""
+	}
+
+	body, err := os.ReadFile(filepath.Join(filepath.Dir(manifestPath), paths.XcodeBuildRequestFileName))
+	if err != nil {
+		return ""
+	}
+
+	var request struct {
+		ContainerPath string `json:"containerPath"`
+	}
+	if json.Unmarshal(body, &request) != nil || !filepath.IsAbs(request.ContainerPath) {
+		return ""
+	}
+
+	return filepath.Clean(request.ContainerPath)
 }
 
 // Private — manifest location

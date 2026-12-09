@@ -33,10 +33,10 @@ const (
 
 var buildTime = time.Date(2026, 12, 7, 10, 0, 0, 123456789, time.UTC) //nolint:gochecknoglobals // a fixture
 
-// fileValue is llbuild's ExistingInput value for a stat.
+// fileValue is llbuild's ExistingInput value for a stat: kind 2, one FileInfo, 85 bytes.
 func fileValue(mode, size uint64, modTime time.Time) []byte {
-	value := make([]byte, existingInputValueLen)
-	value[0] = valueKindExistingInput
+	value := make([]byte, 85)
+	value[0] = 2
 	binary.LittleEndian.PutUint32(value[1:], 1)
 
 	for i, field := range []uint64{0, 0, mode, size, uint64(modTime.Unix()), uint64(modTime.Nanosecond())} { //nolint:gosec // a test time
@@ -46,7 +46,8 @@ func fileValue(mode, size uint64, modTime time.Time) []byte {
 	return value
 }
 
-func missingValue() []byte { return []byte{valueKindMissingInput} }
+// missingValue is llbuild's MissingInput value, its kind byte alone.
+func missingValue() []byte { return []byte{3} }
 
 // inputSnap is a build.db of the given rule values and dependencies.
 func inputSnap(values map[string][]byte, deps map[string][]string) builddb.Snapshot {
@@ -362,7 +363,7 @@ func TestListInputFiles_HashesProjectRegularFilesWithTheirBuildStat(t *testing.T
 	}
 	require.NoError(t, os.Chtimes(touched, buildTime, buildTime))
 	require.NoError(t, os.WriteFile(resized, []byte("resized and longer"), 0o600))
-	stat := decodeFileInfo(values["N"+resized])
+	stat := builddb.DecodeFileInfo(values["N"+resized])
 	require.NoError(t, os.Chtimes(resized, stat.ModTime, stat.ModTime), "only the size differs")
 	deps := map[string][]string{}
 	for key := range values {
