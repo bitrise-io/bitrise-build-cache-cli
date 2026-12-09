@@ -43,30 +43,34 @@ func taskFromCommand(cmd activitylog.Command) Task {
 	}
 }
 
-// targetFromSignatureRegexp pulls the target name out of signatures shaped
-// like `Ld /path/Foo.app/Foo normal (in target 'Foo' from project 'Foo')`.
+// targetFromSignatureRegexps pull the target name out of a signature's
+// `(in target 'Foo' from project 'Foo')` clause, or `(in target 'Foo')` with
+// no project; each is anchored on what ends the name, which may hold an
+// apostrophe.
 //
 //nolint:gochecknoglobals // compiled once, read-only
-var targetFromSignatureRegexp = regexp.MustCompile(`in target '([^']+)'`)
+var targetFromSignatureRegexps = []*regexp.Regexp{
+	regexp.MustCompile(`in target '(.+?)' from project '`),
+	regexp.MustCompile(`in target '(.+?)'\)`),
+}
 
 func extractTarget(signature string) string {
-	if m := targetFromSignatureRegexp.FindStringSubmatch(signature); m != nil {
-		return m[1]
+	for _, re := range targetFromSignatureRegexps {
+		if m := re.FindStringSubmatch(signature); m != nil {
+			return m[1]
+		}
 	}
 
 	return ""
 }
 
-// extractTool returns the signature's first word (`Ld`, `SwiftCompile`, …).
+// extractTool returns the signature's first word (`Ld`, `SwiftCompile`, …),
+// without the backslash a log signature escapes the next space with.
 func extractTool(signature string) string {
 	sig := strings.TrimSpace(signature)
-	if sig == "" {
-		return ""
-	}
-
 	if i := strings.IndexAny(sig, " \t"); i > 0 {
-		return sig[:i]
+		sig = sig[:i]
 	}
 
-	return sig
+	return strings.TrimSuffix(sig, `\`)
 }

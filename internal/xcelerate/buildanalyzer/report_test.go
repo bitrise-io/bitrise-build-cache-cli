@@ -86,6 +86,33 @@ func TestReadReport_MissingFile(t *testing.T) {
 	require.ErrorIs(t, err, fs.ErrNotExist)
 }
 
+func TestReadReport_TargetAndToolOfTheSignature(t *testing.T) {
+	const base = 812533954.0
+	type targetTool struct{ target, tool string }
+	signatures := map[string]targetTool{
+		"ExtractAppIntentsMetadata (in target 'Lowe's' from project 'Store')":                                                       {"Lowe's", "ExtractAppIntentsMetadata"},
+		"ExtractAppIntentsMetadata (in target 'Lowe's')":                                                                            {"Lowe's", "ExtractAppIntentsMetadata"},
+		"ExtractAppIntentsMetadata (in target 'Store')":                                                                             {"Store", "ExtractAppIntentsMetadata"},
+		`SwiftDriver\ Compilation Store normal arm64 com.apple.xcode.tools.swift.compiler (in target 'Store' from project 'Store')`: {"Store", "SwiftDriver"},
+		"CreateBuildDirectory /dd/Build/Products":                                                                                   {"", "CreateBuildDirectory"},
+	}
+
+	sections := make([]slftest.Section, 0, len(signatures))
+	for signature := range signatures {
+		sections = append(sections, slftest.Section{Title: signature, Signature: signature, Started: base, Stopped: base + 1, UUID: "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE"})
+	}
+	path := slftest.WriteLog(t, "targets.xcactivitylog", slftest.BuildLog(t, "Build Store", base, base+2, sections))
+
+	report, err := buildanalyzer.ReadReport(path)
+	require.NoError(t, err)
+
+	require.Len(t, report.Tasks, len(signatures))
+	for _, task := range report.Tasks {
+		got := targetTool{task.Target, task.Tool}
+		assert.Equal(t, signatures[task.Key], got, task.Key)
+	}
+}
+
 // TestReadReport_RealSample reads the xcactivitylog package's CasProbe fixture
 // (logFormatVersion 13), shared to avoid committing a second real log.
 func TestReadReport_RealSample(t *testing.T) {
