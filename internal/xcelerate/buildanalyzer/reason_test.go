@@ -7,12 +7,14 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/buildanalyzer/builddb"
 )
 
 func TestClassify_FourBuckets(t *testing.T) {
-	snap := Snapshot{
+	snap := builddb.Snapshot{
 		Iteration: 10,
-		Rules: map[string]RuleResult{
+		Rules: map[string]builddb.RuleResult{
 			"CP0:::ran-this-build-rule": {
 				Key:       "CP0:::ran-this-build-rule",
 				Iteration: 10,
@@ -72,9 +74,9 @@ func TestClassify_FourBuckets(t *testing.T) {
 // TestClassify_RowsUnderIterationZeroAreUnclassified: llbuild writes no rows
 // before a build commits iteration 1, so rows under 0 contradict the DB.
 func TestClassify_RowsUnderIterationZeroAreUnclassified(t *testing.T) {
-	snap := Snapshot{
+	snap := builddb.Snapshot{
 		Iteration: 0,
-		Rules: map[string]RuleResult{
+		Rules: map[string]builddb.RuleResult{
 			"CA": {Key: "CA", Signature: []byte{0x01}},
 			"CB": {Key: "CB", Signature: []byte{0x02}},
 		},
@@ -96,9 +98,9 @@ func TestClassify_RowsUnderIterationZeroAreUnclassified(t *testing.T) {
 }
 
 func TestClassify_OnlyTheCommandRuleMatches(t *testing.T) {
-	snap := Snapshot{
+	snap := builddb.Snapshot{
 		Iteration: 5,
-		Rules: map[string]RuleResult{
+		Rules: map[string]builddb.RuleResult{
 			"CP0:::Ld X":  {Key: "CP0:::Ld X", Iteration: 5, Signature: []byte{0xFF}},
 			"P0:::Ld Y":   {Key: "P0:::Ld Y", Iteration: 5},
 			"CSetupCache": {Key: "CSetupCache", Iteration: 5},
@@ -125,9 +127,9 @@ func TestClassify_OnlyTheCommandRuleMatches(t *testing.T) {
 }
 
 func TestClassify_RanUnlogged_WhenRanIsFalse(t *testing.T) {
-	snap := Snapshot{
+	snap := builddb.Snapshot{
 		Iteration: 7,
-		Rules: map[string]RuleResult{
+		Rules: map[string]builddb.RuleResult{
 			"CP0:::Touched": {Key: "CP0:::Touched", Iteration: 7, Signature: []byte{0x11}},
 		},
 	}
@@ -145,13 +147,13 @@ func TestClassify_RanUnlogged_WhenRanIsFalse(t *testing.T) {
 
 func TestClassify_RerunReplacesEarlierResults(t *testing.T) {
 	report := &Report{Tasks: []Task{{Key: "Ld X", ManifestKey: "P0:::Ld X", Ran: true}}}
-	first := Snapshot{Iteration: 2, Rules: map[string]RuleResult{
+	first := builddb.Snapshot{Iteration: 2, Rules: map[string]builddb.RuleResult{
 		"CP0:::Ld X": {Key: "CP0:::Ld X", Iteration: 2, Signature: []byte{0xAB}},
 	}}
 	require.NoError(t, Classify(t.Context(), report, first))
 	require.Equal(t, "ab", report.Tasks[0].Signature)
 
-	require.NoError(t, Classify(t.Context(), report, Snapshot{Iteration: 3}))
+	require.NoError(t, Classify(t.Context(), report, builddb.Snapshot{Iteration: 3}))
 
 	assert.Equal(t, ReasonCold, report.Tasks[0].ExecutionReason)
 	assert.Zero(t, report.Tasks[0].Iteration)

@@ -5,6 +5,8 @@ import (
 	"encoding/hex"
 	"fmt"
 	"slices"
+
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/buildanalyzer/builddb"
 )
 
 // ExecutionReason is the bucket a task falls into once joined against the build.db Snapshot.
@@ -30,7 +32,7 @@ const (
 // Command rule; tasks without one (compilation-cache queries, build-service setup, …) keep an empty
 // ExecutionReason. snap must be read from the build.db the report's own build left, before any later
 // build. A ctx error leaves report untouched.
-func Classify(ctx context.Context, report *Report, snap Snapshot) error {
+func Classify(ctx context.Context, report *Report, snap builddb.Snapshot) error {
 	if report == nil {
 		return nil
 	}
@@ -69,14 +71,14 @@ func Classify(ctx context.Context, report *Report, snap Snapshot) error {
 	return nil
 }
 
-// lookupRule finds the task's Command rule: build.db keys a command as `C` + its manifest key.
-func lookupRule(rules map[string]RuleResult, task *Task) (RuleResult, bool) {
-	rule, ok := rules["C"+task.ManifestKey]
+// lookupRule finds the task's Command rule.
+func lookupRule(rules map[string]builddb.RuleResult, task *Task) (builddb.RuleResult, bool) {
+	rule, ok := rules[builddb.CommandKey(task.ManifestKey)]
 
 	return rule, ok
 }
 
-func reasonForRule(rule RuleResult, iteration int64, ran bool) ExecutionReason {
+func reasonForRule(rule builddb.RuleResult, iteration int64, ran bool) ExecutionReason {
 	switch {
 	case iteration == 0:
 		// llbuild commits a build's rows with its iteration, which starts at 1.

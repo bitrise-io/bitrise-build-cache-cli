@@ -1,0 +1,331 @@
+//go:build unit
+
+package builddb
+
+import (
+	"context"
+	"database/sql"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/buildanalyzer/builddb/builddbtest"
+)
+
+func TestRead_JoinsRuleResultsToKeyNames(t *testing.T) {
+	path := builddbtest.TempDB(t, 5, []builddbtest.Row{
+		{Key: "CP0:::Compile Foo.swift", BuiltAt: 5, Start: 100.5, Signature: 7750609086073513320},
+		{Key: "CP0:::Link Foo", BuiltAt: 4, ComputedAt: 2, Start: 102.0, Signature: 4762648219942629023},
+		{Key: "N/tmp/Foo.swift", BuiltAt: 5, Start: 100.1, Signature: 1},
+	})
+
+	snap, err := Read(t.Context(), path)
+	require.NoError(t, err)
+	require.Equal(t, int64(5), snap.Iteration)
+	require.Len(t, snap.Rules, 3)
+
+	swift, ok := snap.Rules["CP0:::Compile Foo.swift"]
+	require.True(t, ok)
+	require.Equal(t, int64(5), swift.Iteration)
+	require.NotEmpty(t, swift.Signature)
+	require.InDelta(t, 100.5, swift.BuiltAtStart, 0)
+
+	link, ok := snap.Rules["CP0:::Link Foo"]
+	require.True(t, ok)
+	require.Equal(t, int64(4), link.Iteration)
+	require.Equal(t, int64(2), link.ComputedAt, "a rerun that reproduced its value keeps the older computed_at")
+	require.NotEqual(t, swift.Signature, link.Signature)
+
+	node, ok := snap.Rules["N/tmp/Foo.swift"]
+	require.True(t, ok)
+	require.Equal(t, []byte{0, 0, 0, 0, 0, 0, 0, 1}, node.Signature)
+}
+
+func TestRead_SignatureIsTheBigEndianBitPattern(t *testing.T) {
+	path := builddbtest.TempDB(t, 1, []builddbtest.Row{
+		{Key: "CA", BuiltAt: 1, Signature: 7750609086073513320},
+		{Key: "CB", BuiltAt: 1, Signature: -6934726396605634626},
+		{Key: "CC", BuiltAt: 1, Signature: 0x0102},
+		{Key: "CD", BuiltAt: 1, Signature: 0x0009bf5f920645e2},
+	})
+
+	snap, err := Read(t.Context(), path)
+
+	require.NoError(t, err)
+	assert.Equal(t, "6b8fb1e63853a568", hex.EncodeToString(snap.Rules["CA"].Signature))
+	assert.Equal(t, "9fc2e71583cbe7be", hex.EncodeToString(snap.Rules["CB"].Signature), "two's complement, as llbuild stored it")
+	assert.Equal(t, "0000000000000102", hex.EncodeToString(snap.Rules["CC"].Signature))
+	assert.Equal(t, "0009bf5f920645e2", hex.EncodeToString(snap.Rules["CD"].Signature), "leading zero bytes kept")
+}
+
+func TestRead_RecordsTheClientVersionWithoutCheckingIt(t *testing.T) {
+	path := builddbtest.TempDB(t, 1, []builddbtest.Row{{Key: "CA", BuiltAt: 1}})
+	builddbtest.Exec(t, path, "UPDATE info SET client_version = 10")
+
+	snap, err := Read(t.Context(), path)
+
+	require.NoError(t, err)
+	assert.Equal(t, int64(10), snap.ClientVersion)
+	assert.Contains(t, snap.Rules, "CA")
+}
+
+func TestRead_RefusesASchemaItDoesNotDecode(t *testing.T) {
+	for name, tc := range map[string]struct{ stmt, values string }{
+		"barrier slots": {"UPDATE info SET version = 15", "version 15, client_version 9"},
+		"no info row":   {"DELETE FROM info", "version 0, client_version 0"},
+		"no info table": {"DROP TABLE info", "version 0, client_version 0"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := builddbtest.TempDB(t, 1, []builddbtest.Row{{Key: "CA", BuiltAt: 1}})
+			builddbtest.Exec(t, path, tc.stmt)
+
+			_, err := Read(t.Context(), path)
+
+			require.ErrorIs(t, err, ErrUnsupportedSchema)
+			assert.ErrorContains(t, err, tc.values)
+		})
+	}
+}
+
+func TestRead_RefusesAnEmptyFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "build.db")
+	require.NoError(t, os.WriteFile(path, nil, 0o600))
+
+	_, err := Read(t.Context(), path)
+
+	require.ErrorIs(t, err, ErrUnsupportedSchema)
+}
+
+// TestRead_ReadsTheIDZeroInfoRow: llbuild writes the iteration to the id-0 row only.
+func TestRead_ReadsTheIDZeroInfoRow(t *testing.T) {
+	path := builddbtest.TempDB(t, 5, []builddbtest.Row{{Key: "CA", BuiltAt: 5}})
+	builddbtest.Exec(t, path, "INSERT INTO info(id, version, client_version, iteration) VALUES (1, 16, 8, 99)")
+
+	snap, err := Read(t.Context(), path)
+
+	require.NoError(t, err)
+	assert.Equal(t, int64(5), snap.Iteration)
+	assert.Equal(t, int64(9), snap.ClientVersion)
+}
+
+func TestRead_ParsesDependenciesBLOB(t *testing.T) {
+	path := builddbtest.TempDB(t, 5, []builddbtest.Row{
+		{Key: "CP0:::CompileFoo", BuiltAt: 5, Start: 1, Signature: 111, Deps: []string{"N/tmp/Bar.o"}},
+		{Key: "CP0:::EmitBar", BuiltAt: 5, Start: 1, Signature: 222},
+		{Key: "N/tmp/Bar.o", BuiltAt: 5, Start: 1, Signature: 333, Deps: []string{"CP0:::EmitBar"}},
+	})
+
+	snap, err := Read(t.Context(), path)
+	require.NoError(t, err)
+	require.NotNil(t, snap.Deps)
+
+	require.ElementsMatch(t, []string{"N/tmp/Bar.o"}, snap.Deps["CP0:::CompileFoo"])
+	require.ElementsMatch(t, []string{"CP0:::EmitBar"}, snap.Deps["N/tmp/Bar.o"])
+	require.NotContains(t, snap.Deps, "CP0:::EmitBar", "rules with no deps BLOB are absent from the adjacency")
+}
+
+// TestRead_DropsUnknownDepIDs: a dep whose key_id has no rule_results
+// row is dropped, even when key_names holds its key.
+func TestRead_DropsUnknownDepIDs(t *testing.T) {
+	path := builddbtest.TempDB(t, 1, []builddbtest.Row{
+		{Key: "CA", BuiltAt: 1, Start: 1, Signature: 1, Slots: []uint64{2 << 2, 999 << 2}},
+	})
+	builddbtest.Exec(t, path, "INSERT INTO key_names(id, key) VALUES (2, 'N/never-built')")
+
+	snap, err := Read(t.Context(), path)
+	require.NoError(t, err)
+	require.NotContains(t, snap.Deps, "CA", "a rule left with no deps has no entry")
+}
+
+func TestRead_DropsDepsThatCannotTriggerARerun(t *testing.T) {
+	const orderOnly, singleUse = 1, 2
+	path := builddbtest.TempDB(t, 1, []builddbtest.Row{
+		{Key: "CP0:::Ld", BuiltAt: 1, Slots: []uint64{2 << 2, 3<<2 | orderOnly, 4<<2 | singleUse}},
+		{Key: "N/a.o", BuiltAt: 1},
+		{Key: "N<gate>", BuiltAt: 1},
+		{Key: "Xjob", BuiltAt: 1, Slots: []uint64{2<<2 | singleUse}},
+	})
+
+	snap, err := Read(t.Context(), path)
+
+	require.NoError(t, err)
+	assert.Equal(t, map[string][]string{"CP0:::Ld": {"N/a.o"}}, snap.Deps)
+}
+
+func TestRead_ListsEachDepOnce(t *testing.T) {
+	const orderOnly = 1
+	path := builddbtest.TempDB(t, 1, []builddbtest.Row{
+		{Key: "CP0:::Ld", BuiltAt: 1, Slots: []uint64{3<<2 | orderOnly, 2 << 2, 4 << 2, 2 << 2, 3 << 2, 4 << 2}},
+		{Key: "N/a.o", BuiltAt: 1},
+		{Key: "N/b.o", BuiltAt: 1},
+		{Key: "N/c.o", BuiltAt: 1},
+	})
+
+	snap, err := Read(t.Context(), path)
+
+	require.NoError(t, err)
+	assert.Equal(t, []string{"N/a.o", "N/c.o", "N/b.o"}, snap.Deps["CP0:::Ld"], "first plain slot wins the order")
+}
+
+func TestLocate_PresentAndAbsent(t *testing.T) {
+	dir := t.TempDir()
+	path, err := Locate(dir)
+	require.NoError(t, err)
+	require.Empty(t, path)
+
+	target := filepath.Join(dir, "Build", "Intermediates.noindex", "XCBuildData", "build.db")
+	require.NoError(t, os.MkdirAll(filepath.Dir(target), 0o755))
+	require.NoError(t, os.WriteFile(target, nil, 0o600))
+
+	path, err = Locate(dir)
+	require.NoError(t, err)
+	require.Equal(t, target, path)
+}
+
+func TestRead_PathsThatAreNotURISafe(t *testing.T) {
+	src := builddbtest.TempDB(t, 1, []builddbtest.Row{{Key: "CA", BuiltAt: 1}})
+
+	// Labels, not the names: a subtest's TempDir keeps `#` and `%` from its name.
+	for label, name := range map[string]string{"hash": "App#2-abc", "question": "App?q-abc", "percent": "App%41-abc", "space": "My App-abc"} {
+		for _, form := range []string{"absolute", "relative", "double-slash"} {
+			t.Run(label+" "+form, func(t *testing.T) {
+				root := t.TempDir()
+				path := filepath.Join(name, "build.db")
+				require.NoError(t, os.Mkdir(filepath.Join(root, name), 0o755))
+				copyFile(t, src, filepath.Join(root, path))
+				switch form {
+				case "relative":
+					t.Chdir(root)
+				case "double-slash":
+					path = "/" + filepath.Join(root, path)
+				default:
+					path = filepath.Join(root, path)
+				}
+				before := listTree(t, root)
+
+				snap, err := Read(t.Context(), path)
+
+				assert.Equal(t, before, listTree(t, root), "the read creates no file")
+				require.NoError(t, err)
+				assert.Contains(t, snap.Rules, "CA")
+			})
+		}
+	}
+}
+
+// TestRead_ReadsUncheckpointedWAL: a writer still holding the DB keeps
+// its commits in build.db-wal, which an immutable open would not see.
+func TestRead_ReadsUncheckpointedWAL(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "build.db")
+	builddbtest.Write(t, path, 3, []builddbtest.Row{{Key: "CA", BuiltAt: 3, Signature: 42}})
+
+	writer, err := sql.Open("sqlite", "file:"+path)
+	require.NoError(t, err)
+	writer.SetMaxOpenConns(1)
+	t.Cleanup(func() { _ = writer.Close() })
+
+	for _, stmt := range []string{
+		"PRAGMA journal_mode=WAL",
+		"PRAGMA wal_autocheckpoint=0",
+		"UPDATE info SET iteration = 4",
+		"INSERT INTO key_names(id, key) VALUES (2, 'CB')",
+		"INSERT INTO rule_results(key_id, value, signature, built_at, computed_at, start, end, dependencies) VALUES (2, x'00', 42, 4, 4, 0, 0.01, NULL)",
+	} {
+		_, err := writer.ExecContext(t.Context(), stmt)
+		require.NoError(t, err, stmt)
+	}
+
+	snap, err := Read(t.Context(), path)
+
+	require.NoError(t, err)
+	assert.Equal(t, int64(4), snap.Iteration)
+	assert.Contains(t, snap.Rules, "CB")
+}
+
+// TestRead_RefusesABuildInProgress: llbuild runs a whole build in one
+// BEGIN EXCLUSIVE transaction of a rollback-journal DB.
+func TestRead_RefusesABuildInProgress(t *testing.T) {
+	path := builddbtest.TempDB(t, 1, []builddbtest.Row{{Key: "CA", BuiltAt: 1}})
+
+	writer, err := sql.Open("sqlite", "file:"+path)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = writer.Close() })
+	conn, err := writer.Conn(t.Context())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = conn.Close() })
+
+	for _, stmt := range []string{"BEGIN EXCLUSIVE", "UPDATE rule_results SET built_at = 2", "UPDATE info SET iteration = 2"} {
+		_, err := conn.ExecContext(t.Context(), stmt)
+		require.NoError(t, err, stmt)
+	}
+	require.FileExists(t, path+"-journal")
+
+	_, err = Read(t.Context(), path)
+
+	require.ErrorIs(t, err, ErrInFlux)
+}
+
+func TestWhileUnchanged_RejectsAWriteDuringTheRead(t *testing.T) {
+	for name, readErr := range map[string]error{"read ok": nil, "torn read": assert.AnError} {
+		t.Run(name, func(t *testing.T) {
+			path := builddbtest.TempDB(t, 1, []builddbtest.Row{{Key: "CA", BuiltAt: 1}})
+
+			_, err := whileUnchanged(path, func() (int, error) {
+				later := time.Now().Add(time.Hour)
+
+				return 0, errors.Join(readErr, os.Chtimes(path, later, later))
+			})
+
+			require.ErrorIs(t, err, ErrInFlux)
+		})
+	}
+}
+
+func TestWhileUnchanged_ReportsAStoppedReadAsStopped(t *testing.T) {
+	path := builddbtest.TempDB(t, 1, []builddbtest.Row{{Key: "CA", BuiltAt: 1}})
+
+	for _, ctxErr := range []error{context.Canceled, context.DeadlineExceeded} {
+		t.Run(ctxErr.Error(), func(t *testing.T) {
+			_, err := whileUnchanged(path, func() (int, error) {
+				later := time.Now().Add(time.Hour)
+
+				return 0, errors.Join(fmt.Errorf("scan: %w", ctxErr), os.Chtimes(path, later, later))
+			})
+
+			require.ErrorIs(t, err, ctxErr)
+			assert.NotErrorIs(t, err, ErrInFlux)
+		})
+	}
+}
+
+// Private — test helpers.
+
+func copyFile(t *testing.T, src, dst string) {
+	t.Helper()
+
+	data, err := os.ReadFile(src)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(dst, data, 0o600))
+}
+
+func listTree(t *testing.T, root string) []string {
+	t.Helper()
+
+	var paths []string
+	require.NoError(t, filepath.WalkDir(root, func(path string, _ fs.DirEntry, err error) error {
+		rel, relErr := filepath.Rel(root, path)
+		paths = append(paths, rel)
+
+		return errors.Join(err, relErr)
+	}))
+
+	return paths
+}
