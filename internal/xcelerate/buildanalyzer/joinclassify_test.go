@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/buildanalyzer"
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/buildanalyzer/builddb"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/buildanalyzer/buildplan"
 )
 
@@ -33,9 +34,9 @@ func TestJoinClassify_EndToEnd(t *testing.T) {
 		pngKey:     {Tool: "shell", Description: "CopyPNGFile Icon.png"},
 	}}
 	buildanalyzer.JoinManifest(&report, manifest)
-	snap := buildanalyzer.Snapshot{Iteration: 7, Rules: map[string]buildanalyzer.RuleResult{
-		"C" + ldKey:      {Key: "C" + ldKey, Iteration: 7, Signature: []byte{0x11, 0x22}},
-		"C" + compileKey: {Key: "C" + compileKey, Iteration: 2, Signature: []byte{0x33}},
+	snap := builddb.Snapshot{Iteration: 7, Rules: map[string]builddb.RuleResult{
+		builddb.CommandKey(ldKey):      {Key: builddb.CommandKey(ldKey), Iteration: 7, Signature: []byte{0x11, 0x22}},
+		builddb.CommandKey(compileKey): {Key: builddb.CommandKey(compileKey), Iteration: 2, Signature: []byte{0x33}},
 	}}
 
 	require.NoError(t, buildanalyzer.Classify(t.Context(), &report, snap))
@@ -65,9 +66,9 @@ func TestJoinClassify_ARowTakesItsOwnTargetsRule(t *testing.T) {
 		bar: {Tool: "shell", Description: desc},
 	}}
 	buildanalyzer.JoinManifest(&report, manifest)
-	snap := buildanalyzer.Snapshot{Iteration: 7, Rules: map[string]buildanalyzer.RuleResult{
-		"C" + foo: {Key: "C" + foo, Iteration: 7},
-		"C" + bar: {Key: "C" + bar, Iteration: 3},
+	snap := builddb.Snapshot{Iteration: 7, Rules: map[string]builddb.RuleResult{
+		builddb.CommandKey(foo): {Key: builddb.CommandKey(foo), Iteration: 7},
+		builddb.CommandKey(bar): {Key: builddb.CommandKey(bar), Iteration: 3},
 	}}
 
 	require.NoError(t, buildanalyzer.Classify(t.Context(), &report, snap))
@@ -95,8 +96,8 @@ func TestJoinClassify_SwiftSubEventsCarryTheirDriversRule(t *testing.T) {
 		driver: {Tool: "swift-driver-compilation", Description: desc},
 	}}
 	buildanalyzer.JoinManifest(&report, manifest)
-	snap := buildanalyzer.Snapshot{Iteration: 4, Rules: map[string]buildanalyzer.RuleResult{
-		"C" + driver: {Key: "C" + driver, Iteration: 4, Signature: []byte{0x0c}},
+	snap := builddb.Snapshot{Iteration: 4, Rules: map[string]builddb.RuleResult{
+		builddb.CommandKey(driver): {Key: builddb.CommandKey(driver), Iteration: 4, Signature: []byte{0x0c}},
 	}}
 
 	require.NoError(t, buildanalyzer.Classify(t.Context(), &report, snap))

@@ -118,9 +118,10 @@ No flags required. Every Xcode build writes these as a side-effect.
 
 ### 1. `build.db` — llbuild incremental state
 
-Path on Xcode 26: `<DerivedData>/Build/Intermediates.noindex/XCBuildData/build.db`.
-It sits next to the `<build-hex>.xcbuilddata/` dirs, not inside one, and
-covers every plan in them: one row per rule key, shared by all the plans.
+Path on Xcode 26: `<DerivedData>/Build/Intermediates.noindex/XCBuildData/build.db`,
+read by `builddb`. It sits next to the `<build-hex>.xcbuilddata/` dirs, not
+inside one, and covers every plan in them: one row per rule key, shared by
+all the plans.
 
 SQLite database. Source of "did this task's signature change". Key tables as
 observed on Xcode 26.x:
@@ -129,7 +130,8 @@ observed on Xcode 26.x:
   pool for rule keys. Keys carry a one-byte rule-kind prefix: `C` for a
   Command rule (manifest-command-keyed), `N` for a Node rule (file /
   virtual node). The classifier looks up a Task's rule as
-  `"C" + Task.ManifestKey`; a Task without one gets no reason.
+  `builddb.CommandKey(Task.ManifestKey)`, `"C"` + the key; a Task without
+  one gets no reason.
 - `rule_results (key_id, value BLOB, signature INTEGER, built_at INTEGER,
   computed_at INTEGER, start REAL, end REAL, dependencies BLOB)`.
   - `built_at` is **an iteration counter, not a timestamp**: the
@@ -152,7 +154,7 @@ observed on Xcode 26.x:
   id 0. `iteration` drives the classifier; llbuild commits it, from 1, in
   the same transaction as the build's rows. The reader refuses any
   `version` but 17, the dependency-slot layout it decodes, and a DB with
-  no info table or row (`ErrBuildDBUnsupportedSchema`). `client_version`
+  no info table or row (`builddb.ErrUnsupportedSchema`). `client_version`
   is llbuild's key and value encoding version (9 on every DB seen),
   recorded but not checked.
 
@@ -654,7 +656,7 @@ Command Values get the byte-level diff only.
 |---|---|
 | S2 | xcactivitylog → flat list of tasks with duration. No manifest, no build.db. |
 | S3 | manifest join: `Planned`, Inputs / Outputs / Args and `Priority` / `ManifestKey` from the Command a row's description and target match (`\X` escapes and whitespace runs normalized); swift sub-events (`SwiftCompile`, `SwiftEmitModule`, `SwiftDriverJobDiscovery` and the driver's `SwiftDriver <target>` planning row) attributed to their target's driver for their arch, `SwiftDriver Compilation Requirements` for the emit-module job's rows (the plain driver when the plan has none) and `SwiftDriver Compilation` for the rest, told apart by project among same-arch drivers (none unless exactly one is the row's project's), each driver's file lists on one row; planned-only tasks; Dependency edges between Task.Keys. |
-| S4 | build.db read (`modernc.org/sqlite`, pure Go) → `Task.ExecutionReason` / `Task.Iteration` / `Task.Signature`; `Iteration` is `built_at`, an iteration counter, not a wall-clock timestamp. |
+| S4 | build.db read (`builddb.Read`, `modernc.org/sqlite`, pure Go) → `Task.ExecutionReason` / `Task.Iteration` / `Task.Signature`; `Iteration` is `built_at`, an iteration counter, not a wall-clock timestamp. |
 | S5 | Upstream attribution over the `rule_results.dependencies` adjacency: `C -> N -> C` two-hop walks, `Task.UpstreamRanCount`, `Task.RootCause`, `Task.ChangeCauseKeys` (truncated at 10 + `…`), Report-level `RootCauseKeys`; head-of-chain filter, Gate walk-through, nearest-ran-ancestor fallthrough. |
 | S6 | Classification against the prior copy: `Task.SignatureChanged`, `PriorValueHex` / `CurrentValueHex`, byte-level diff and `FileInfo`, `new-task`, `Report.FileChanges`; `precedes()` drops a copy another build came between. |
 | S7 | `Run`, one entry point: partial reports, `build.derivedDataPath`, the prior status, the build.db stage's budget. |
@@ -685,8 +687,9 @@ in `buildanalyzer`, which nothing under it imports.
     the plan's `build-request.json` (S6b); `buildplan.ManifestFor` names a
     plan's manifest (S7).
   - `builddb/` — the `modernc.org/sqlite` reader for build.db:
-    `builddb.Read` returns a `Snapshot` of its rules, adjacency included
-    (S4); `Snapshot.WithPrior` and `precedes()` (S6); the `FileInfo` value
+    `builddb.Locate` finds it, `builddb.Read` returns a `Snapshot` of its
+    rules, adjacency included, and `builddb.CommandKey` names a manifest
+    command's rule (S4); `Snapshot.WithPrior` and `precedes()` (S6); the `FileInfo` value
     decode and the node-key kinds (S6b); `builddb.WrittenAt` and
     `builddb.Unchanged` (S7); `builddb.WhileUnchanged` (S8). `builddbtest/`
     writes build.db fixtures for tests.

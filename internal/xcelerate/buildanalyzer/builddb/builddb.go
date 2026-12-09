@@ -1,4 +1,5 @@
-package buildanalyzer
+// Package builddb reads llbuild's build.db, the rule state Xcode keeps under XCBuildData.
+package builddb
 
 import (
 	"context"
@@ -55,9 +56,14 @@ type Snapshot struct {
 	ClientVersion int64
 }
 
-// LocateBuildDB returns `<derivedData>/Build/Intermediates.noindex/XCBuildData/build.db`:
+// CommandKey is the rule key build.db gives the manifest command keyed manifestKey.
+func CommandKey(manifestKey string) string {
+	return "C" + manifestKey
+}
+
+// Locate returns `<derivedData>/Build/Intermediates.noindex/XCBuildData/build.db`:
 // Xcode 26 keeps one DB there for every `.xcbuilddata` sibling; "" when there is none.
-func LocateBuildDB(derivedData string) (string, error) {
+func Locate(derivedData string) (string, error) {
 	path := filepath.Join(paths.XcodeBuildDataDir(derivedData), paths.XcodeBuildDBFileName)
 
 	info, err := os.Stat(path)
@@ -76,15 +82,15 @@ func LocateBuildDB(derivedData string) (string, error) {
 	return path, nil
 }
 
-// ErrBuildDBUnsupportedSchema means build.db's schema version is not one the reader decodes.
-var ErrBuildDBUnsupportedSchema = errors.New("unsupported build.db schema")
+// ErrUnsupportedSchema means build.db's schema version is not one the reader decodes.
+var ErrUnsupportedSchema = errors.New("unsupported build.db schema")
 
-// ErrBuildDBInFlux means build.db changed during a read or holds a non-empty journal, so the read may be torn or a later build's.
-var ErrBuildDBInFlux = errors.New("build.db is being written, or left mid-write by a build that did not finish")
+// ErrInFlux means build.db changed during a read or holds a non-empty journal, so the read may be torn or a later build's.
+var ErrInFlux = errors.New("build.db is being written, or left mid-write by a build that did not finish")
 
-// ReadBuildDB opens path read-only and returns a Snapshot joining every
+// Read opens path read-only and returns a Snapshot joining every
 // `rule_results` row to its `key_names.key`. We hold no handles after return.
-func ReadBuildDB(ctx context.Context, path string) (Snapshot, error) {
+func Read(ctx context.Context, path string) (Snapshot, error) {
 	// Cleaned once, so the stats and the URI name the same file: a URI reads a leading `//` as an authority.
 	path = filepath.Clean(path)
 
@@ -159,7 +165,7 @@ func statBuildDB(path string) (buildDBState, error) {
 	return buildDBState{modTime: info.ModTime(), size: info.Size(), midWrite: err == nil && journal.Size() > 0}, nil
 }
 
-// whileUnchanged runs read and fails with ErrBuildDBInFlux unless path was idle and unchanged throughout;
+// whileUnchanged runs read and fails with ErrInFlux unless path was idle and unchanged throughout;
 // a context error from read is returned as is.
 func whileUnchanged[T any](path string, read func() (T, error)) (T, error) {
 	var zero T
@@ -170,7 +176,7 @@ func whileUnchanged[T any](path string, read func() (T, error)) (T, error) {
 	}
 
 	if before.midWrite {
-		return zero, ErrBuildDBInFlux
+		return zero, ErrInFlux
 	}
 
 	out, readErr := read()
@@ -183,7 +189,7 @@ func whileUnchanged[T any](path string, read func() (T, error)) (T, error) {
 	case err != nil:
 		return zero, err
 	case after.midWrite || after.size != before.size || !after.modTime.Equal(before.modTime):
-		return zero, ErrBuildDBInFlux
+		return zero, ErrInFlux
 	case readErr != nil:
 		return zero, readErr
 	}
@@ -217,7 +223,7 @@ func readInfo(ctx context.Context, db queryer) (Snapshot, error) {
 	}
 
 	if version != buildDBSchemaVersion {
-		return Snapshot{}, fmt.Errorf("%w: version %d, client_version %d", ErrBuildDBUnsupportedSchema, version, snap.ClientVersion)
+		return Snapshot{}, fmt.Errorf("%w: version %d, client_version %d", ErrUnsupportedSchema, version, snap.ClientVersion)
 	}
 
 	return snap, nil
