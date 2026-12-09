@@ -275,10 +275,14 @@ analyzed either.
 
 A `Report` is one build: `build` (a `BuildMeta`) describes the log's
 primary build section, and `tasks` holds one `Task` per command the log
-ran, in log order. A Task's `key` is the section signature, which can
-repeat within a Report: a target built for two SDKs runs some of its
-signatures twice. Each stage fills its own fields; the tables say which
-stage sets each.
+ran, in log order, followed by one per manifest command no log section
+joined. A ran Task's `key` starts as its section signature, which can
+repeat: a target built for two SDKs runs some of its signatures twice. The
+join gives each Task that represents a manifest command a key no other
+Task has, so each `Dependency`'s `from` and `to` names one Task. A joined
+Task's `manifestKey` names its llbuild command; build.db keys that
+command's rule `C` + the same key (S4). Each stage fills its own fields;
+the tables say which stage sets each.
 
 ### Report
 
@@ -286,6 +290,8 @@ stage sets each.
 |---|---|---|
 | `build` | log read (S2) | The log's primary build, a `BuildMeta`. |
 | `tasks` | log read (S2) | One `Task` per command section in the log, in log order; `null`, not `[]`, when the log has none. |
+| `tasks` (appended) | manifest join (S3) | One planned-only `Task` per described manifest command no row joined, in manifest-key order. |
+| `dependencies` | manifest join (S3) | `Dependency` edges between Tasks, sorted by `from`, then `to`. Absent when there are none. |
 
 ### BuildMeta
 
@@ -301,11 +307,28 @@ stage sets each.
 | Field | Set by | Meaning |
 |---|---|---|
 | `key` | log read (S2) | The section signature. |
-| `target` | log read (S2) | The name in the signature's `in target 'X'` clause; absent when there is none. |
-| `tool` | log read (S2) | The signature's first word as written (`Ld`, `SwiftCompile`, …): a prose signature gives a prose word (`Create` from `Create build request`), and an escaped space keeps its backslash (`SwiftDriver\`). |
-| `startedAt` | log read (S2) | When the section started, UTC. |
-| `duration` | log read (S2) | How long it ran, in nanoseconds. |
+| `key` | manifest join (S3) | On a planned-only task, the command's description followed by ` (in target 'X')` when it has a target. A task holding its command's file lists takes the full manifest key instead when another task's key would be the same (one target built for several SDKs). |
+| `target` | log read (S2) | The name in the signature's `in target 'X'` clause; absent when there is none. On a planned-only task, the target the manifest key names. |
+| `tool` | log read (S2) | The signature's first word as written (`Ld`, `SwiftCompile`, …), less the backslash of an escaped space (`SwiftDriver` from `SwiftDriver\ Compilation …`): a prose signature gives a prose word (`Create` from `Create build request`). On a planned-only task, the description's. |
+| `startedAt` | log read (S2) | When the section started, UTC. Absent on a planned-only task. |
+| `duration` | log read (S2) | How long it ran, in nanoseconds. Absent on a planned-only task. |
+| `planned` | manifest join (S3) | True: the task joined a manifest command, by description and target, or, as a swift sub-event, its target's driver. |
 | `ran` | log read (S2) | True: the log has a section for the task. |
+| `inputs`, `outputs` | manifest join (S3) | The command's declared file paths and virtual nodes. A swift driver's go on one task only: its own row, else its first sub-event. |
+| `args` | manifest join (S3) | The command's argv; only `shell` commands carry one. |
+| `priority` | manifest join (S3) | The manifest key's `P<N>:`, swift-build's task priority: a higher one is scheduled first among ready tasks. |
+| `manifestKey` | manifest join (S3) | The command's full llbuild key, `P<N>:` prefix included. |
+
+### Dependency
+
+| Field | Set by | Meaning |
+|---|---|---|
+| `from` | manifest join (S3) | The `key` of the task whose command outputs a file. |
+| `to` | manifest join (S3) | The `key` of the task whose command inputs that file, or a directory-tree input (`p/`) holding it. |
+
+Edges join described commands only: ordering that runs through Gate nodes
+or other virtual nodes is not in the graph, and a task never depends on
+itself.
 
 ### Example
 
@@ -350,6 +373,76 @@ tasks (home and DerivedData paths anonymised):
 }
 ```
 
+### Example: the manifest join
+
+`ReadReport` and `JoinManifest` on a Nuke 14.0.0 edit build (Xcode 27,
+plan `958aa5a5aff23179544adb48b3bcdf1b`): the `Lint` script phase that ran,
+one of the swift driver's compile rows, and the planned-only task that
+writes the script, with the edge between them. Three of 112 tasks and one
+of 101 dependencies:
+
+```jsonc
+{
+  "build": {
+    "title": "Building project Nuke with scheme Nuke",
+    "startedAt": "2026-12-09T13:01:47.444188952Z",
+    "finishedAt": "2026-12-09T13:01:52.83435595Z",
+    "duration": 5390166997,
+    "buildDescriptionHash": "958aa5a5aff23179544adb48b3bcdf1b"
+  },
+  "tasks": [
+    {
+      "key": "PhaseScriptExecution Lint <DerivedData>/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/Script-0C06C96F22E47FD1000AA0A6.sh (in target 'Nuke' from project 'Nuke')",
+      "target": "Nuke",
+      "tool": "PhaseScriptExecution",
+      "startedAt": "2026-12-09T13:01:48.351423025Z",
+      "duration": 18553972,
+      "planned": true,
+      "ran": true,
+      "inputs": [
+        "<DerivedData>/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/Script-0C06C96F22E47FD1000AA0A6.sh",
+        "<target-Nuke-3bebe025f6553e4f4763e06c2b1fbff0a44a791fbff50acbc3175a13e3689a81-SDKROOT:macosx27.0:SDK_VARIANT:macos-entry>"
+        // one more virtual node
+      ],
+      "outputs": [
+        "<execute-shell-script-3bebe025f6553e4f4763e06c2b1fbff0b91be28adb6453f9384fb3adad92a575-target-Nuke-3bebe025f6553e4f4763e06c2b1fbff0a44a791fbff50acbc3175a13e3689a81-SDKROOT:macosx27.0:SDK_VARIANT:macos>"
+      ],
+      "args": ["/bin/sh", "-c", "<DerivedData>/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/Script-0C06C96F22E47FD1000AA0A6.sh"],
+      "priority": 2,
+      "manifestKey": "P2:target-Nuke-3bebe025f6553e4f4763e06c2b1fbff0a44a791fbff50acbc3175a13e3689a81-SDKROOT:macosx27.0:SDK_VARIANT:macos:Debug:PhaseScriptExecution Lint <DerivedData>/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/Script-0C06C96F22E47FD1000AA0A6.sh"
+    },
+    {
+      // a swift sub-event: its driver's own row holds the file lists
+      "key": "SwiftCompile normal arm64 /Users/<user>/Nuke/Sources/Nuke/Caching/DataCache.swift (in target 'Nuke' from project 'Nuke')",
+      "target": "Nuke",
+      "tool": "SwiftCompile",
+      "startedAt": "2026-12-09T13:01:51.598763942Z",
+      "duration": 421047,
+      "planned": true,
+      "ran": true,
+      "manifestKey": "P0:target-Nuke-3bebe025f6553e4f4763e06c2b1fbff0a44a791fbff50acbc3175a13e3689a81-SDKROOT:macosx27.0:SDK_VARIANT:macos:Debug:SwiftDriver Compilation Nuke normal arm64 com.apple.xcode.tools.swift.compiler"
+    },
+    {
+      // planned-only: no startedAt, duration or ran
+      "key": "WriteAuxiliaryFile <DerivedData>/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/Script-0C06C96F22E47FD1000AA0A6.sh (in target 'Nuke')",
+      "target": "Nuke",
+      "tool": "WriteAuxiliaryFile",
+      "planned": true,
+      "inputs": ["<target-Nuke-3bebe025f6553e4f4763e06c2b1fbff0a44a791fbff50acbc3175a13e3689a81-SDKROOT:macosx27.0:SDK_VARIANT:macos-immediate>"],
+      "outputs": ["<DerivedData>/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/Script-0C06C96F22E47FD1000AA0A6.sh"],
+      "priority": 2,
+      "manifestKey": "P2:target-Nuke-3bebe025f6553e4f4763e06c2b1fbff0a44a791fbff50acbc3175a13e3689a81-SDKROOT:macosx27.0:SDK_VARIANT:macos:Debug:WriteAuxiliaryFile <DerivedData>/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/Script-0C06C96F22E47FD1000AA0A6.sh"
+    }
+  ],
+  "dependencies": [
+    {
+      "from": "WriteAuxiliaryFile <DerivedData>/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/Script-0C06C96F22E47FD1000AA0A6.sh (in target 'Nuke')",
+      "to": "PhaseScriptExecution Lint <DerivedData>/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/Script-0C06C96F22E47FD1000AA0A6.sh (in target 'Nuke' from project 'Nuke')"
+    }
+  ]
+}
+```
+
 ### Source records
 
 What each reader returns, and the Report fields it feeds.
@@ -358,6 +451,7 @@ What each reader returns, and the Report fields it feeds.
 |---|---|---|
 | `activitylog` | `Build` | `build`: `DescriptionHash` → `buildDescriptionHash`, the other fields by name. |
 | `activitylog` | `Command` | One `Task`: `Signature` → `key`, with `target` and `tool` read off it; `StartedAt` → `startedAt`; `Duration` → `duration`; `ran` is true. |
+| `buildplan` | `Command`, keyed by its manifest key in `Manifest.Commands` | The joined Task, or a planned-only one: the key → `manifestKey`, with `priority` and, on a planned-only task, `target` read off it (`buildplan.ParseKey`); `Inputs`, `Outputs`, `Args` by name; `Description` is the join key, and a planned-only task's `key` and `tool`. `Tool` (llbuild's label) feeds no field. Every pair of a command's output and another's input → one `Dependency`. |
 
 The `Command` behind the `Ld` task above:
 
@@ -366,6 +460,26 @@ activitylog.Command{
 	Signature: "Ld /Users/<user>/Library/Developer/Xcode/DerivedData/CasProbe-<hash>/Build/Products/Debug-iphonesimulator/CasProbe.app/CasProbe normal (in target 'CasProbe' from project 'CasProbe')",
 	StartedAt: time.Date(2026, 10, 1, 7, 52, 40, 311517953, time.UTC),
 	Duration:  21604061 * time.Nanosecond,
+}
+```
+
+The manifest command behind the Nuke `Lint` task, keyed
+`P2:target-Nuke-3bebe025f6553e4f4763e06c2b1fbff0a44a791fbff50acbc3175a13e3689a81-SDKROOT:macosx27.0:SDK_VARIANT:macos:Debug:PhaseScriptExecution Lint <DerivedData>/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/Script-0C06C96F22E47FD1000AA0A6.sh`
+(its `env`, which `buildplan` doesn't read, left out):
+
+```go
+buildplan.Command{
+	Tool:        "shell",
+	Description: "PhaseScriptExecution Lint <DerivedData>/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/Script-0C06C96F22E47FD1000AA0A6.sh",
+	Inputs: []string{
+		"<DerivedData>/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/Script-0C06C96F22E47FD1000AA0A6.sh",
+		"<target-Nuke-3bebe025f6553e4f4763e06c2b1fbff0a44a791fbff50acbc3175a13e3689a81-SDKROOT:macosx27.0:SDK_VARIANT:macos-ModuleVerifierTaskProducer>",
+		"<target-Nuke-3bebe025f6553e4f4763e06c2b1fbff0a44a791fbff50acbc3175a13e3689a81-SDKROOT:macosx27.0:SDK_VARIANT:macos-entry>",
+	},
+	Outputs: []string{
+		"<execute-shell-script-3bebe025f6553e4f4763e06c2b1fbff0b91be28adb6453f9384fb3adad92a575-target-Nuke-3bebe025f6553e4f4763e06c2b1fbff0a44a791fbff50acbc3175a13e3689a81-SDKROOT:macosx27.0:SDK_VARIANT:macos>",
+	},
+	Args: []string{"/bin/sh", "-c", "<DerivedData>/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/Script-0C06C96F22E47FD1000AA0A6.sh"},
 }
 ```
 
