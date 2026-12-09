@@ -27,11 +27,11 @@ type (
 	UnlinkResult = xa.UnlinkResult
 )
 
-// Link wires each XCBuildConfiguration in the referenced project(s) to the
-// override xcconfig written by `activate xcode`. Required on Xcode 27+ IDE
-// builds — Xcode no longer propagates the `XCODE_XCCONFIG_FILE` user-env
-// override to SwiftBuild, so the project is the only route into the IDE's
-// compilation tasks.
+// Link wires each build configuration in the referenced project(s), in
+// project.pbxproj or project.xcproj format, to the override xcconfig written
+// by `activate xcode`. Required on Xcode 27+ IDE builds — Xcode no longer
+// propagates the `XCODE_XCCONFIG_FILE` user-env override to SwiftBuild, so
+// the project is the only route into the IDE's compilation tasks.
 func (a *Activator) Link(_ context.Context, projectPath string) (LinkResult, error) {
 	if runtime.GOOS != utils.DarwinGOOS {
 		return LinkResult{}, ErrUnsupportedPlatform
@@ -58,9 +58,9 @@ func (a *Activator) Link(_ context.Context, projectPath string) (LinkResult, err
 	return result, nil
 }
 
-// Unlink strips Link's `#include?` block and removes any sibling xcconfig it
-// created. `baseConfigurationReference` set by Link is NOT reverted: pbxproj
-// offers no way to distinguish user-set from link-set.
+// Unlink strips Link's `#include?` block, removes any sibling xcconfig it
+// created and the project's references to it. References to the project's
+// own xcconfigs are left in place.
 func (a *Activator) Unlink(_ context.Context, projectPath string) (UnlinkResult, error) {
 	if runtime.GOOS != utils.DarwinGOOS {
 		return UnlinkResult{}, ErrUnsupportedPlatform

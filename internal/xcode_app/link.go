@@ -50,9 +50,34 @@ func Link(osProxy utils.OsProxy, p LinkParams) (LinkResult, error) {
 		return LinkResult{}, err
 	}
 
+	formats, err := detectProjectFormats(osProxy, projects)
+	if err != nil {
+		return LinkResult{}, err
+	}
+
+	xcprojPlans := make(map[string]*xcprojLinkPlan)
+	for i, proj := range projects {
+		switch formats[i] {
+		case projectFormatNone:
+			return LinkResult{}, fmt.Errorf("%s has neither %s nor %s", proj, paths.XcodeProjectPbxprojFileName, paths.XcodeProjectXcprojFileName)
+		case projectFormatXcproj:
+			plan, err := prepareXcprojLink(osProxy, proj)
+			if err != nil {
+				return LinkResult{}, err
+			}
+			xcprojPlans[proj] = plan
+		case projectFormatPbxproj:
+		}
+	}
+
 	var result LinkResult
 	for _, proj := range projects {
-		if err := linkOneProject(osProxy, proj, p.OverrideXCConfigPath, &result); err != nil {
+		if plan, ok := xcprojPlans[proj]; ok {
+			err = plan.apply(osProxy, p.OverrideXCConfigPath, &result)
+		} else {
+			err = linkPbxproj(osProxy, proj, p.OverrideXCConfigPath, &result)
+		}
+		if err != nil {
 			return result, err
 		}
 	}
@@ -66,9 +91,33 @@ func Unlink(osProxy utils.OsProxy, p LinkParams) (UnlinkResult, error) {
 		return UnlinkResult{}, err
 	}
 
+	formats, err := detectProjectFormats(osProxy, projects)
+	if err != nil {
+		return UnlinkResult{}, err
+	}
+
+	xcprojPlans := make(map[string]*xcprojUnlinkPlan)
+	for i, proj := range projects {
+		if formats[i] != projectFormatXcproj {
+			continue
+		}
+		plan, err := prepareXcprojUnlink(osProxy, proj)
+		if err != nil {
+			return UnlinkResult{}, err
+		}
+		xcprojPlans[proj] = plan
+	}
+
 	var result UnlinkResult
-	for _, proj := range projects {
-		if err := unlinkOneProject(osProxy, proj, &result); err != nil {
+	for i, proj := range projects {
+		switch formats[i] {
+		case projectFormatXcproj:
+			err = xcprojPlans[proj].apply(osProxy, &result)
+		case projectFormatPbxproj:
+			err = unlinkPbxproj(osProxy, proj, &result)
+		case projectFormatNone:
+		}
+		if err != nil {
 			return result, err
 		}
 	}
@@ -76,8 +125,111 @@ func Unlink(osProxy utils.OsProxy, p LinkParams) (UnlinkResult, error) {
 	return result, nil
 }
 
-func linkOneProject(osProxy utils.OsProxy, projectPath, overridePath string, result *LinkResult) error {
-	pbxPath := filepath.Join(projectPath, "project.pbxproj")
+type projectFormat int
+
+const (
+	projectFormatNone projectFormat = iota
+	projectFormatPbxproj
+	projectFormatXcproj
+)
+
+// detectProjectFormats classifies every bundle up front, so a bad one fails the run before any write.
+func detectProjectFormats(osProxy utils.OsProxy, projects []string) ([]projectFormat, error) {
+	formats := make([]projectFormat, 0, len(projects))
+	for _, proj := range projects {
+		hasPbxproj, err := fileExists(osProxy, filepath.Join(proj, paths.XcodeProjectPbxprojFileName))
+		if err != nil {
+			return nil, err
+		}
+		hasXcproj, err := fileExists(osProxy, filepath.Join(proj, paths.XcodeProjectXcprojFileName))
+		if err != nil {
+			return nil, err
+		}
+
+		switch {
+		case hasPbxproj && hasXcproj:
+			return nil, fmt.Errorf("%s contains both %s and %s, which Xcode refuses to open: remove the stale one",
+				proj, paths.XcodeProjectPbxprojFileName, paths.XcodeProjectXcprojFileName)
+		case hasXcproj:
+			formats = append(formats, projectFormatXcproj)
+		case hasPbxproj:
+			formats = append(formats, projectFormatPbxproj)
+		default:
+			formats = append(formats, projectFormatNone)
+		}
+	}
+
+	return formats, nil
+}
+
+func fileExists(osProxy utils.OsProxy, path string) (bool, error) {
+	_, err := osProxy.Stat(path)
+	switch {
+	case err == nil:
+		return true, nil
+	case errors.Is(err, fs.ErrNotExist):
+		return false, nil
+	default:
+		return false, fmt.Errorf("stat %s: %w", path, err)
+	}
+}
+
+// wireXCConfig adds the override include to xcconfigPath once per run.
+func wireXCConfig(osProxy utils.OsProxy, xcconfigPath, siblingPath, overridePath string, touched map[string]struct{}, result *LinkResult) error {
+	if _, done := touched[xcconfigPath]; done {
+		return nil
+	}
+	touched[xcconfigPath] = struct{}{}
+
+	changed, err := appendIncludeMarker(osProxy, xcconfigPath, overridePath)
+	if err != nil {
+		return err
+	}
+	if !changed {
+		return nil
+	}
+	if xcconfigPath == siblingPath {
+		result.CreatedSiblings = appendUnique(result.CreatedSiblings, xcconfigPath)
+	} else {
+		result.ModifiedXCConfigs = appendUnique(result.ModifiedXCConfigs, xcconfigPath)
+	}
+
+	return nil
+}
+
+// unwireXCConfig strips the override include once per run, deleting the sibling once it is empty.
+func unwireXCConfig(osProxy utils.OsProxy, xcconfigPath, siblingPath string, visited map[string]struct{}, result *UnlinkResult) error {
+	if _, done := visited[xcconfigPath]; done {
+		return nil
+	}
+	visited[xcconfigPath] = struct{}{}
+
+	stripped, changed, err := stripIncludeMarker(osProxy, xcconfigPath)
+	if err != nil {
+		return err
+	}
+	if changed {
+		result.ModifiedXCConfigs = appendUnique(result.ModifiedXCConfigs, xcconfigPath)
+	}
+
+	if xcconfigPath != siblingPath {
+		result.WarnBaseRefs = appendUnique(result.WarnBaseRefs, xcconfigPath)
+
+		return nil
+	}
+
+	if stripped == "" || !hasNonMarkerContent(stripped) {
+		if err := osProxy.Remove(xcconfigPath); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("remove %s: %w", xcconfigPath, err)
+		}
+		result.RemovedSiblings = appendUnique(result.RemovedSiblings, xcconfigPath)
+	}
+
+	return nil
+}
+
+func linkPbxproj(osProxy utils.OsProxy, projectPath, overridePath string, result *LinkResult) error {
+	pbxPath := filepath.Join(projectPath, paths.XcodeProjectPbxprojFileName)
 
 	content, found, err := osProxy.ReadFileIfExists(pbxPath)
 	if err != nil {
@@ -114,22 +266,8 @@ func linkOneProject(osProxy utils.OsProxy, projectPath, overridePath string, res
 			continue
 		}
 
-		if _, done := ctx.touchedXCConfig[xcconfigPath]; done {
-			continue
-		}
-		ctx.touchedXCConfig[xcconfigPath] = struct{}{}
-
-		changed, err := appendIncludeMarker(osProxy, xcconfigPath, overridePath)
-		if err != nil {
+		if err := wireXCConfig(osProxy, xcconfigPath, ctx.siblingPath, overridePath, ctx.touchedXCConfig, result); err != nil {
 			return err
-		}
-		if !changed {
-			continue
-		}
-		if xcconfigPath == ctx.siblingPath {
-			result.CreatedSiblings = appendUnique(result.CreatedSiblings, xcconfigPath)
-		} else {
-			result.ModifiedXCConfigs = appendUnique(result.ModifiedXCConfigs, xcconfigPath)
 		}
 	}
 
@@ -217,8 +355,8 @@ func (c *linkContext) mintSiblingFileRefID() (string, error) {
 	return "", fmt.Errorf("could not mint a unique PBXFileReference id for %s after %d attempts", c.projectPath, maxAttempts)
 }
 
-func unlinkOneProject(osProxy utils.OsProxy, projectPath string, result *UnlinkResult) error {
-	pbxPath := filepath.Join(projectPath, "project.pbxproj")
+func unlinkPbxproj(osProxy utils.OsProxy, projectPath string, result *UnlinkResult) error {
+	pbxPath := filepath.Join(projectPath, paths.XcodeProjectPbxprojFileName)
 
 	content, found, err := osProxy.ReadFileIfExists(pbxPath)
 	if err != nil {
@@ -239,7 +377,6 @@ func unlinkOneProject(osProxy utils.OsProxy, projectPath string, result *UnlinkR
 		updatedPbx:    content,
 		siblingRefIDs: map[string]struct{}{},
 		visited:       map[string]struct{}{},
-		warnedBase:    map[string]struct{}{},
 	}
 
 	for _, cfg := range parseBuildConfigurations(content) {
@@ -270,7 +407,6 @@ type unlinkContext struct {
 	updatedPbx    string
 	siblingRefIDs map[string]struct{}
 	visited       map[string]struct{}
-	warnedBase    map[string]struct{}
 }
 
 func (c *unlinkContext) processConfig(osProxy utils.OsProxy, cfg pbxBuildConfig, result *UnlinkResult) error {
@@ -282,45 +418,14 @@ func (c *unlinkContext) processConfig(osProxy utils.OsProxy, cfg pbxBuildConfig,
 		return nil
 	}
 	xcconfigPath := resolveFileRefPath(c.projDir, ref, c.groups, c.parentOf)
-	isSibling := xcconfigPath == c.siblingPath
-
-	if isSibling {
+	if xcconfigPath == c.siblingPath {
 		// Link() minted the baseConfigurationReference along with the sibling;
 		// the file-ref dies with the sibling, so the pbxproj line goes too.
 		c.updatedPbx = detachBaseConfigReference(c.updatedPbx, cfg.ID)
 		c.siblingRefIDs[cfg.BaseConfigRefID] = struct{}{}
 	}
 
-	if _, done := c.visited[xcconfigPath]; done {
-		return nil
-	}
-	c.visited[xcconfigPath] = struct{}{}
-
-	stripped, changed, err := stripIncludeMarker(osProxy, xcconfigPath)
-	if err != nil {
-		return err
-	}
-	if changed {
-		result.ModifiedXCConfigs = appendUnique(result.ModifiedXCConfigs, xcconfigPath)
-	}
-
-	if isSibling && (stripped == "" || !hasNonMarkerContent(stripped)) {
-		if err := osProxy.Remove(xcconfigPath); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return fmt.Errorf("remove %s: %w", xcconfigPath, err)
-		}
-		result.RemovedSiblings = appendUnique(result.RemovedSiblings, xcconfigPath)
-
-		return nil
-	}
-
-	if !isSibling {
-		if _, warned := c.warnedBase[xcconfigPath]; !warned {
-			c.warnedBase[xcconfigPath] = struct{}{}
-			result.WarnBaseRefs = appendUnique(result.WarnBaseRefs, xcconfigPath)
-		}
-	}
-
-	return nil
+	return unwireXCConfig(osProxy, xcconfigPath, c.siblingPath, c.visited, result)
 }
 
 // detachBaseConfigReference removes the `baseConfigurationReference = ...;` line

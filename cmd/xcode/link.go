@@ -19,14 +19,15 @@ var linkCmd = &cobra.Command{
 	Long: `link patches a .xcodeproj (or every .xcodeproj in a .xcworkspace) so Xcode.app's
 IDE builds pick up the override xcconfig written by "activate xcode". Required on
 Xcode 27+ — Xcode no longer propagates the XCODE_XCCONFIG_FILE user-env override to
-SwiftBuild, so the override needs to be reachable through the project's
-baseConfigurationReference chain.
+SwiftBuild, so the override needs to be reachable through the xcconfig of each
+build configuration.
 
-For each XCBuildConfiguration:
-  - If it already has a baseConfigurationReference, append a marker-fenced
-    "#include?" directive to that xcconfig.
+Handles both project.pbxproj and the JSON project.xcproj of Xcode 27.2+. For each
+build configuration of the project and of every target:
+  - If it already has an xcconfig (baseConfigurationReference in project.pbxproj,
+    "file" in project.xcproj), append a marker-fenced "#include?" directive to it.
   - Otherwise, create a sibling .bitrise-build-cache.xcconfig next to the .xcodeproj,
-    set the baseConfigurationReference to it, and "#include?" the override from there.
+    point the configuration at it, and "#include?" the override from there.
 
 Idempotent — re-running replaces the marker block cleanly. SPM package targets are
 NOT reached by this command (architectural limitation).`,

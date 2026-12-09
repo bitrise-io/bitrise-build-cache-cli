@@ -18,9 +18,9 @@ var unlinkCmd = &cobra.Command{
 	Use:   "unlink <path>",
 	Short: "Revert the Bitrise Build Cache include added by `xcode link`",
 	Long: `unlink removes the marker-fenced include block from every xcconfig that "link"
-touched, and removes any sibling .bitrise-build-cache.xcconfig that is now
-empty. The project's baseConfigurationReference is left in place — pbxproj
-gives us no way to distinguish "the user already had it" from "we set it".
+touched, removes any sibling .bitrise-build-cache.xcconfig that is now empty, and
+drops the project's references to that sibling (project.pbxproj or project.xcproj).
+References to the project's own xcconfigs are left in place.
 
 Idempotent.`,
 	Args:         cobra.ExactArgs(1),
@@ -49,7 +49,7 @@ Idempotent.`,
 			logger.Donef("Removed sibling xcconfig: %s", f)
 		}
 		if len(result.WarnBaseRefs) > 0 {
-			logger.Warnf("baseConfigurationReference entries left in place (pbxproj offers no way to tell apart user-set vs. link-set): %s",
+			logger.Warnf("Project references to these xcconfigs were left in place, as link did not add them: %s",
 				strings.Join(result.WarnBaseRefs, ", "))
 		}
 

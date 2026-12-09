@@ -1,0 +1,52 @@
+{
+  "organization": "Ray Wenderlich",
+  "default-configuration": "Release",
+  "configurations": [
+    { "name": "Debug", "file": ".bitrise-build-cache.xcconfig" },
+    { "name": "Release", "file": ".bitrise-build-cache.xcconfig" },
+  ],
+  "localizations": {
+    "development": "en",
+    "supported": [
+      "Base",
+    ],
+  },
+  "files": [
+    { "path": "Target.xcconfig" },
+    { "path": ".bitrise-build-cache.xcconfig" },
+    { "path": "UnitTests.xctestplan" },
+    {
+      "kind": "group",
+      "path": "BullsEye",
+      "children": [
+        { "path": "AppDelegate.swift", "target-membership": [ "BullsEye/compile-sources" ] },
+        { "path": "Info.plist" },
+      ],
+    },
+  ],
+  "targets": [
+    {
+      "name": "BullsEye",
+      "id": "D2A5F1FF1F4A9144005CD714",
+      "product-type": "application",
+      "specialized-configurations": [
+        { "name": "Release", "file": ".bitrise-build-cache.xcconfig" },
+        { "name": "Debug", "file": "Target.xcconfig" },
+      ],
+      "build-phases": [
+        "compile-sources",
+      ],
+    }, {
+      "name": "BullsEyeTests",
+      "id": "13FB7CED267726620084066F",
+      "product-type": "bundle.unit-test",
+      "specialized-configurations": [
+        { "name": "Debug", "file": ".bitrise-build-cache.xcconfig" },
+        { "name": "Release", "file": ".bitrise-build-cache.xcconfig" },
+      ],
+      "dependencies": [
+        "BullsEye",
+      ],
+    },
+  ],
+}

@@ -1,0 +1,108 @@
+{
+  "organization": "Ray Wenderlich",
+  "default-configuration": "Release",
+  "configurations": [
+    { "name": "Debug", "file": ".bitrise-build-cache.xcconfig" },
+    { "name": "Release", "file": ".bitrise-build-cache.xcconfig" },
+  ],
+  "localizations": {
+    "development": "en",
+    "supported": [
+      "Base",
+    ],
+  },
+  "files": [
+    { "path": ".bitrise-build-cache.xcconfig" },
+    { "path": "Target.xcconfig" },
+    { "path": "UnitTests.xctestplan" },
+    {
+      "kind": "group",
+      "path": "BullsEye",
+      "children": [
+        { "path": "AppDelegate.swift", "target-membership": [ "BullsEye/compile-sources" ] },
+        { "path": "BullsEyeGame.swift", "encoding": "utf8", "target-membership": [ "BullsEye/compile-sources" ] },
+        {
+          "kind": "variant-group",
+          "name": "Main.storyboard",
+          "target-membership": [
+            "BullsEye/resources",
+          ],
+          "children": [
+            {
+              "path": "Base.lproj/Main.storyboard",
+            },
+          ],
+        },
+        { "path": "Info.plist" },
+      ],
+    }, {
+      "kind": "group",
+      "path": "BullsEyeTests",
+      "children": [
+        { "path": "<PROJECT>/BullsEyeTests/BullsEyeFakeTests.swift", "target-membership": [ "BullsEyeTests/compile-sources" ] },
+        { "path": "BullsEyeTests.swift", "target-membership": [ "BullsEyeTests/compile-sources" ] },
+      ],
+    }, {
+      "kind": "group",
+      "name": "Products",
+      "children": [
+        { "path": "<PRODUCTS>/BullsEye.app", "id": "D2A5F2001F4A9144005CD714", "type": "wrapper.application", "index": false },
+        { "path": "<PRODUCTS>/BullsEyeTests.xctest", "id": "13FB7CEE267726620084066F", "type": "wrapper.cfbundle", "index": false },
+      ],
+    },
+  ],
+  "targets": [
+    {
+      "name": "BullsEye",
+      "id": "D2A5F1FF1F4A9144005CD714",
+      "product": "Products/BullsEye.app",
+      "product-type": "application",
+      "specialized-configurations": [
+        { "name": "Debug", "file": "Target.xcconfig" },
+        { "name": "Release", "file": ".bitrise-build-cache.xcconfig" },
+      ],
+      "last-swift-migration": "10.2",
+      "build-phases": [
+        "compile-sources",
+        "frameworks",
+        "resources",
+      ],
+      "build-settings": {
+        "INFOPLIST_FILE": "BullsEye/Info.plist",
+        "PRODUCT_NAME": "$(TARGET_NAME)",
+        "SWIFT_VERSION": "5.0",
+      },
+    }, {
+      "name": "BullsEyeTests",
+      "id": "13FB7CED267726620084066F",
+      "product": "Products/BullsEyeTests.xctest",
+      "product-type": "bundle.unit-test",
+      "test-host-target": "BullsEye",
+      "specialized-configurations": [
+        { "name": "Debug", "file": ".bitrise-build-cache.xcconfig" },
+        { "name": "Release", "file": ".bitrise-build-cache.xcconfig" },
+      ],
+      "dependencies": [
+        "BullsEye",
+      ],
+      "build-phases": [
+        "compile-sources",
+        "frameworks",
+        "resources",
+      ],
+      "build-settings": {
+        "BUNDLE_LOADER": "$(TEST_HOST)",
+        "PRODUCT_NAME": "$(TARGET_NAME)",
+        "TEST_HOST": "$(BUILT_PRODUCTS_DIR)/BullsEye.app/BullsEye",
+      },
+    },
+  ],
+  "build-settings": {
+    "GCC_NO_COMMON_BLOCKS": "YES",
+    "SDKROOT": "iphoneos",
+    "SWIFT_OPTIMIZATION_LEVEL[config=Debug]": "-Onone",
+    "SWIFT_OPTIMIZATION_LEVEL[config=Release]": "-O",
+  },
+  "last-upgrade": "26.6",
+  "last-swift-update": "26.6",
+}
