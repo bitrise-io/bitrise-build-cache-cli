@@ -32,7 +32,7 @@ func TestRead_Synthesized_SingleCommand(t *testing.T) {
 	}})
 	path := slftest.WriteLog(t, "synth.xcactivitylog", body)
 
-	log, err := activitylog.Read(path)
+	log, err := activitylog.Read(t.Context(), path)
 	require.NoError(t, err)
 
 	require.Len(t, log.Commands, 1)
@@ -67,7 +67,7 @@ func TestRead_Synthesized_MultipleCommands_PreservesOrder(t *testing.T) {
 	})
 	path := slftest.WriteLog(t, "multi.xcactivitylog", body)
 
-	log, err := activitylog.Read(path)
+	log, err := activitylog.Read(t.Context(), path)
 	require.NoError(t, err)
 
 	require.Len(t, log.Commands, 2)
@@ -95,7 +95,7 @@ func TestRead_Synthesized_NilHeaderStrings(t *testing.T) {
 	})
 	path := slftest.WriteLog(t, "nil-header.xcactivitylog", slftest.Gzip(t, b.Bytes()))
 
-	log, err := activitylog.Read(path)
+	log, err := activitylog.Read(t.Context(), path)
 	require.NoError(t, err)
 
 	assert.Equal(t, "Build Foo", log.Build.Title)
@@ -116,7 +116,7 @@ func TestRead_Synthesized_CommandSectionWithTwoStrings_Skipped(t *testing.T) {
 	b.ClassRef(2).Int(2).Str("Compile A").Str("SwiftCompile A (in target 'Foo' from project 'Foo')").Double(base + 1).Double(base + 2)
 	path := slftest.WriteLog(t, "two-strings.xcactivitylog", slftest.Gzip(t, b.Bytes()))
 
-	log, err := activitylog.Read(path)
+	log, err := activitylog.Read(t.Context(), path)
 	require.NoError(t, err)
 
 	assert.Equal(t, "Build Foo", log.Build.Title)
@@ -201,7 +201,7 @@ func TestRead_MultipleSections_PicksLongest(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			path := slftest.WriteLog(t, "multi.xcactivitylog", slftest.MultiBuildLog(t, tc.sections))
 
-			log, err := activitylog.Read(path)
+			log, err := activitylog.Read(t.Context(), path)
 			require.NoError(t, err)
 
 			assert.Equal(t, tc.wantTitle, log.Build.Title)
@@ -242,7 +242,7 @@ func TestRead_CommandLineBuildLog(t *testing.T) {
 
 	path := slftest.WriteLog(t, "cli.xcactivitylog", slftest.Gzip(t, b.Bytes()))
 
-	log, err := activitylog.Read(path)
+	log, err := activitylog.Read(t.Context(), path)
 	require.NoError(t, err)
 
 	assert.Equal(t, title, log.Build.Title)
@@ -272,7 +272,7 @@ func TestRead_CommandLineBuildLog_PackagePlanFirst(t *testing.T) {
 	b.Section(3, slftest.CreateBuildDescription(mainPlan, base+0.05))
 	path := slftest.WriteLog(t, "cli-package-plan.xcactivitylog", slftest.Gzip(t, b.Bytes()))
 
-	log, err := activitylog.Read(path)
+	log, err := activitylog.Read(t.Context(), path)
 	require.NoError(t, err)
 
 	assert.Equal(t, mainPlan, log.Build.DescriptionHash)
@@ -301,7 +301,7 @@ func TestRead_MajorGroupSection(t *testing.T) {
 	b.Tail(slftest.Section{})
 	path := slftest.WriteLog(t, "major-group.xcactivitylog", slftest.Gzip(t, b.Bytes()))
 
-	log, err := activitylog.Read(path)
+	log, err := activitylog.Read(t.Context(), path)
 	require.NoError(t, err)
 
 	require.Len(t, log.Commands, 1)
@@ -350,7 +350,7 @@ func TestRead_BuildDescriptionHash(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			path := slftest.WriteLog(t, "build.xcactivitylog", slftest.BuildLog(t, "Build App", base, base+2, tc.sections))
 
-			log, err := activitylog.Read(path)
+			log, err := activitylog.Read(t.Context(), path)
 			require.NoError(t, err)
 			assert.Equal(t, tc.want, log.Build.DescriptionHash)
 		})
@@ -380,7 +380,7 @@ func TestRead_BuildDescriptionHash_AfterSubsections(t *testing.T) {
 
 	path := slftest.WriteLog(t, "nested.xcactivitylog", slftest.BuildLog(t, "Build App", base, base+5, []slftest.Section{cbd}))
 
-	log, err := activitylog.Read(path)
+	log, err := activitylog.Read(t.Context(), path)
 	require.NoError(t, err)
 
 	assert.Equal(t, hash, log.Build.DescriptionHash)
@@ -389,14 +389,14 @@ func TestRead_BuildDescriptionHash_AfterSubsections(t *testing.T) {
 }
 
 func TestRead_MissingFile(t *testing.T) {
-	_, err := activitylog.Read(filepath.Join(t.TempDir(), "nope.xcactivitylog"))
+	_, err := activitylog.Read(t.Context(), filepath.Join(t.TempDir(), "nope.xcactivitylog"))
 	require.Error(t, err)
 }
 
 func TestRead_BadMagic(t *testing.T) {
 	path := slftest.WriteLog(t, "badmagic.xcactivitylog", slftest.Gzip(t, []byte("NOTSLF-random")))
 
-	_, err := activitylog.Read(path)
+	_, err := activitylog.Read(t.Context(), path)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "bad magic")
 }
@@ -404,7 +404,7 @@ func TestRead_BadMagic(t *testing.T) {
 func TestRead_BodyEndsMidToken(t *testing.T) {
 	path := slftest.WriteLog(t, "mid-token.xcactivitylog", slftest.Gzip(t, []byte("SLF013#12")))
 
-	_, err := activitylog.Read(path)
+	_, err := activitylog.Read(t.Context(), path)
 	assert.ErrorContains(t, err, "truncated token")
 }
 
@@ -412,7 +412,7 @@ func TestRead_TruncatedGzip(t *testing.T) {
 	body := slftest.BuildLog(t, "Build Foo", 812533954, 812533955, nil)
 	path := slftest.WriteLog(t, "trunc.xcactivitylog", body[:len(body)-8])
 
-	_, err := activitylog.Read(path)
+	_, err := activitylog.Read(t.Context(), path)
 	require.ErrorContains(t, err, "read xcactivitylog body")
 }
 
@@ -494,7 +494,7 @@ func TestRead_RealSample(t *testing.T) {
 	path := filepath.Join("..", "..", "..", "xcactivitylog", "testdata", "sample.xcactivitylog")
 	require.FileExists(t, path)
 
-	log, err := activitylog.Read(path)
+	log, err := activitylog.Read(t.Context(), path)
 	require.NoError(t, err)
 
 	assert.Equal(t, "Build CasProbe", log.Build.Title)

@@ -485,6 +485,17 @@ func TestListInputFiles_TheCapKeepsAPackageResolvedACommandRead(t *testing.T) {
 	}, report.InputFiles[maxInputFiles-1])
 }
 
+func TestHashProjectFiles_TheBudgetCountsFromStarted(t *testing.T) {
+	files := &fileSystemMock{StatFunc: func(string) (fs.FileInfo, error) { return nil, fs.ErrNotExist }}
+	rows := []inputRow{{file: InputFile{Path: "/src/a.swift", Mode: regularMode, Size: 4, ModTime: buildTime}, class: classProject}}
+
+	incomplete, err := hashProjectFiles(t.Context(), rows, InputFileOptions{HashBudget: time.Minute, files: files}, time.Now().Add(-time.Hour))
+
+	require.NoError(t, err)
+	assert.True(t, incomplete)
+	assert.Empty(t, files.StatCalls(), "no file is hashed past the budget")
+}
+
 func TestListInputFiles_ACtxErrorLeavesTheReportUntouched(t *testing.T) {
 	values := map[string][]byte{"N/src/a.swift": fileValue(regularMode, 4, buildTime)}
 	deps := map[string][]string{"CA": {"N/src/a.swift"}}
