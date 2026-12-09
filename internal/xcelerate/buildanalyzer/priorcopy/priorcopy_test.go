@@ -1,6 +1,6 @@
 //go:build unit
 
-package buildanalyzer
+package priorcopy
 
 import (
 	"context"
@@ -26,7 +26,7 @@ import (
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/buildanalyzer/builddb/builddbtest"
 )
 
-func TestPriorCopies_Capture_TakesAReadableCopy(t *testing.T) {
+func TestCopies_Capture_TakesAReadableCopy(t *testing.T) {
 	takenAt := time.Unix(1_800_000_000, 0)
 
 	for name, clone := range map[string]func(src, dst string) error{
@@ -35,7 +35,7 @@ func TestPriorCopies_Capture_TakesAReadableCopy(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			dd, db := seedDerivedData(t, 3)
-			s := newPriorCopies(t)
+			s := newCopies(t)
 			s.clone = clone
 			s.now = func() time.Time { return takenAt }
 
@@ -56,8 +56,8 @@ func TestPriorCopies_Capture_TakesAReadableCopy(t *testing.T) {
 	}
 }
 
-// TestPriorCopies_Capture_CopiesTheWAL: in WAL mode a writer's commits sit in build.db-wal until a checkpoint.
-func TestPriorCopies_Capture_CopiesTheWAL(t *testing.T) {
+// TestCopies_Capture_CopiesTheWAL: in WAL mode a writer's commits sit in build.db-wal until a checkpoint.
+func TestCopies_Capture_CopiesTheWAL(t *testing.T) {
 	dd, db := seedDerivedData(t, 3)
 
 	writer, err := sql.Open("sqlite", "file:"+db)
@@ -76,7 +76,7 @@ func TestPriorCopies_Capture_CopiesTheWAL(t *testing.T) {
 		require.NoError(t, err, stmt)
 	}
 
-	s := newPriorCopies(t)
+	s := newCopies(t)
 
 	c, err := s.Capture(t.Context(), dd, CaptureOptions{MaxCopyBytes: DefaultMaxCopyBytes})
 
@@ -89,10 +89,10 @@ func TestPriorCopies_Capture_CopiesTheWAL(t *testing.T) {
 	assert.Contains(t, snap.Rules, "CB")
 }
 
-func TestPriorCopies_Capture_LeavesAnEmptyWAL(t *testing.T) {
+func TestCopies_Capture_LeavesAnEmptyWAL(t *testing.T) {
 	dd, db := seedDerivedData(t, 3)
 	require.NoError(t, os.WriteFile(db+paths.XcodeBuildDBWALSuffix, nil, 0o600))
-	s := newPriorCopies(t)
+	s := newCopies(t)
 	s.clone = copyClone
 
 	c, err := s.Capture(t.Context(), dd, CaptureOptions{})
@@ -102,10 +102,10 @@ func TestPriorCopies_Capture_LeavesAnEmptyWAL(t *testing.T) {
 	assert.Equal(t, []string{paths.XcodeBuildDBFileName}, dirNames(t, filepath.Dir(c.Path)))
 }
 
-func TestPriorCopies_Capture_CopiesUpToTheCap(t *testing.T) {
+func TestCopies_Capture_CopiesUpToTheCap(t *testing.T) {
 	dd, db := seedDerivedData(t, 3)
 	size := int64(len(readFile(t, db)))
-	s := newPriorCopies(t)
+	s := newCopies(t)
 	s.clone = unsupportedClone
 
 	c, err := s.Capture(t.Context(), dd, CaptureOptions{MaxCopyBytes: size})
@@ -136,7 +136,7 @@ func TestPlainCopy_StopsPastItsLimit(t *testing.T) {
 	assert.Equal(t, int64(10), n, "the largest limit does not overflow")
 }
 
-func TestPriorCopies_Capture_Reasons(t *testing.T) {
+func TestCopies_Capture_Reasons(t *testing.T) {
 	for name, tc := range map[string]struct {
 		noBuildDB     bool
 		hotJourn      bool
@@ -168,7 +168,7 @@ func TestPriorCopies_Capture_Reasons(t *testing.T) {
 			if tc.canceled {
 				cancel()
 			}
-			s := newPriorCopies(t)
+			s := newCopies(t)
 			s.clone = tc.clone
 			if tc.cancelInClone {
 				s.clone = func(src, dst string) error {
@@ -192,7 +192,7 @@ func TestPriorCopies_Capture_Reasons(t *testing.T) {
 	}
 }
 
-func TestPriorCopies_Capture_DropsACopyTornByAWrite(t *testing.T) {
+func TestCopies_Capture_DropsACopyTornByAWrite(t *testing.T) {
 	later := time.Now().Add(time.Hour)
 
 	for name, tc := range map[string]struct {
@@ -226,7 +226,7 @@ func TestPriorCopies_Capture_DropsACopyTornByAWrite(t *testing.T) {
 			if tc.wal {
 				require.NoError(t, os.WriteFile(db+paths.XcodeBuildDBWALSuffix, []byte("frames"), 0o600))
 			}
-			s := newPriorCopies(t)
+			s := newCopies(t)
 			s.clone = func(src, dst string) error {
 				err := copyClone(src, dst)
 				if src == db {
@@ -247,14 +247,14 @@ func TestPriorCopies_Capture_DropsACopyTornByAWrite(t *testing.T) {
 	}
 }
 
-func TestPriorCopies_Capture_StoppedIsNotInFlux(t *testing.T) {
+func TestCopies_Capture_StoppedIsNotInFlux(t *testing.T) {
 	later := time.Now().Add(time.Hour)
 	dd, db := seedDerivedData(t, 3)
 	wal := db + paths.XcodeBuildDBWALSuffix
 	require.NoError(t, os.WriteFile(wal, []byte("frames"), 0o600))
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	s := newPriorCopies(t)
+	s := newCopies(t)
 	s.clone = func(src, dst string) error {
 		cancel()
 		require.NoError(t, os.Chtimes(wal, later, later))
@@ -271,7 +271,7 @@ func TestPriorCopies_Capture_StoppedIsNotInFlux(t *testing.T) {
 	assert.Empty(t, dirNames(t, s.captures))
 }
 
-func TestPriorCopies_RefusesARelativeDir(t *testing.T) {
+func TestCopies_RefusesARelativeDir(t *testing.T) {
 	cwd := t.TempDir()
 	t.Chdir(cwd)
 	dd, _ := seedDerivedData(t, 3)
@@ -282,10 +282,10 @@ func TestPriorCopies_RefusesARelativeDir(t *testing.T) {
 	}
 	want := treeOf(t, cwd)
 
-	for name, s := range map[string]*PriorCopies{
+	for name, s := range map[string]*Copies{
 		"zero":          {},
-		"no home":       NewPriorCopies(paths.FromHome("")),
-		"relative home": NewPriorCopies(paths.FromHome("rel")),
+		"no home":       New(paths.FromHome("")),
+		"relative home": New(paths.FromHome("rel")),
 	} {
 		t.Run(name, func(t *testing.T) {
 			s.clone = copyClone
@@ -350,10 +350,10 @@ func TestCloneFile(t *testing.T) {
 	assert.Equal(t, []byte("rows"), readFile(t, dst))
 }
 
-func TestPriorCopies_TakeKept_TakesWhatKeepKept(t *testing.T) {
+func TestCopies_TakeKept_TakesWhatKeepKept(t *testing.T) {
 	keptAt := time.Unix(1_800_000_000, 0)
 	dd, db := seedDerivedData(t, 3)
-	s := newPriorCopies(t)
+	s := newCopies(t)
 	s.clone = copyClone
 	s.now = func() time.Time { return keptAt }
 	require.NoError(t, s.Keep(t.Context(), dd, CaptureOptions{}))
@@ -375,11 +375,11 @@ func TestPriorCopies_TakeKept_TakesWhatKeepKept(t *testing.T) {
 	assert.Equal(t, CaptureNoKeptCopy, captureErr.Reason)
 }
 
-func TestPriorCopies_TakeKept_FindsTheSlotBySymlinkOrTrailingSlash(t *testing.T) {
+func TestCopies_TakeKept_FindsTheSlotBySymlinkOrTrailingSlash(t *testing.T) {
 	dd, _ := seedDerivedData(t, 3)
 	link := filepath.Join(t.TempDir(), "dd")
 	require.NoError(t, os.Symlink(dd, link))
-	s := newPriorCopies(t)
+	s := newCopies(t)
 	s.clone = copyClone
 
 	for kept, taken := range map[string]string{link: dd + "/", dd: link + "/"} {
@@ -392,7 +392,7 @@ func TestPriorCopies_TakeKept_FindsTheSlotBySymlinkOrTrailingSlash(t *testing.T)
 	}
 }
 
-func TestPriorCopies_TakeKept_Reasons(t *testing.T) {
+func TestCopies_TakeKept_Reasons(t *testing.T) {
 	for name, tc := range map[string]struct {
 		spoil func(t *testing.T, slot string)
 		want  CaptureReason
@@ -414,7 +414,7 @@ func TestPriorCopies_TakeKept_Reasons(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			dd, _ := seedDerivedData(t, 3)
-			s := newPriorCopies(t)
+			s := newCopies(t)
 			s.clone = copyClone
 			require.NoError(t, s.Keep(t.Context(), dd, CaptureOptions{}))
 			slot, _ := s.keptDir(dd)
@@ -432,9 +432,9 @@ func TestPriorCopies_TakeKept_Reasons(t *testing.T) {
 	}
 }
 
-func TestPriorCopies_Keep_ReplacesTheKeptCopy(t *testing.T) {
+func TestCopies_Keep_ReplacesTheKeptCopy(t *testing.T) {
 	dd, db := seedDerivedData(t, 3)
-	s := newPriorCopies(t)
+	s := newCopies(t)
 	s.clone = copyClone
 	require.NoError(t, s.Keep(t.Context(), dd, CaptureOptions{}))
 	builddbtest.Exec(t, db, "UPDATE info SET iteration = 4")
@@ -451,11 +451,11 @@ func TestPriorCopies_Keep_ReplacesTheKeptCopy(t *testing.T) {
 	assert.Equal(t, int64(4), snap.Iteration)
 }
 
-// TestPriorCopies_Keep_LeavesANewerKeptCopy: a Keep that took its copy first but lands last loses.
-func TestPriorCopies_Keep_LeavesANewerKeptCopy(t *testing.T) {
+// TestCopies_Keep_LeavesANewerKeptCopy: a Keep that took its copy first but lands last loses.
+func TestCopies_Keep_LeavesANewerKeptCopy(t *testing.T) {
 	newer := time.Unix(1_800_000_000, 0)
 	dd, _ := seedDerivedData(t, 3)
-	s := newPriorCopies(t)
+	s := newCopies(t)
 	s.clone = copyClone
 	s.now = func() time.Time { return newer }
 	require.NoError(t, s.Keep(t.Context(), dd, CaptureOptions{}))
@@ -470,8 +470,8 @@ func TestPriorCopies_Keep_LeavesANewerKeptCopy(t *testing.T) {
 	assert.True(t, newer.Equal(c.TakenAt), c.TakenAt)
 }
 
-func TestPriorCopies_Keep_KeepsOneCopyPerDerivedData(t *testing.T) {
-	s := newPriorCopies(t)
+func TestCopies_Keep_KeepsOneCopyPerDerivedData(t *testing.T) {
+	s := newCopies(t)
 	s.clone = copyClone
 	ddA, _ := seedDerivedData(t, 3)
 	ddB, _ := seedDerivedData(t, 7)
@@ -488,8 +488,8 @@ func TestPriorCopies_Keep_KeepsOneCopyPerDerivedData(t *testing.T) {
 	}
 }
 
-func TestPriorCopies_Keep_FailsWithTheCaptureReason(t *testing.T) {
-	s := newPriorCopies(t)
+func TestCopies_Keep_FailsWithTheCaptureReason(t *testing.T) {
+	s := newCopies(t)
 	s.clone = copyClone
 
 	err := s.Keep(t.Context(), t.TempDir(), CaptureOptions{})
@@ -500,10 +500,10 @@ func TestPriorCopies_Keep_FailsWithTheCaptureReason(t *testing.T) {
 	assert.Empty(t, dirNames(t, s.kept))
 }
 
-func TestPriorCopies_Sweep_RemovesLeftoverCaptures(t *testing.T) {
+func TestCopies_Sweep_RemovesLeftoverCaptures(t *testing.T) {
 	const livePID, deadPID = 100, 200
 	now := time.Unix(1_800_000_000, 0)
-	s := newPriorCopies(t)
+	s := newCopies(t)
 	s.now = func() time.Time { return now }
 	s.pidAlive = func(pid int) bool { return pid != deadPID }
 	name := func(pid int, age time.Duration, suffix string) string {
@@ -521,9 +521,9 @@ func TestPriorCopies_Sweep_RemovesLeftoverCaptures(t *testing.T) {
 	assert.ElementsMatch(t, []string{live, "not-a-capture", notADir}, dirNames(t, s.captures))
 }
 
-func TestPriorCopies_Sweep_RemovesACaptureOnceItsProcessIsGone(t *testing.T) {
+func TestCopies_Sweep_RemovesACaptureOnceItsProcessIsGone(t *testing.T) {
 	dd, _ := seedDerivedData(t, 3)
-	s := newPriorCopies(t)
+	s := newCopies(t)
 	s.clone = copyClone
 	c, err := s.Capture(t.Context(), dd, CaptureOptions{})
 	require.NoError(t, err)
@@ -540,8 +540,8 @@ func TestPriorCopies_Sweep_RemovesACaptureOnceItsProcessIsGone(t *testing.T) {
 	assert.Empty(t, dirNames(t, s.captures))
 }
 
-func TestPriorCopies_alive(t *testing.T) {
-	var s PriorCopies
+func TestCopies_alive(t *testing.T) {
+	var s Copies
 	child := exec.CommandContext(t.Context(), "/usr/bin/true")
 	require.NoError(t, child.Run())
 
@@ -549,7 +549,7 @@ func TestPriorCopies_alive(t *testing.T) {
 	assert.False(t, s.alive(child.Process.Pid))
 }
 
-func TestPriorCopies_Sweep_RemovesStaleKeptCopies(t *testing.T) {
+func TestCopies_Sweep_RemovesStaleKeptCopies(t *testing.T) {
 	now := time.Unix(1_800_000_000, 0)
 
 	for name, tc := range map[string]struct {
@@ -564,7 +564,7 @@ func TestPriorCopies_Sweep_RemovesStaleKeptCopies(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			dd, db := seedDerivedData(t, 3)
 			at := now.Add(-tc.age)
-			s := newPriorCopies(t)
+			s := newCopies(t)
 			s.clone = copyClone
 			s.now = func() time.Time { return at }
 			require.NoError(t, s.Keep(t.Context(), dd, CaptureOptions{}))
@@ -581,8 +581,8 @@ func TestPriorCopies_Sweep_RemovesStaleKeptCopies(t *testing.T) {
 	}
 }
 
-func TestPriorCopies_Sweep_SkipsFilesAndRemovesOwnerlessSlots(t *testing.T) {
-	s := newPriorCopies(t)
+func TestCopies_Sweep_SkipsFilesAndRemovesOwnerlessSlots(t *testing.T) {
+	s := newCopies(t)
 	require.NoError(t, os.MkdirAll(filepath.Join(s.kept, "0123"), 0o700))
 	require.NoError(t, os.WriteFile(filepath.Join(s.kept, ".DS_Store"), nil, 0o600))
 
@@ -592,11 +592,11 @@ func TestPriorCopies_Sweep_SkipsFilesAndRemovesOwnerlessSlots(t *testing.T) {
 	assert.Empty(t, dirNames(t, s.captures))
 }
 
-// TestPriorCopies_Sweep_LeavesLiveKeptCopiesInPlace: a claim dates its capture dir by the clock, so
+// TestCopies_Sweep_LeavesLiveKeptCopiesInPlace: a claim dates its capture dir by the clock, so
 // Sweep's own read is the only one unless it moves a slot.
-func TestPriorCopies_Sweep_LeavesLiveKeptCopiesInPlace(t *testing.T) {
+func TestCopies_Sweep_LeavesLiveKeptCopiesInPlace(t *testing.T) {
 	now := time.Unix(1_800_000_000, 0)
-	s := newPriorCopies(t)
+	s := newCopies(t)
 	s.clone = copyClone
 	s.now = func() time.Time { return now }
 	for _, iteration := range []int64{3, 7} {
@@ -624,12 +624,12 @@ func TestPriorCopies_Sweep_LeavesLiveKeptCopiesInPlace(t *testing.T) {
 	assert.Empty(t, dirNames(t, s.kept))
 }
 
-// TestPriorCopies_Sweep_KeepsWhatAKeepPutsInMeanwhile: Sweep's second clock read is in the claim of
+// TestCopies_Sweep_KeepsWhatAKeepPutsInMeanwhile: Sweep's second clock read is in the claim of
 // the stale slot, so the Keep lands between Sweep checking the slot in place and moving it.
-func TestPriorCopies_Sweep_KeepsWhatAKeepPutsInMeanwhile(t *testing.T) {
+func TestCopies_Sweep_KeepsWhatAKeepPutsInMeanwhile(t *testing.T) {
 	now := time.Unix(1_800_000_000, 0)
 	dd, _ := seedDerivedData(t, 3)
-	s := newPriorCopies(t)
+	s := newCopies(t)
 	s.clone = copyClone
 	s.now = func() time.Time { return now.Add(-keptMaxAge) }
 	require.NoError(t, s.Keep(t.Context(), dd, CaptureOptions{}))
@@ -652,9 +652,9 @@ func TestPriorCopies_Sweep_KeepsWhatAKeepPutsInMeanwhile(t *testing.T) {
 	assert.True(t, now.Equal(c.TakenAt), c.TakenAt)
 }
 
-func TestPriorCopies_KeepAndTakeKeptRace(t *testing.T) {
+func TestCopies_KeepAndTakeKeptRace(t *testing.T) {
 	dd, _ := seedDerivedData(t, 3)
-	s := newPriorCopies(t)
+	s := newCopies(t)
 	s.clone = copyClone
 
 	var wg sync.WaitGroup
@@ -709,10 +709,10 @@ func TestParseCaptureName(t *testing.T) {
 
 // Private — test helpers.
 
-func newPriorCopies(t *testing.T) *PriorCopies {
+func newCopies(t *testing.T) *Copies {
 	t.Helper()
 
-	return NewPriorCopies(paths.FromHome(t.TempDir()))
+	return New(paths.FromHome(t.TempDir()))
 }
 
 func seedDerivedData(t *testing.T, iteration int64) (string, string) {

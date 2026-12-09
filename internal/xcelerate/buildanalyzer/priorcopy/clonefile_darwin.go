@@ -1,6 +1,6 @@
 //go:build darwin
 
-package buildanalyzer
+package priorcopy
 
 import "golang.org/x/sys/unix"
 

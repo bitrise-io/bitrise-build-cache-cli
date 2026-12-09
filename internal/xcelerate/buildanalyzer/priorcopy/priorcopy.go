@@ -1,4 +1,5 @@
-package buildanalyzer
+// Package priorcopy copies build.db before a build and keeps one copy per DerivedData between builds.
+package priorcopy
 
 import (
 	"context"
@@ -87,9 +88,9 @@ func (c Capture) Release() error {
 	return nil
 }
 
-// PriorCopies holds a capture dir per Capture or TakeKept and a slot per DerivedData, the one copy
+// Copies holds a capture dir per Capture or TakeKept and a slot per DerivedData, the one copy
 // Keep leaves. Every move in or out of a slot is a rename, so processes can share them unlocked.
-type PriorCopies struct {
+type Copies struct {
 	captures string
 	kept     string
 
@@ -98,14 +99,14 @@ type PriorCopies struct {
 	clone    func(src, dst string) error
 }
 
-// NewPriorCopies keeps its copies under p.BuildAnalyzerPriorDir.
-func NewPriorCopies(p paths.Paths) *PriorCopies {
-	return &PriorCopies{captures: p.BuildAnalyzerCapturesDir(), kept: p.BuildAnalyzerKeptDir()}
+// New keeps its copies under p.BuildAnalyzerPriorDir.
+func New(p paths.Paths) *Copies {
+	return &Copies{captures: p.BuildAnalyzerCapturesDir(), kept: p.BuildAnalyzerKeptDir()}
 }
 
 // Capture clones derivedData's build.db and its -wal, or copies them up to opts.MaxCopyBytes, and
 // drops a copy that overlapped a write.
-func (s *PriorCopies) Capture(ctx context.Context, derivedData string, opts CaptureOptions) (Capture, error) {
+func (s *Copies) Capture(ctx context.Context, derivedData string, opts CaptureOptions) (Capture, error) {
 	if err := s.checkDirs(); err != nil {
 		return Capture{}, &CaptureError{Reason: CaptureIOError, Err: err}
 	}
@@ -133,7 +134,7 @@ func (s *PriorCopies) Capture(ctx context.Context, derivedData string, opts Capt
 }
 
 // Keep replaces derivedData's kept copy with a Capture of its build.db as it is now, unless the kept one is newer.
-func (s *PriorCopies) Keep(ctx context.Context, derivedData string, opts CaptureOptions) error {
+func (s *Copies) Keep(ctx context.Context, derivedData string, opts CaptureOptions) error {
 	c, err := s.Capture(ctx, derivedData, opts)
 	if err != nil {
 		return err
@@ -148,7 +149,7 @@ func (s *PriorCopies) Keep(ctx context.Context, derivedData string, opts Capture
 }
 
 // TakeKept moves derivedData's kept copy into a Capture: it is the prior of one build only.
-func (s *PriorCopies) TakeKept(derivedData string) (Capture, error) {
+func (s *Copies) TakeKept(derivedData string) (Capture, error) {
 	if err := s.checkDirs(); err != nil {
 		return Capture{}, &CaptureError{Reason: CaptureIOError, Err: err}
 	}
@@ -180,7 +181,7 @@ func (s *PriorCopies) TakeKept(derivedData string) (Capture, error) {
 
 // Sweep removes captures whose process is gone or that are a day old, and kept copies a week old or
 // whose DerivedData has no build.db any more.
-func (s *PriorCopies) Sweep() error {
+func (s *Copies) Sweep() error {
 	if err := s.checkDirs(); err != nil {
 		return fmt.Errorf("sweep: %w", err)
 	}
@@ -221,8 +222,8 @@ var (
 	errTooLarge         = errors.New("build.db over the copy cap")
 )
 
-// checkDirs keeps a zero PriorCopies, or one from a relative home, from acting under the working dir.
-func (s *PriorCopies) checkDirs() error {
+// checkDirs keeps a zero Copies, or one from a relative home, from acting under the working dir.
+func (s *Copies) checkDirs() error {
 	for _, dir := range []string{s.captures, s.kept} {
 		if !filepath.IsAbs(dir) {
 			return fmt.Errorf("%w: %q", errDirNotAbsolute, dir)
@@ -260,7 +261,7 @@ func cloneErr(src string, err error) error {
 }
 
 // copyBuildDB brackets the copy like a read; in WAL mode a write leaves build.db alone, so the -wal gets its own bracket.
-func (s *PriorCopies) copyBuildDB(ctx context.Context, src, dir string, maxCopy int64) error {
+func (s *Copies) copyBuildDB(ctx context.Context, src, dir string, maxCopy int64) error {
 	_, err := builddb.WhileUnchanged(src, func() (struct{}, error) {
 		wal := src + paths.XcodeBuildDBWALSuffix
 
@@ -315,7 +316,7 @@ func walState(wal string) (fileState, error) {
 	return fileState{modTime: info.ModTime(), size: info.Size()}, nil
 }
 
-func (s *PriorCopies) copyFiles(ctx context.Context, files []string, dir string, maxCopy int64) error {
+func (s *Copies) copyFiles(ctx context.Context, files []string, dir string, maxCopy int64) error {
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("copy %s: %w", files[0], err)
 	}
@@ -397,7 +398,7 @@ func plainCopy(ctx context.Context, src, dst string, limit int64) (int64, error)
 }
 
 // newCapture makes a capture dir named for its owner and time, so Sweep can tell a leftover.
-func (s *PriorCopies) newCapture() (Capture, error) {
+func (s *Copies) newCapture() (Capture, error) {
 	if err := os.MkdirAll(s.captures, 0o700); err != nil {
 		return Capture{}, fmt.Errorf("create %s: %w", s.captures, err)
 	}
@@ -426,7 +427,7 @@ func parseCaptureName(name string) (int, time.Time, bool) {
 }
 
 // keptDir keys the slot by the DerivedData's real path, so a symlinked spelling finds the same one.
-func (s *PriorCopies) keptDir(derivedData string) (string, string) {
+func (s *Copies) keptDir(derivedData string) (string, string) {
 	owner, err := filepath.Abs(derivedData)
 	if err != nil {
 		owner = filepath.Clean(derivedData)
@@ -442,7 +443,7 @@ func (s *PriorCopies) keptDir(derivedData string) (string, string) {
 }
 
 // putKept dates the owner file to the capture: claim reads it back as TakenAt.
-func (s *PriorCopies) putKept(c Capture, slot, owner string) error {
+func (s *Copies) putKept(c Capture, slot, owner string) error {
 	ownerFile := filepath.Join(c.dir, paths.BuildAnalyzerKeptOwnerFileName)
 
 	err := os.WriteFile(ownerFile, []byte(owner), 0o600)
@@ -465,7 +466,7 @@ func (s *PriorCopies) putKept(c Capture, slot, owner string) error {
 
 // sweepKept claims only a slot that looks stale, so a TakeKept meanwhile finds a live one, and checks
 // it again once claimed, so it never removes a copy a concurrent Keep just put there.
-func (s *PriorCopies) sweepKept(slot string, now time.Time) error {
+func (s *Copies) sweepKept(slot string, now time.Time) error {
 	if keptLive(slot, now) {
 		return nil
 	}
@@ -482,7 +483,7 @@ func (s *PriorCopies) sweepKept(slot string, now time.Time) error {
 }
 
 // place moves c into slot, or puts back the slot's copy when that is newer, and releases the other.
-func (s *PriorCopies) place(c Capture, slot string) error {
+func (s *Copies) place(c Capture, slot string) error {
 	for {
 		prev, ok, err := s.claim(slot)
 		if err != nil {
@@ -512,7 +513,7 @@ func (s *PriorCopies) place(c Capture, slot string) error {
 
 // claim moves slot onto a capture dir of its own, dated to the kept copy. os.Rename refuses any
 // existing dir, rename(2) replaces an empty one.
-func (s *PriorCopies) claim(slot string) (Capture, bool, error) {
+func (s *Copies) claim(slot string) (Capture, bool, error) {
 	c, err := s.newCapture()
 	if err != nil {
 		return Capture{}, false, err
@@ -564,7 +565,7 @@ func readDirIfExists(dir string) ([]fs.DirEntry, error) {
 	return entries, nil
 }
 
-func (s *PriorCopies) clock() time.Time {
+func (s *Copies) clock() time.Time {
 	if s.now != nil {
 		return s.now()
 	}
@@ -572,7 +573,7 @@ func (s *PriorCopies) clock() time.Time {
 	return time.Now()
 }
 
-func (s *PriorCopies) alive(pid int) bool {
+func (s *Copies) alive(pid int) bool {
 	if s.pidAlive != nil {
 		return s.pidAlive(pid)
 	}

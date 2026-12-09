@@ -59,22 +59,22 @@ patching the Xcode build system.
 
 build.db only holds the state after the build, so the "why did it re-run"
 question needs a copy taken before the build started. S8 lands the
-primitive, `buildanalyzer.PriorCopies`; nothing calls it until S13.
+primitive, `priorcopy.Copies`; nothing calls it until S13.
 
 - **Copy.** `Capture` copies a DerivedData's build.db, and its `-wal` when
   that is non-empty, into a dir of its own: an APFS clone (`clonefile`,
   darwin only). Where cloning is unsupported (a file system without
   clones, or a DerivedData on another volume than the captures) it falls
   back to a plain copy, when the caller allows one, of up to
-  `CaptureOptions.MaxCopyBytes` for build.db and `-wal` together
-  (`DefaultMaxCopyBytes`, 256 MB); zero or less clones only.
-- **Torn copies.** S4's `whileUnchanged` brackets the copy: a hot
-  `-journal` before or after it, or a build.db whose size or mtime moved,
-  drops it. The `-wal` gets its own bracket, since a WAL-mode write leaves
-  build.db alone: one that changed or went during the copy drops it too.
-  llbuild holds an exclusive lock for the whole build, so between builds
-  the file is stable. `builddb.Read` reads a copy as it read the DB, the
-  `-wal` beside it included.
+  `priorcopy.CaptureOptions.MaxCopyBytes` for build.db and `-wal` together
+  (`priorcopy.DefaultMaxCopyBytes`, 256 MB); zero or less clones only.
+- **Torn copies.** `builddb.WhileUnchanged`, S4's read check, brackets the
+  copy: a hot `-journal` before or after it, or a build.db whose size or
+  mtime moved, drops it. The `-wal` gets its own bracket, since a WAL-mode
+  write leaves build.db alone: one that changed or went during the copy
+  drops it too. llbuild holds an exclusive lock for the whole build, so
+  between builds the file is stable. `builddb.Read` reads a copy as it read
+  the DB, the `-wal` beside it included.
 - **The between-builds copy.** `Keep` captures a DerivedData's build.db as
   it is now and moves it into that DerivedData's slot, replacing the
   previous one unless that is newer. `TakeKept` moves the slot out as a
@@ -84,7 +84,7 @@ primitive, `buildanalyzer.PriorCopies`; nothing calls it until S13.
   `not-preceding`.
 - **Layout**, under `Paths.BuildAnalyzerPriorDir()`
   (`~/.local/state/xcelerate/build-analyzer-prior`), from
-  `NewPriorCopies(paths.Paths)`:
+  `priorcopy.New(paths.Paths)`:
 
   ```
   captures/<pid>-<unixnano>-<rand>/build.db[-wal]   one per Capture or TakeKept, until Release
@@ -96,7 +96,7 @@ primitive, `buildanalyzer.PriorCopies`; nothing calls it until S13.
   The slot is keyed by the DerivedData's absolute path with symlinks
   resolved, or the absolute path alone when it can't be resolved, with no
   case folding. `Capture`, `Keep`, `TakeKept` and `Sweep` refuse dirs that
-  are not absolute, so a zero `PriorCopies` or a relative home can't act
+  are not absolute, so a zero `priorcopy.Copies` or a relative home can't act
   under the working dir.
 - **Concurrency.** Processes share the dirs without locks. Every move into
   or out of a slot is a rename: whatever takes a slot (`TakeKept`, `Keep`,
@@ -116,7 +116,7 @@ primitive, `buildanalyzer.PriorCopies`; nothing calls it until S13.
   (deleted, or its build folder cleaned). It leaves files, and capture
   dirs whose name doesn't parse, alone.
 - **Failure reasons.** `Capture`, `Keep` and `TakeKept` fail with a
-  `*CaptureError` whose `Reason` is `no-build-db`, `no-kept-copy`,
+  `*priorcopy.CaptureError` whose `Reason` is `no-build-db`, `no-kept-copy`,
   `in-flux`, `clone-unsupported`, `too-large` or `io-error` (a copy stopped
   by its context included), for the Report's prior status.
 - **Cost.** On an M-series Mac's APFS, a capture that clones takes
@@ -145,7 +145,7 @@ slack; eviction, TTL and shutdown release unclaimed ones.
 
 The Report's prior status says what became of it (see
 [Prior status](#prior-status)); S13 may add why a capture failed, from
-`CaptureError`'s reason.
+`priorcopy.CaptureError`'s reason.
 
 ## Run (S7)
 
@@ -1828,7 +1828,7 @@ key names one task.
 | S6 | `Task.ValueChanged` from `computed_at` == `info.iteration`, none on a build.db's first build; `skipped-failed-input` and `skipped-not-started` from the value's kind (`builddb.IsPropagatedFailure`, `builddb.IsSkippedCommand`), with no `ValueChanged`, root cause or attribution of their own. Against the prior build.db, attached by `builddb.Snapshot.WithPrior` behind `precedes()` (`builddb.ErrNotPreceding`, naming the failed check): `PriorValueHash` / `CurrentValueHash`, `Task.SignatureChanged` / `PriorSignature`, `new-task`, and a rule new since the prior as a root cause with no causes. |
 | S6b | `Report.InputFiles` from build.db: the plan's Commands' input file nodes, directory trees expanded through their `S` and `D` rules, Xcode and toolchain files left out, and the container's `Package.resolved`, which no Command reads, capped at 20,000 by class; project regular files hashed (`filehash.HashAll`) while their stat matches llbuild's, within `HashBudget`; `InputFilesTruncated`, `InputFileHashesIncomplete`. `PlanRoots`, and `Report.NormalizePaths` over every path in the report, one key space kept, through the new `prefixmap` package the wrapper's prefix maps also use. |
 | S7 | `Run`, one entry point: a share of the deadline per stage with a 10 % reserve, `partial` and `unjoined`, a warning for each and for a `not-preceding`, `unreadable` or `timeout` prior, build.db paired with the log by its mtime and a plan standing in for an unnamed one by its dir's, `prior` (`joined`, `none`, `not-preceding`, `unreadable`, `timeout`, `unchanged`), `build.planHash`, `build.derivedDataPath`, `build.scheme`, `build.command`. |
-| S8 | `PriorCopies`, not yet called: `Capture`, a clone of build.db and its `-wal` (a plain copy up to a cap where cloning is unsupported, if allowed) bracketed by `whileUnchanged`; `Keep` / `TakeKept`, one copy per DerivedData between builds, keyed by its resolved path, the newer of two racing copies kept; `Sweep` of captures whose process is gone or a day old and of kept copies a week old or whose DerivedData has no build.db; `CaptureError` reasons; `Paths.BuildAnalyzerCapturesDir()` and `Paths.BuildAnalyzerKeptDir()`. |
+| S8 | `priorcopy.Copies`, not yet called: `Capture`, a clone of build.db and its `-wal` (a plain copy up to a cap where cloning is unsupported, if allowed) bracketed by `builddb.WhileUnchanged`; `Keep` / `TakeKept`, one copy per DerivedData between builds, keyed by its resolved path, the newer of two racing copies kept; `Sweep` of captures whose process is gone or a day old and of kept copies a week old or whose DerivedData has no build.db; `priorcopy.CaptureError` reasons; `Paths.BuildAnalyzerCapturesDir()` and `Paths.BuildAnalyzerKeptDir()`. |
 | S9 (ACI-5714) | Upload: `analytics.PutInvocationDetails` (`{schemaVersion, report}` envelope), redaction, uploader with a deadline, golden v1 body. |
 | S10 | Producer: analyze, then upload, off the build's path; switch-gated spawn; the prior copy released on every path. |
 | S11 | The details-upload switch and the wrapper host. |
@@ -1871,7 +1871,8 @@ in `buildanalyzer`, which nothing under it imports.
     files up to a deadline, over a `filehash.FileSystem` (`filehash.OS` on
     the host); `filehash.Hashable` picks the files it reads (S6b).
   - `internal/ctxio/` — `ctxio.Reader`, a read a context cuts short,
-    shared by `activitylog`, `buildplan` and `filehash` (S7).
+    shared by `activitylog`, `buildplan` and `filehash` (S7) and
+    `priorcopy`'s plain copy (S8).
   - `priorcopy/` — `priorcopy.Copies`: the pre-build capture, the kept copy
     and the sweeps under `Paths.BuildAnalyzerPriorDir()`; `clonefile` on
     darwin, unsupported elsewhere (S8).
@@ -1963,8 +1964,8 @@ report partial, and it is uploaded so.
 - **`VACUUM INTO` vs `clonefile`**: `VACUUM INTO` writes a consistent copy
   through SQLite but reads the whole DB on the build's start path. An APFS
   clone costs metadata only; consistency comes from taking it while no
-  build holds the DB, checked by `whileUnchanged`, with a plain copy as the
-  wrapper's fallback where cloning is unsupported.
+  build holds the DB, checked by `builddb.WhileUnchanged`, with a plain
+  copy as the wrapper's fallback where cloning is unsupported.
 - **Local sidecar vs upload only**: a per-invocation report kept on disk
   would allow reading it locally, but nothing in the CLI reads it, so the
   report goes only to the details endpoint, which keeps what is sent.

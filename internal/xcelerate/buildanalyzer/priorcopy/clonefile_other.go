@@ -1,6 +1,6 @@
 //go:build !darwin
 
-package buildanalyzer
+package priorcopy
 
 import "fmt"
 
