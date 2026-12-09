@@ -1,6 +1,7 @@
 package buildanalyzer
 
 import (
+	"context"
 	"fmt"
 	"regexp"
 	"strings"
@@ -11,7 +12,11 @@ import (
 // ReadReport decompresses a .xcactivitylog and returns a Report with one
 // Task per IDEActivityLogCommandInvocationSection found in the log.
 func ReadReport(path string) (Report, error) {
-	activity, err := activitylog.Read(path)
+	return readReport(context.Background(), path)
+}
+
+func readReport(ctx context.Context, path string) (Report, error) {
+	activity, err := activitylog.Read(ctx, path)
 	if err != nil {
 		return Report{}, fmt.Errorf("read report: %w", err)
 	}

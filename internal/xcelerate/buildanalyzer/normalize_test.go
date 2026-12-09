@@ -21,7 +21,8 @@ func TestNormalizePaths_RewritesEveryPath(t *testing.T) {
 	link := "Ld /Users/x/dd/Products/App normal (in target 'App' from project 'App')"
 	shared := []string{"/Users/x/app/a.c", "/Applications/Xcode.app/Contents/Developer/SDKs/iPhoneOS.sdk/usr/include/stdio.h"}
 	report := Report{
-		Build: BuildMeta{Title: "Build App"},
+		Build: BuildMeta{Title: "Build App", Command: "build -project /Users/x/app/App.xcodeproj", DerivedDataPath: "/Users/x/dd"},
+		Prior: Prior{Status: PriorUnreadable, Detail: "stat /Users/x/dd/prior.db: no such file or directory"},
 		Tasks: []Task{
 			{
 				Key:         compile,
@@ -53,6 +54,9 @@ func TestNormalizePaths_RewritesEveryPath(t *testing.T) {
 	assert.Equal(t, []Dependency{{From: compileKey, To: linkKey}}, report.Dependencies)
 	assert.Equal(t, []string{compileKey}, report.RootCauseKeys)
 	assert.Equal(t, []InputFile{{Path: "/^src/a.c", Readers: 1}}, report.InputFiles)
+	assert.Equal(t, "build -project /^src/App.xcodeproj", report.Build.Command)
+	assert.Equal(t, "/^home/dd", report.Build.DerivedDataPath, "the other roots map the DerivedData itself")
+	assert.Equal(t, "stat /^dd/prior.db: no such file or directory", report.Prior.Detail)
 	assert.Equal(t, "/Users/x/app/a.c", shared[0], "a manifest's lists are not rewritten in place")
 
 	body, err := json.Marshal(report)
