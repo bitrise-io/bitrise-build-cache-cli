@@ -147,7 +147,7 @@ and `internal/xcode_app/toolchain.go` if they ever change.
 
 ### SPM targets
 
-The sibling xcconfig + `baseConfigurationReference` alone do not reach Swift
+The sibling xcconfig wiring alone does not reach Swift
 Package Manager package targets — those build settings resolve in a scope that
 does not pick up a project-level xcconfig include. The toolchain bundle's
 `OverrideBuildSettings` carries the CAS keys instead.
@@ -200,9 +200,12 @@ Switch **Xcode → Toolchains** back to the default Xcode toolchain as well.
 
 `unlink` strips the marker block from every xcconfig `link` touched and removes a
 sibling file whose only remaining content was the marker. Project references to the
-sibling xcconfig are removed — in `project.xcproj` also its top-level `files` entry, even
-one that predates `link`. References to the project's own xcconfigs are left in place.
-A `project.xcproj` comes back byte for byte unless Xcode re-saved it in between.
+sibling xcconfig are removed — in `project.xcproj` also its `files` entries, nested ones
+included, even one that predates `link`. References to the project's own xcconfigs, and
+references `unlink` cannot resolve, are left in place and listed in a warning.
+A `project.xcproj` that Xcode wrote comes back byte for byte, as long as Xcode did not
+re-save it between `link` and `unlink`; hand-written shapes (for example a bare
+configuration name in a target's list) are restored by meaning, not byte for byte.
 
 ### Troubleshooting
 

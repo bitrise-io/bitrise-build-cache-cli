@@ -385,12 +385,12 @@ func TestLink_acceptsLegacyAndLowercaseObjectIDs(t *testing.T) {
 	}
 }
 
-// TestLinkOneProject_ReplacesStaleBaseConfigRef_WhenConfigsChange pins the
+// TestLinkPbxproj_ReplacesStaleBaseConfigRef_WhenConfigsChange pins the
 // stale-ref recovery: when a previous activate (or hand-edit) left a
 // baseConfigurationReference whose PBXFileReference target is gone, Link()
 // strips the stale line and attaches a fresh ref to a freshly-minted sibling
 // — never leaves the pbxproj with a dangling pointer, never stacks a duplicate.
-func TestLinkOneProject_ReplacesStaleBaseConfigRef_WhenConfigsChange(t *testing.T) {
+func TestLinkPbxproj_ReplacesStaleBaseConfigRef_WhenConfigsChange(t *testing.T) {
 	tmp := t.TempDir()
 	pbx := `// !$*UTF8*$!
 {

@@ -366,6 +366,16 @@ func TestLinkXcproj_errorsWriteNothing(t *testing.T) {
 			content: fillXcprojBase(base, `{ "name": "Debug", "file": "Gone.xcconfig" },`, ""),
 			wantErr: `project configuration "Debug": xcconfig reference "Gone.xcconfig"`,
 		},
+		{
+			name:    "empty configurations",
+			content: fillXcprojBase(base, "", ""),
+			wantErr: "no build configurations",
+		},
+		{
+			name:    "no configurations member",
+			content: noConfigurations(base),
+			wantErr: "no build configurations",
+		},
 	}
 
 	for _, tc := range tests {
@@ -396,6 +406,229 @@ func TestLinkXcproj_errorsWriteNothing(t *testing.T) {
 
 func fillXcprojBase(base, config, file string) string {
 	return strings.Replace(strings.Replace(base, "%s", config, 1), "%s", file, 1)
+}
+
+func noConfigurations(base string) string {
+	return strings.Replace(fillXcprojBase(base, "", ""), "  \"configurations\": [\n    \n  ],\n", "", 1)
+}
+
+func TestXcprojPrepare_reparseFailureIsAPrepareError(t *testing.T) {
+	tmp := t.TempDir()
+	projPath := writeXcprojProject(t, tmp, "App.xcodeproj", readXcprojFixture(t, "bullseye.xcproj"), nil)
+
+	corrupt := func(t *testing.T) *xcprojDoc {
+		t.Helper()
+		doc, err := loadXcproj(utils.DefaultOsProxy{}, projPath)
+		require.NoError(t, err)
+		memberValue(doc.rootObj, "organization").Value = hujson.Literal("{")
+
+		return doc
+	}
+
+	_, err := newXcprojLinker(corrupt(t))
+	require.ErrorContains(t, err, "no longer parses")
+
+	_, err = newXcprojUnlinker(corrupt(t))
+	require.ErrorContains(t, err, "no longer parses")
+}
+
+// failingXcprojWrites fails every write of a project.xcproj.
+type failingXcprojWrites struct {
+	utils.DefaultOsProxy
+}
+
+func (f failingXcprojWrites) WriteFile(name string, data []byte, mode os.FileMode) error {
+	if filepath.Base(name) == paths.XcodeProjectXcprojFileName {
+		return os.ErrPermission
+	}
+
+	return f.DefaultOsProxy.WriteFile(name, data, mode)
+}
+
+func TestUnlinkXcproj_failedProjectWriteKeepsSibling(t *testing.T) {
+	tmp := t.TempDir()
+	projPath := writeXcprojProject(t, tmp, "App.xcodeproj", readXcprojFixture(t, "bullseye.xcproj"), map[string]string{
+		"Target.xcconfig": "T = 1\n",
+	})
+	override := writeOverride(t, tmp)
+	siblingPath := filepath.Join(tmp, paths.XcodeAppSiblingXCConfigFileName)
+
+	_, err := Link(utils.DefaultOsProxy{}, LinkParams{ProjectPath: projPath, OverrideXCConfigPath: override})
+	require.NoError(t, err)
+	linkedSibling := readFile(t, siblingPath)
+	linkedTarget := readFile(t, filepath.Join(tmp, "Target.xcconfig"))
+
+	_, err = Unlink(failingXcprojWrites{}, LinkParams{ProjectPath: projPath})
+	require.ErrorIs(t, err, os.ErrPermission)
+	require.FileExists(t, siblingPath, "the project still references the sibling")
+	assert.Equal(t, linkedSibling, readFile(t, siblingPath))
+	assert.Equal(t, linkedTarget, readFile(t, filepath.Join(tmp, "Target.xcconfig")))
+}
+
+func TestUnlinkXcproj_reportsUnresolvedReferences(t *testing.T) {
+	const content = `{
+  "configurations": [
+    { "name": "Debug", "file": "Gone.xcconfig" },
+  ],
+  "files": [
+    { "path": "Other.swift" },
+  ],
+}
+`
+	tmp := t.TempDir()
+	projPath := writeXcprojProject(t, tmp, "App.xcodeproj", content, nil)
+
+	result, err := Unlink(utils.DefaultOsProxy{}, LinkParams{ProjectPath: projPath})
+	require.NoError(t, err)
+	require.Len(t, result.WarnBaseRefs, 1)
+	assert.True(t, strings.HasPrefix(result.WarnBaseRefs[0], `"Gone.xcconfig" (unresolved in `+filepath.Join(projPath, paths.XcodeProjectXcprojFileName)), result.WarnBaseRefs[0])
+	assert.Equal(t, content, readXcproj(t, projPath))
+}
+
+func TestUnlinkXcproj_noConfigurationsIsANoOp(t *testing.T) {
+	const content = `{
+  "files": [
+    { "path": "Other.swift" },
+  ],
+}
+`
+	tmp := t.TempDir()
+	projPath := writeXcprojProject(t, tmp, "App.xcodeproj", content, nil)
+
+	result, err := Unlink(utils.DefaultOsProxy{}, LinkParams{ProjectPath: projPath})
+	require.NoError(t, err)
+	assert.Equal(t, UnlinkResult{}, result)
+	assert.Equal(t, content, readXcproj(t, projPath))
+}
+
+func TestLinkXcproj_bareNamesInTargetList(t *testing.T) {
+	const content = `{
+  "configurations": [
+    "Debug",
+    "Release",
+  ],
+  "files": [
+    { "path": "Other.swift" },
+  ],
+  "targets": [
+    {
+      "name": "App",
+      "specialized-configurations": [
+        "Debug",
+      ],
+      "build-phases": [
+        "compile-sources",
+      ],
+    },
+  ],
+}
+`
+	tmp := t.TempDir()
+	projPath := writeXcprojProject(t, tmp, "App.xcodeproj", content, nil)
+	override := writeOverride(t, tmp)
+
+	_, err := Link(utils.DefaultOsProxy{}, LinkParams{ProjectPath: projPath, OverrideXCConfigPath: override})
+	require.NoError(t, err)
+	target := decodeXcproj(t, readXcproj(t, projPath))["targets"].([]any)[0].(map[string]any)
+	assert.Equal(t, []any{
+		map[string]any{"name": "Debug", "file": paths.XcodeAppSiblingXCConfigFileName},
+		map[string]any{"name": "Release", "file": paths.XcodeAppSiblingXCConfigFileName},
+	}, target[xcprojSpecializedConfigs])
+
+	_, err = Unlink(utils.DefaultOsProxy{}, LinkParams{ProjectPath: projPath})
+	require.NoError(t, err)
+	unlinked := readXcproj(t, projPath)
+	assert.NotContains(t, unlinked, paths.XcodeAppSiblingXCConfigFileName)
+	for _, entry := range specializedConfigs(t, unlinked) {
+		obj, isObj := entry.(map[string]any)
+		assert.True(t, isObj && len(obj) > 1, "name-only entry survived: %v", entry)
+	}
+}
+
+func specializedConfigs(t *testing.T, content string) []any {
+	t.Helper()
+
+	var out []any
+	for _, target := range decodeXcproj(t, content)["targets"].([]any) {
+		if list, ok := target.(map[string]any)[xcprojSpecializedConfigs].([]any); ok {
+			out = append(out, list...)
+		}
+	}
+
+	return out
+}
+
+func TestLinkXcproj_relinkAfterAddingATarget(t *testing.T) {
+	const anchor = "      },\n    },\n  ],\n  \"build-settings\": {"
+	const newTarget = "      },\n    }, {\n      \"name\": \"Extra\",\n      \"product-type\": \"tool\",\n" +
+		"      \"build-phases\": [\n        \"compile-sources\",\n      ],\n    },\n  ],\n  \"build-settings\": {"
+	const newTargetLinked = "      },\n    }, {\n      \"name\": \"Extra\",\n      \"product-type\": \"tool\",\n" +
+		"      \"specialized-configurations\": [\n" +
+		"        { \"name\": \"Debug\", \"file\": \".bitrise-build-cache.xcconfig\" },\n" +
+		"        { \"name\": \"Release\", \"file\": \".bitrise-build-cache.xcconfig\" },\n" +
+		"      ],\n" +
+		"      \"build-phases\": [\n        \"compile-sources\",\n      ],\n    },\n  ],\n  \"build-settings\": {"
+
+	tmp := t.TempDir()
+	projPath := writeXcprojProject(t, tmp, "App.xcodeproj", readXcprojFixture(t, "bullseye.xcproj"), map[string]string{
+		"Target.xcconfig": "T = 1\n",
+	})
+	override := writeOverride(t, tmp)
+
+	_, err := Link(utils.DefaultOsProxy{}, LinkParams{ProjectPath: projPath, OverrideXCConfigPath: override})
+	require.NoError(t, err)
+	linked := readXcproj(t, projPath)
+	require.Equal(t, 1, strings.Count(linked, anchor))
+	require.NoError(t, os.WriteFile(filepath.Join(projPath, paths.XcodeProjectXcprojFileName), []byte(strings.Replace(linked, anchor, newTarget, 1)), 0o644))
+
+	result, err := Link(utils.DefaultOsProxy{}, LinkParams{ProjectPath: projPath, OverrideXCConfigPath: override})
+	require.NoError(t, err)
+	assert.Empty(t, result.ModifiedXCConfigs)
+	assert.Empty(t, result.CreatedSiblings)
+	relinked := readXcproj(t, projPath)
+	assert.Equal(t, strings.Replace(linked, anchor, newTargetLinked, 1), relinked)
+	assert.Equal(t, 1, strings.Count(relinked, `"path": ".bitrise-build-cache.xcconfig"`))
+}
+
+func TestUnlinkXcproj_siblingWithUserContentIsKept(t *testing.T) {
+	tmp := t.TempDir()
+	original := readXcprojFixture(t, "bullseye.xcproj")
+	projPath := writeXcprojProject(t, tmp, "App.xcodeproj", original, map[string]string{
+		"Target.xcconfig": "T = 1\n",
+	})
+	override := writeOverride(t, tmp)
+	siblingPath := filepath.Join(tmp, paths.XcodeAppSiblingXCConfigFileName)
+
+	_, err := Link(utils.DefaultOsProxy{}, LinkParams{ProjectPath: projPath, OverrideXCConfigPath: override})
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(siblingPath, []byte(readFile(t, siblingPath)+"USER_SETTING = 1\n"), 0o644))
+
+	result, err := Unlink(utils.DefaultOsProxy{}, LinkParams{ProjectPath: projPath})
+	require.NoError(t, err)
+	assert.Empty(t, result.RemovedSiblings)
+	sibling := readFile(t, siblingPath)
+	assert.Contains(t, sibling, "USER_SETTING = 1\n")
+	assert.NotContains(t, sibling, LinkBlockStart)
+	assert.Equal(t, original, readXcproj(t, projPath), "references to the kept sibling are removed")
+}
+
+func TestUnlinkXcproj_danglingSiblingReference(t *testing.T) {
+	const dangling = `{
+  "configurations": [
+    { "name": "Debug", "file": ".bitrise-build-cache.xcconfig" },
+  ],
+  "files": [
+    { "path": "Other.swift" },
+  ],
+}
+`
+	tmp := t.TempDir()
+	projPath := writeXcprojProject(t, tmp, "App.xcodeproj", dangling, nil)
+
+	result, err := Unlink(utils.DefaultOsProxy{}, LinkParams{ProjectPath: projPath})
+	require.NoError(t, err)
+	assert.Empty(t, result.WarnBaseRefs)
+	assert.Equal(t, strings.Replace(dangling, `{ "name": "Debug", "file": ".bitrise-build-cache.xcconfig" },`, `"Debug",`, 1), readXcproj(t, projPath))
 }
 
 func writeWorkspace(t *testing.T, dir string, locations ...string) string {
@@ -434,6 +667,28 @@ func TestLink_bothProjectFilesFailBeforeAnyWrite(t *testing.T) {
 	assert.Contains(t, err.Error(), "contains both project.pbxproj and project.xcproj")
 }
 
+func TestUnlink_bothProjectFilesInWorkspaceWritesNothing(t *testing.T) {
+	tmp := t.TempDir()
+	pbxProj := writeProject(t, tmp, "Pbx.xcodeproj", minimalPbxWithBaseRef, map[string]string{
+		"Base.xcconfig": "FOO = BAR\n",
+	})
+	override := writeOverride(t, tmp)
+	_, err := Link(utils.DefaultOsProxy{}, LinkParams{ProjectPath: pbxProj, OverrideXCConfigPath: override})
+	require.NoError(t, err)
+	linkedPbx := readFile(t, filepath.Join(pbxProj, paths.XcodeProjectPbxprojFileName))
+	linkedBase := readFile(t, filepath.Join(tmp, "Base.xcconfig"))
+	require.Contains(t, linkedBase, LinkBlockStart)
+
+	both := writeProject(t, tmp, "Both.xcodeproj", minimalPbxNoBaseRef, nil)
+	require.NoError(t, os.WriteFile(filepath.Join(both, paths.XcodeProjectXcprojFileName), []byte(readXcprojFixture(t, "bullseye.xcproj")), 0o644))
+	ws := writeWorkspace(t, tmp, "group:Pbx.xcodeproj", "group:Both.xcodeproj")
+
+	_, err = Unlink(utils.DefaultOsProxy{}, LinkParams{ProjectPath: ws})
+	require.ErrorContains(t, err, "contains both project.pbxproj and project.xcproj")
+	assert.Equal(t, linkedPbx, readFile(t, filepath.Join(pbxProj, paths.XcodeProjectPbxprojFileName)))
+	assert.Equal(t, linkedBase, readFile(t, filepath.Join(tmp, "Base.xcconfig")))
+}
+
 func TestLink_workspaceMixesFormats(t *testing.T) {
 	tmp := t.TempDir()
 	writeProject(t, tmp, "Pbx.xcodeproj", minimalPbxWithBaseRef, map[string]string{
@@ -458,6 +713,21 @@ func TestLink_workspaceMixesFormats(t *testing.T) {
 	assert.Equal(t, "FOO = BAR\n", readFile(t, filepath.Join(tmp, "Base.xcconfig")))
 }
 
+func TestLineBreakAndIndent(t *testing.T) {
+	tests := map[string]string{
+		"\n    ":             "\n    ",
+		"\r\n\t\t":           "\r\n\t\t",
+		" // c\n    ":        "\n    ",
+		"\n  /* c */ ":       "\n  ",
+		"\n  // c\n  ":       "\n  ",
+		" ":                  " ",
+		" /* same line */ ": " ",
+	}
+	for extra, want := range tests {
+		assert.Equal(t, want, string(lineBreakAndIndent(hujson.Extra(extra))), "%q", extra)
+	}
+}
+
 func TestXcprojResolveRef(t *testing.T) {
 	const tree = `{
   "files": [
@@ -472,6 +742,9 @@ func TestXcprojResolveRef(t *testing.T) {
     { "path": "<USER:MY_ROOT>/User.xcconfig" },
     { "path": "~/Home.xcconfig" },
     { "path": "Odd\\<Name.xcconfig" },
+    { "path": "/abs/Odd\\\\Dir/\\<Lt.xcconfig" },
+    { "path": "Real.xcconfig", "name": "Alias" },
+    { "kind": "group", "path": "<PROJECT>/", "children": [ { "path": "InProject.xcconfig" } ] },
     { "kind": "folder", "path": "Synced" },
     {
       "kind": "group",
@@ -515,6 +788,10 @@ func TestXcprojResolveRef(t *testing.T) {
 		{name: "project base", ref: `"Project.xcconfig"`, want: "/proj/Configs/Project.xcconfig"},
 		{name: "absolute path", ref: `"Absolute.xcconfig"`, want: "/abs/Absolute.xcconfig"},
 		{name: "escaped path", ref: `"Odd<Name.xcconfig"`, want: "/proj/Odd<Name.xcconfig"},
+		{name: "escaped absolute path", ref: `"<Lt.xcconfig"`, want: `/abs/Odd\Dir/<Lt.xcconfig`},
+		{name: "file reference named by its path", ref: `"Real.xcconfig"`, want: "/proj/Real.xcconfig"},
+		{name: "file reference name member is ignored", ref: `"Alias"`, wantErr: errXcprojRefNotFound.Error()},
+		{name: "bare project base names nothing", ref: `[ "", "InProject.xcconfig" ]`, want: "/proj/InProject.xcconfig"},
 		{name: "products base", ref: `"Products.xcconfig"`, wantErr: "unsupported path base"},
 		{name: "sdk base", ref: `"Sdk.xcconfig"`, wantErr: "unsupported path base"},
 		{name: "developer base", ref: `"Developer.xcconfig"`, wantErr: "unsupported path base"},

@@ -28,6 +28,7 @@ type xcprojLinker struct {
 	doc         *xcprojDoc
 	xcconfigs   []string
 	needSibling bool
+	packed      []byte
 }
 
 // prepareXcprojLink edits the project in memory only, so a failure leaves every file untouched.
@@ -37,10 +38,20 @@ func prepareXcprojLink(osProxy utils.OsProxy, projectPath string) (*xcprojLinker
 		return nil, err
 	}
 
+	return newXcprojLinker(doc)
+}
+
+func newXcprojLinker(doc *xcprojDoc) (*xcprojLinker, error) {
 	l := &xcprojLinker{doc: doc}
 	if err := l.link(); err != nil {
 		return nil, fmt.Errorf("%s: %w", doc.filePath, err)
 	}
+
+	packed, err := doc.pack()
+	if err != nil {
+		return nil, err
+	}
+	l.packed = packed
 
 	return l, nil
 }
@@ -53,12 +64,15 @@ func (l *xcprojLinker) apply(osProxy utils.OsProxy, overridePath string, result 
 		}
 	}
 
-	return l.doc.write(osProxy)
+	return l.doc.write(osProxy, l.packed)
 }
 
 func (l *xcprojLinker) link() error {
 	root := l.doc.rootObj
 	projectConfigs := readConfigs(memberValue(root, "configurations"))
+	if len(projectConfigs) == 0 {
+		return errors.New("the project has no build configurations to link")
+	}
 	for _, cfg := range projectConfigs {
 		if err := l.wireConfig("project", cfg); err != nil {
 			return err
@@ -150,8 +164,10 @@ func (l *xcprojLinker) wireTarget(target *hujson.Object, projectConfigs []xcproj
 }
 
 type xcprojUnlinker struct {
-	doc       *xcprojDoc
-	xcconfigs []string
+	doc        *xcprojDoc
+	xcconfigs  []string
+	unresolved []string
+	packed     []byte
 }
 
 func prepareXcprojUnlink(osProxy utils.OsProxy, projectPath string) (*xcprojUnlinker, error) {
@@ -160,21 +176,39 @@ func prepareXcprojUnlink(osProxy utils.OsProxy, projectPath string) (*xcprojUnli
 		return nil, err
 	}
 
+	return newXcprojUnlinker(doc)
+}
+
+func newXcprojUnlinker(doc *xcprojDoc) (*xcprojUnlinker, error) {
 	u := &xcprojUnlinker{doc: doc}
 	u.unlink()
+
+	packed, err := doc.pack()
+	if err != nil {
+		return nil, err
+	}
+	u.packed = packed
 
 	return u, nil
 }
 
+// apply writes the project before deleting the sibling, so a failed write never leaves references to a missing file.
 func (u *xcprojUnlinker) apply(osProxy utils.OsProxy, result *UnlinkResult) error {
+	if err := u.doc.write(osProxy, u.packed); err != nil {
+		return err
+	}
+
 	visited := map[string]struct{}{}
 	for _, xcconfigPath := range u.xcconfigs {
 		if err := unwireXCConfig(osProxy, xcconfigPath, u.doc.siblingPath, visited, result); err != nil {
 			return err
 		}
 	}
+	for _, ref := range u.unresolved {
+		result.WarnBaseRefs = appendUnique(result.WarnBaseRefs, ref)
+	}
 
-	return u.doc.write(osProxy)
+	return nil
 }
 
 func (u *xcprojUnlinker) unlink() {
@@ -229,7 +263,7 @@ func (u *xcprojUnlinker) unlinkTarget(target *hujson.Object) {
 	}
 }
 
-// pointsAtSibling records every resolvable xcconfig; unresolvable references are not ours.
+// pointsAtSibling records every resolvable xcconfig; unresolvable references are left in place and reported.
 func (u *xcprojUnlinker) pointsAtSibling(cfg xcprojConfig) bool {
 	file := cfg.file()
 	if file == nil {
@@ -237,6 +271,8 @@ func (u *xcprojUnlinker) pointsAtSibling(cfg xcprojConfig) bool {
 	}
 	xcconfigPath, _, err := u.doc.resolveConfigFile(file.Value)
 	if err != nil {
+		u.unresolved = appendUnique(u.unresolved, fmt.Sprintf("%s (unresolved in %s: %v)", packTrimmed(file.Value), u.doc.filePath, err))
+
 		return false
 	}
 	u.xcconfigs = appendUnique(u.xcconfigs, xcconfigPath)
@@ -339,13 +375,22 @@ func loadXcproj(osProxy utils.OsProxy, projectPath string) (*xcprojDoc, error) {
 	return doc, nil
 }
 
-func (d *xcprojDoc) write(osProxy utils.OsProxy) error {
+// pack returns nil when the edits left the file unchanged.
+func (d *xcprojDoc) pack() ([]byte, error) {
 	packed := d.root.Pack()
 	if string(packed) == d.original {
-		return nil
+		return nil, nil
 	}
 	if _, err := hujson.Parse(bytes.Clone(packed)); err != nil {
-		return fmt.Errorf("edited %s no longer parses: %w", d.filePath, err)
+		return nil, fmt.Errorf("edited %s no longer parses: %w", d.filePath, err)
+	}
+
+	return packed, nil
+}
+
+func (d *xcprojDoc) write(osProxy utils.OsProxy, packed []byte) error {
+	if packed == nil {
+		return nil
 	}
 	if err := osProxy.WriteFile(d.filePath, packed, 0o644); err != nil { //nolint:gosec // Xcode must read the project file
 		return fmt.Errorf("write %s: %w", d.filePath, err)
@@ -368,10 +413,9 @@ func (d *xcprojDoc) indexNodes(arr *hujson.Array, parent *fileNode) []*fileNode 
 		}
 		node.id, _ = stringMember(obj, "id")
 		node.path, _ = stringMember(obj, "path")
-		if name, ok := stringMember(obj, "name"); ok {
+		node.name = defaultNodeName(node.path)
+		if name, ok := stringMember(obj, "name"); ok && namedByMember(node.kind) {
 			node.name = name
-		} else {
-			node.name = defaultNodeName(node.path)
 		}
 		if node.id != "" {
 			d.byID[node.id] = append(d.byID[node.id], node)
@@ -392,13 +436,14 @@ func (d *xcprojDoc) nodePath(node *fileNode) (string, error) {
 		return filepath.Join(d.projDir, node.path[len(xcprojProjectBase):]), nil
 	case strings.HasPrefix(node.path, "<"), strings.HasPrefix(node.path, "~"):
 		return "", fmt.Errorf("unsupported path base in %q: only group-relative, <PROJECT>/ and absolute paths are supported", node.path)
-	case strings.HasPrefix(node.path, "/"):
-		return filepath.Clean(node.path), nil
 	}
 
 	rel, err := unescapeXcprojPath(node.path)
 	if err != nil {
 		return "", err
+	}
+	if strings.HasPrefix(rel, "/") {
+		return filepath.Clean(rel), nil
 	}
 	parentDir := d.projDir
 	if node.parent != nil {
@@ -761,11 +806,25 @@ func joinNamePath(dir string, components []namePathComponent) string {
 	return filepath.Join(elems...)
 }
 
-func defaultNodeName(p string) string {
-	name := lastPathComponent(p)
-	if strings.HasPrefix(p, "<") {
-		return name
+// namedByMember: Xcode ignores a name on file references and folders, naming them by their path.
+func namedByMember(kind string) bool {
+	switch kind {
+	case "group", "variant-group", "version-group":
+		return true
+	default:
+		return false
 	}
+}
+
+func defaultNodeName(p string) string {
+	if strings.HasPrefix(p, "<") {
+		if end := strings.Index(p, ">/"); end >= 0 {
+			return lastPathComponent(p[end+2:])
+		}
+
+		return lastPathComponent(p)
+	}
+	name := lastPathComponent(p)
 	if unescaped, err := unescapeXcprojPath(name); err == nil {
 		return unescaped
 	}
@@ -782,7 +841,7 @@ func lastPathComponent(p string) string {
 	return trimmed[strings.LastIndexByte(trimmed, '/')+1:]
 }
 
-// unescapeXcprojPath undoes the `\<` and `\\` escapes of a group-relative path.
+// unescapeXcprojPath undoes the `\<` and `\\` escapes of a group-relative or absolute path.
 func unescapeXcprojPath(p string) (string, error) {
 	if !strings.ContainsRune(p, '\\') {
 		return p, nil
@@ -905,16 +964,16 @@ func moveTrailingComma(from, to *hujson.Value) {
 	}
 }
 
-// lineBreakAndIndent keeps the line break and indentation of extra, dropping any comment.
+// lineBreakAndIndent keeps the last line break of extra and the indentation after it, dropping any comment.
 func lineBreakAndIndent(extra hujson.Extra) hujson.Extra {
-	if end := bytes.IndexFunc(extra, func(r rune) bool { return !unicode.IsSpace(r) }); end >= 0 {
-		extra = extra[:end]
-	}
 	if i := bytes.LastIndexByte(extra, '\n'); i >= 0 {
 		if i > 0 && extra[i-1] == '\r' {
 			i--
 		}
 		extra = extra[i:]
+	}
+	if end := bytes.IndexFunc(extra, func(r rune) bool { return !unicode.IsSpace(r) }); end >= 0 {
+		extra = extra[:end]
 	}
 
 	return bytes.Clone(extra)
