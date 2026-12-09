@@ -60,8 +60,8 @@ func (a *Activator) Link(_ context.Context, projectPath string) (LinkResult, err
 
 // Unlink strips Link's `#include?` block, removes the sibling xcconfig once
 // it is empty, and drops the project's references to the sibling. References
-// to the project's own xcconfigs are left in place, and so are unresolvable
-// project.xcproj references, listed in UnresolvedRefs.
+// to the project's own xcconfigs are left in place, and so are project.xcproj
+// build-configuration references it cannot resolve, listed in UnresolvedRefs.
 func (a *Activator) Unlink(_ context.Context, projectPath string) (UnlinkResult, error) {
 	if runtime.GOOS != utils.DarwinGOOS {
 		return UnlinkResult{}, ErrUnsupportedPlatform

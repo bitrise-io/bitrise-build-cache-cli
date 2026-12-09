@@ -202,8 +202,9 @@ Switch **Xcode → Toolchains** back to the default Xcode toolchain as well.
 sibling file whose only remaining content was the marker. Project references to the
 sibling xcconfig are removed — in `project.xcproj` also its `files` entries, nested ones
 included, even one that predates `link`. References to the project's own xcconfigs are
-left in place and listed in a warning. A reference `unlink` cannot resolve is left in place
-with a warning of its own; if `link` wired it, remove the include block from that xcconfig by hand.
+left in place and listed in a warning. In `project.xcproj`, a build configuration's reference
+that `unlink` cannot resolve is left in place with a warning of its own; if `link` wired it,
+remove the include block from that xcconfig by hand.
 A `project.xcproj` that Xcode wrote comes back byte for byte, as long as Xcode did not
 re-save it between `link` and `unlink`; hand-written shapes (for example a bare
 configuration name in a target's list) are restored by meaning, not byte for byte.

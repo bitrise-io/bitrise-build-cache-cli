@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io/fs"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -22,7 +23,10 @@ const (
 	xcprojSpecializedConfigs = "specialized-configurations"
 )
 
-var errXcprojRefNotFound = errors.New("no such entry in the project's files tree")
+var (
+	errXcprojRefNotFound  = errors.New("no such entry in the project's files tree")
+	errXcprojRefAmbiguous = errors.New("matches more than one entry")
+)
 
 type xcprojLinker struct {
 	doc         *xcprojDoc
@@ -38,7 +42,32 @@ func prepareXcprojLink(osProxy utils.OsProxy, projectPath string) (*xcprojLinker
 		return nil, err
 	}
 
-	return newXcprojLinker(doc)
+	linker, err := newXcprojLinker(doc)
+	if err != nil {
+		return nil, err
+	}
+	for _, xcconfigPath := range linker.xcconfigs {
+		if err := checkXCConfigPath(osProxy, xcconfigPath); err != nil {
+			return nil, fmt.Errorf("%s: %w", doc.filePath, err)
+		}
+	}
+
+	return linker, nil
+}
+
+// checkXCConfigPath accepts a missing file, which link creates.
+func checkXCConfigPath(osProxy utils.OsProxy, xcconfigPath string) error {
+	info, err := osProxy.Stat(xcconfigPath)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return nil
+	case err != nil:
+		return fmt.Errorf("stat %s: %w", xcconfigPath, err)
+	case info.IsDir():
+		return fmt.Errorf("%s is a directory, not an xcconfig", xcconfigPath)
+	}
+
+	return nil
 }
 
 func newXcprojLinker(doc *xcprojDoc) (*xcprojLinker, error) {
@@ -164,6 +193,7 @@ func (l *xcprojLinker) wireTarget(target *hujson.Object, projectConfigs []xcproj
 }
 
 type xcprojUnlinker struct {
+	osProxy    utils.OsProxy
 	doc        *xcprojDoc
 	xcconfigs  []string
 	unresolved []string
@@ -176,11 +206,11 @@ func prepareXcprojUnlink(osProxy utils.OsProxy, projectPath string) (*xcprojUnli
 		return nil, err
 	}
 
-	return newXcprojUnlinker(doc)
+	return newXcprojUnlinker(osProxy, doc)
 }
 
-func newXcprojUnlinker(doc *xcprojDoc) (*xcprojUnlinker, error) {
-	u := &xcprojUnlinker{doc: doc}
+func newXcprojUnlinker(osProxy utils.OsProxy, doc *xcprojDoc) (*xcprojUnlinker, error) {
+	u := &xcprojUnlinker{osProxy: osProxy, doc: doc}
 	u.unlink()
 
 	packed, err := doc.pack()
@@ -215,7 +245,7 @@ func (u *xcprojUnlinker) unlink() {
 	root := u.doc.rootObj
 	projectConfigs := readConfigs(memberValue(root, "configurations"))
 	for _, cfg := range projectConfigs {
-		if u.pointsAtSibling(cfg) && detachSibling(cfg) {
+		if u.pointsAtSibling(cfg, true) && detachSibling(cfg) {
 			cfg.elem.Value = cfg.nameLit
 		}
 	}
@@ -253,10 +283,7 @@ func (u *xcprojUnlinker) unlinkTarget(target *hujson.Object, projectConfigs []xc
 	removed := false
 	for i := len(spec.Elements) - 1; i >= 0; i-- {
 		cfg, ok := readConfig(&spec.Elements[i])
-		if !ok || (!isProjectConfig(projectConfigs, cfg.name) && !u.refersToSibling(cfg)) {
-			continue
-		}
-		if u.pointsAtSibling(cfg) && detachSibling(cfg) {
+		if ok && u.pointsAtSibling(cfg, isProjectConfig(projectConfigs, cfg.name)) && detachSibling(cfg) {
 			removeElement(spec, i)
 			removed = true
 		}
@@ -267,32 +294,27 @@ func (u *xcprojUnlinker) unlinkTarget(target *hujson.Object, projectConfigs []xc
 	}
 }
 
-// pointsAtSibling records every resolvable xcconfig; unresolvable references are left in place and reported.
-func (u *xcprojUnlinker) pointsAtSibling(cfg xcprojConfig) bool {
+// pointsAtSibling records every resolvable xcconfig; an unresolvable reference is left in place.
+func (u *xcprojUnlinker) pointsAtSibling(cfg xcprojConfig, reportUnresolved bool) bool {
 	file := cfg.file()
 	if file == nil {
 		return false
 	}
 	xcconfigPath, _, err := u.doc.resolveConfigFile(file.Value)
+	// A directory at the sibling path fails during apply instead: unresolved, it would dangle once its files entry goes.
+	if err == nil && xcconfigPath != u.doc.siblingPath {
+		err = checkXCConfigPath(u.osProxy, xcconfigPath)
+	}
 	if err != nil {
-		u.unresolved = appendUnique(u.unresolved, fmt.Sprintf("%s in %s (%v)", packTrimmed(file.Value), u.doc.filePath, err))
+		if reportUnresolved {
+			u.unresolved = appendUnique(u.unresolved, fmt.Sprintf("%s in %s (%v)", packTrimmed(file.Value), u.doc.filePath, err))
+		}
 
 		return false
 	}
 	u.xcconfigs = appendUnique(u.xcconfigs, xcconfigPath)
 
 	return xcconfigPath == u.doc.siblingPath
-}
-
-// refersToSibling covers entries link never wires: one still naming the sibling would dangle once its files entry goes.
-func (u *xcprojUnlinker) refersToSibling(cfg xcprojConfig) bool {
-	file := cfg.file()
-	if file == nil {
-		return false
-	}
-	xcconfigPath, _, err := u.doc.resolveConfigFile(file.Value)
-
-	return err == nil && xcconfigPath == u.doc.siblingPath
 }
 
 func isProjectConfig(projectConfigs []xcprojConfig, name string) bool {
@@ -474,14 +496,15 @@ func (d *xcprojDoc) nodePath(node *fileNode) (string, error) {
 	return filepath.Join(parentDir, rel), nil
 }
 
-// resolveConfigFile treats an unresolvable reference by the sibling's bare name as ours, needing its files entry back.
+// resolveConfigFile treats the sibling's bare name as ours when no single files entry has it, needing its entry back.
 func (d *xcprojDoc) resolveConfigFile(ref hujson.ValueTrimmed) (string, bool, error) {
 	resolved, err := d.resolveRef(ref)
-	if err != nil {
+	if errors.Is(err, errXcprojRefNotFound) || errors.Is(err, errXcprojRefAmbiguous) {
 		if s, ok := stringValue(ref); ok && s == paths.XcodeAppSiblingXCConfigFileName {
 			return d.siblingPath, true, nil
 		}
-
+	}
+	if err != nil {
 		return "", false, err
 	}
 
@@ -587,7 +610,7 @@ func (d *xcprojDoc) walk(components []namePathComponent) (*fileNode, []namePathC
 				continue
 			}
 			if match != nil {
-				return nil, nil, fmt.Errorf("name %q matches more than one entry", c.name)
+				return nil, nil, fmt.Errorf("name %q %w", c.name, errXcprojRefAmbiguous)
 			}
 			match = candidate
 		}
@@ -609,7 +632,8 @@ func (d *xcprojDoc) walk(components []namePathComponent) (*fileNode, []namePathC
 
 func (d *xcprojDoc) ensureSiblingFileEntry() error {
 	node, _, err := d.walk([]namePathComponent{{name: paths.XcodeAppSiblingXCConfigFileName}})
-	if errors.Is(err, errXcprojRefNotFound) {
+	switch {
+	case errors.Is(err, errXcprojRefNotFound):
 		entry := &hujson.Object{
 			Members:    []hujson.ObjectMember{compactMember("path", hujson.String(paths.XcodeAppSiblingXCConfigFileName))},
 			AfterExtra: hujson.Extra(" "),
@@ -617,9 +641,10 @@ func (d *xcprojDoc) ensureSiblingFileEntry() error {
 		d.insertElement(d.files, 0, d.filesIndent, entry)
 
 		return nil
-	}
-
-	if err == nil && node.kind == xcprojKindFileReference {
+	case errors.Is(err, errXcprojRefAmbiguous):
+		return fmt.Errorf("the files list has more than one top-level entry named %s: remove the duplicates",
+			paths.XcodeAppSiblingXCConfigFileName)
+	case err == nil && node.kind == xcprojKindFileReference:
 		if p, err := d.nodePath(node); err == nil && p == d.siblingPath {
 			return nil
 		}
