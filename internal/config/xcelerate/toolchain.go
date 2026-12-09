@@ -190,6 +190,9 @@ func UsesSelectedXcode(xcodebuildPath, developerDirEnv string, evalSymlinks func
 	if err != nil {
 		return false
 	}
+	if resolved, err := evalSymlinks(xcodebuildPath); err == nil {
+		xcodebuildPath = resolved
+	}
 
 	for _, dir := range []string{developerDirEnv, developerDirFromXcodebuildPath(xcodebuildPath)} {
 		if dir != "" && !resolvesTo(dir, selected, evalSymlinks) {

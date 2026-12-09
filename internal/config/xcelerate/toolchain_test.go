@@ -129,8 +129,8 @@ func readToolchainPlist(t *testing.T, home string) string {
 func TestDeveloperDirFromXcodebuildPath(t *testing.T) {
 	cases := map[string]string{
 		"/Applications/Xcode.app/Contents/Developer/usr/bin/xcodebuild": "/Applications/Xcode.app/Contents/Developer",
-		"/opt/some-wrapper/xcodebuild": "",
-		"":                             "",
+		"/opt/some-wrapper/xcodebuild":                                  "",
+		"":                                                              "",
 	}
 	for in, want := range cases {
 		assert.Equal(t, want, developerDirFromXcodebuildPath(in), "input: %s", in)
@@ -299,9 +299,11 @@ func TestUsesSelectedXcode(t *testing.T) {
 	const selected = "/Applications/Xcode.app/Contents/Developer"
 	const other = "/Applications/Xcode-26.app/Contents/Developer"
 	links := map[string]string{
-		paths.XcodeSelectLinkPath: selected,
-		selected:                  selected,
-		other:                     other,
+		paths.XcodeSelectLinkPath:      selected,
+		selected:                       selected,
+		other:                          other,
+		"/opt/bin/xcodebuild-other":    other + "/usr/bin/xcodebuild",
+		"/opt/bin/xcodebuild-selected": selected + "/usr/bin/xcodebuild",
 	}
 	evalSymlinks := func(p string) (string, error) {
 		if v, ok := links[p]; ok {
@@ -327,6 +329,8 @@ func TestUsesSelectedXcode(t *testing.T) {
 		{name: "DEVELOPER_DIR does not resolve", xcodebuildPath: "/usr/bin/xcodebuild", developerDir: "/nowhere"},
 		{name: "DEVELOPER_DIR on the selected Xcode, xcodebuild from another", xcodebuildPath: other + "/usr/bin/xcodebuild", developerDir: selected},
 		{name: "DEVELOPER_DIR and xcodebuild both on the selected Xcode", xcodebuildPath: selected + "/usr/bin/xcodebuild", developerDir: selected, want: true},
+		{name: "xcodebuild symlink into another Xcode", xcodebuildPath: "/opt/bin/xcodebuild-other"},
+		{name: "xcodebuild symlink into the selected Xcode", xcodebuildPath: "/opt/bin/xcodebuild-selected", want: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			assert.Equal(t, tt.want, UsesSelectedXcode(tt.xcodebuildPath, tt.developerDir, evalSymlinks))
