@@ -280,7 +280,8 @@ package's product and target of one name) or the manifest key doesn't end
 in `:` and the description. A ran task
 holding its command's file lists takes its manifest key the same way when
 another row shares its signature, as a target built for two SDKs logs.
-Dependency edges and the cause lists name tasks by these keys. S7 adds
+Dependency edges and the cause lists name tasks by these keys (the cause
+lists name a Command no task represents by its manifest key). S7 adds
 `build.derivedDataPath` and the prior status before S9 freezes the v1 shape
 in a golden file.
 
@@ -625,7 +626,9 @@ changed this build (`computed_at` == `info.iteration`), of any rule kind
   nearest changed Commands, sorted; at most 10, with
   `changeCauseKeysTruncated` set when the list was cut there. A Command no
   task represents (a description-less Gate, a stale-file removal) is
-  counted below but not listed.
+  walked through to the nearest changed Commands beyond it; one with no
+  changed Command upstream is named by its manifest key. So a non-zero
+  `upstreamChangedCount` always comes with a named cause.
 - `Task.UpstreamChangedCount`: every Command whose change reached the task
   that way, transitively, each once.
 - `Task.RootCause`: there is no such Command, so the rerun started at the
@@ -633,7 +636,8 @@ changed this build (`computed_at` == `info.iteration`), of any rule kind
   output, or a task that runs every build.
 - `Report.RootCauseKeys`: the Task.Keys that represent the root causes'
   Commands, sorted, each once; a swift driver's sub-events share their
-  driver's.
+  driver's. A root no task represents is listed by the manifest key a
+  task's `changeCauseKeys` names it by.
 
 None of these is set on a build.db's first build (`info.iteration` 1): on
 a clean build the causes would only be the graph.

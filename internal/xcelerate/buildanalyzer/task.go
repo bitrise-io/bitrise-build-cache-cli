@@ -69,7 +69,8 @@ type Task struct {
 	RootCause bool `json:"rootCause,omitempty"`
 	// ChangeCauseKeys are the Task.Keys of the nearest of those Commands, sorted, at most 10;
 	// ChangeCauseKeysTruncated marks a list cut there. A Command no task represents, such as a Gate,
-	// is counted but not listed.
+	// is walked through to the nearest beyond it; one with no changed Command upstream is named by
+	// its manifest key.
 	ChangeCauseKeys          []string `json:"changeCauseKeys,omitempty"`
 	ChangeCauseKeysTruncated bool     `json:"changeCauseKeysTruncated,omitempty"`
 }
@@ -103,7 +104,8 @@ type Report struct {
 	Build        BuildMeta    `json:"build"`
 	Tasks        []Task       `json:"tasks"`
 	Dependencies []Dependency `json:"dependencies,omitempty"`
-	// RootCauseKeys are the Task.Keys that represent the RootCause tasks' Commands, sorted.
+	// RootCauseKeys are the Task.Keys that represent the RootCause tasks' Commands, and the manifest
+	// keys of the roots no task represents that ChangeCauseKeys name, sorted.
 	RootCauseKeys []string `json:"rootCauseKeys,omitempty"`
 
 	// taskKeys maps a joined Command's manifest key to the Task.Key that represents it.
