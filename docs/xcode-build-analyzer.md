@@ -30,7 +30,7 @@ has merged.
 | S10 | producer: analyze, then upload, off the build's path |
 | S11 | the details-upload switch and the wrapper host (the first user-visible slice, opt-in) |
 | S12 | the proxy hosts (enricher, wrapperless emitter) and the shutdown budget |
-| S13 | capture wiring: wrapper pre-launch capture, wrapperless Start capture |
+| S13 | capture wiring: wrapper pre-launch capture, wrapperless Start capture, `Keep` (clone only) at each build's end before the analysis and `Sweep` after |
 
 ## Goals
 
@@ -58,41 +58,94 @@ patching the Xcode build system.
 ## Pre-build capture
 
 build.db only holds the state after the build, so the "why did it re-run"
-question needs a copy taken before the build started (S8, wired by S13).
+question needs a copy taken before the build started. S8 lands the
+primitive, `buildanalyzer.PriorCopies`; nothing calls it until S13.
 
-- **Mechanism.** Right before a build, copy the DerivedData's build.db (and
-  its `-wal`, when there is one) to a transient file: an APFS clone
-  (`clonefile`); the wrapper falls back to a plain copy up to a size cap
-  (e.g. 256 MB). A `whileUnchanged` check brackets the copy: the DB's
-  identity is read before and after, and a copy that overlapped a write is
-  discarded as torn. llbuild holds an exclusive lock for the whole build,
-  so between builds the file is stable.
-- **The between-builds copy.** After each analysis, one clone of build.db
-  per DerivedData is kept (replacing the previous one) until the next
-  build. A wrapperless build with no Start-time capture uses it as its
-  prior, guarded by `precedes()` (see [The prior diff](#the-prior-diff-s6)):
-  if another build ran in between, the copy is not diffed and the prior
-  status is `not-preceding`.
-- **Cost.** A clone costs metadata only on APFS. A plain copy is bounded by
-  the size cap. Disk use is one transient copy per running build plus one
-  kept copy per DerivedData.
-- **Cleanup.** The analysis releases its transient copy on every path, or
-  the wrapper does when it spawns none. A kept copy is replaced by the next
-  build's. A sweep removes transient copies whose owner process is dead or
-  that are over 24 h old, and kept copies unused for 7 days.
-- **Concurrency.** A capture belongs to one build. The wrapperless producer
-  claims the newest capture taken no later than the build's start plus a
-  small slack; eviction, TTL and shutdown release unclaimed ones.
+- **Copy.** `Capture` copies a DerivedData's build.db, and its `-wal` when
+  that is non-empty, into a dir of its own: an APFS clone (`clonefile`,
+  darwin only). Where cloning is unsupported (a file system without
+  clones, or a DerivedData on another volume than the captures) it falls
+  back to a plain copy, when the caller allows one, of up to
+  `CaptureOptions.MaxCopyBytes` for build.db and `-wal` together
+  (`DefaultMaxCopyBytes`, 256 MB); zero or less clones only.
+- **Torn copies.** S4's `whileUnchanged` brackets the copy: a hot
+  `-journal` before or after it, or a build.db whose size or mtime moved,
+  drops it. The `-wal` gets its own bracket, since a WAL-mode write leaves
+  build.db alone: one that changed or went during the copy drops it too.
+  llbuild holds an exclusive lock for the whole build, so between builds
+  the file is stable. `builddb.Read` reads a copy as it read the DB, the
+  `-wal` beside it included.
+- **The between-builds copy.** `Keep` captures a DerivedData's build.db as
+  it is now and moves it into that DerivedData's slot, replacing the
+  previous one unless that is newer. `TakeKept` moves the slot out as a
+  `Capture`, so a kept copy serves one build. `precedes()` decides whether
+  it is that build's prior (see [The prior diff](#the-prior-diff-s6)): if
+  another build ran in between, it is not diffed and the prior status is
+  `not-preceding`.
+- **Layout**, under `Paths.BuildAnalyzerPriorDir()`
+  (`~/.local/state/xcelerate/build-analyzer-prior`), from
+  `NewPriorCopies(paths.Paths)`:
+
+  ```
+  captures/<pid>-<unixnano>-<rand>/build.db[-wal]   one per Capture or TakeKept, until Release
+  kept/<first 16 bytes of sha256(resolved DerivedData path), hex>/
+      build.db[-wal]
+      derived-data                                   the resolved path, dated to the capture
+  ```
+
+  The slot is keyed by the DerivedData's absolute path with symlinks
+  resolved, or the absolute path alone when it can't be resolved, with no
+  case folding. `Capture`, `Keep`, `TakeKept` and `Sweep` refuse dirs that
+  are not absolute, so a zero `PriorCopies` or a relative home can't act
+  under the working dir.
+- **Concurrency.** Processes share the dirs without locks. Every move into
+  or out of a slot is a rename: whatever takes a slot (`TakeKept`, `Keep`,
+  `Sweep`) first renames it onto an empty capture dir of its own, so two
+  takers can't both get it and none gets a half-removed one. `Keep` puts
+  back the slot's copy instead of its own when that one is newer, so of two
+  racing `Keep`s the newer copy stays; newer goes by the wall clock, so
+  after the clock steps back the older copy stays until it catches up, at
+  worst a `not-preceding` prior. `Sweep` checks a slot where it is and
+  takes it only when that check fails, checks it again once taken and puts
+  a live one back, so it never removes a copy a `Keep` just made. A
+  `TakeKept` while a `Keep`, or a `Sweep` past that first check, holds the
+  slot gets `no-kept-copy`.
+- **Cleanup.** `Sweep` removes captures whose process is gone (the pid in
+  the name, checked with `kill(pid, 0)`) or that are 24 h old, and kept
+  copies 7 days old or whose DerivedData has no build.db any more
+  (deleted, or its build folder cleaned). It leaves files, and capture
+  dirs whose name doesn't parse, alone.
+- **Failure reasons.** `Capture`, `Keep` and `TakeKept` fail with a
+  `*CaptureError` whose `Reason` is `no-build-db`, `no-kept-copy`,
+  `in-flux`, `clone-unsupported`, `too-large` or `io-error` (a copy stopped
+  by its context included), for the Report's prior status.
+- **Cost.** On an M-series Mac's APFS, a capture that clones takes
+  0.1–0.25 ms whatever the size; one that copies takes 0.6 ms for Nuke's
+  0.9 MB build.db, 8 ms for 35.5 MB and 21 ms for 55 MB (medians of 21). A
+  clone shares blocks with build.db until llbuild rewrites them; a copy
+  costs its size. Disk use is one capture per running build plus one kept
+  copy per DerivedData.
+
+S13 wires it into the hosts:
 
 | Host | Prior build.db |
 |---|---|
-| xcodebuild wrapper | the capture taken before it launches xcodebuild (clone, or copy up to the cap), when it set the DerivedData itself |
-| wrapperless (Xcode IDE, proxy) | a clone taken on the DerivedData watcher's Start event (none for archive builds), else the kept copy; a warm ⌘B that reuses a plan fires no Start, so only the kept copy covers it |
+| xcodebuild wrapper | `Capture` before it launches xcodebuild (clone, or copy up to the cap), when it set the DerivedData itself |
+| wrapperless (Xcode IDE, proxy) | a clone-only `Capture` on the DerivedData watcher's Start event (none for archive builds), else `TakeKept` (nothing is kept for a DerivedData on another volume); a warm ⌘B that reuses a plan fires no Start, so only the kept copy covers it |
 | enricher | none |
-| CI with a fresh DerivedData | none: no build.db exists before the build |
+| CI with a fresh DerivedData | none: no build.db exists before the build (`no-build-db`) |
+
+At a build's end the host takes the build's prior (its capture, else
+`TakeKept`), then calls `Keep` with the zero options, clone only, before
+the analysis, so a quick next build finds the kept copy, and calls `Sweep`
+after the analysis. The analysis releases the build's capture on every
+path, or the wrapper does when it spawns none. The wrapperless producer claims
+the newest capture taken no later than the build's start plus a small
+slack; eviction, TTL and shutdown release unclaimed ones.
 
 The Report's prior status says what became of it (see
-[Prior status](#prior-status)); S13 may add why a capture failed.
+[Prior status](#prior-status)); S13 may add why a capture failed, from
+`CaptureError`'s reason.
 
 ## Run (S7)
 
@@ -1617,6 +1670,11 @@ key names one task.
   no value hashes, `signatureChanged` or `new-task`.
 - **IDE archive builds get no capture**: the wrapperless Start hook skips
   them.
+- **A DerivedData on another volume can't be cloned (S8).** Captures live
+  under the home dir's state root, and `clonefile` works only within one
+  volume: the wrapperless Start capture and `Keep`, which only clone, get
+  `clone-unsupported`, so a wrapperless build there has no prior at all, a
+  warm ⌘B included; the wrapper copies up to the cap.
 - **A warm wrapperless ⌘B that reuses a plan** fires no Start event, so only
   the copy kept from the previous build can be its prior.
 - **Tasks with no manifest command stay unmatched.** They carry `ran`
@@ -1770,12 +1828,12 @@ key names one task.
 | S6 | `Task.ValueChanged` from `computed_at` == `info.iteration`, none on a build.db's first build; `skipped-failed-input` and `skipped-not-started` from the value's kind (`builddb.IsPropagatedFailure`, `builddb.IsSkippedCommand`), with no `ValueChanged`, root cause or attribution of their own. Against the prior build.db, attached by `builddb.Snapshot.WithPrior` behind `precedes()` (`builddb.ErrNotPreceding`, naming the failed check): `PriorValueHash` / `CurrentValueHash`, `Task.SignatureChanged` / `PriorSignature`, `new-task`, and a rule new since the prior as a root cause with no causes. |
 | S6b | `Report.InputFiles` from build.db: the plan's Commands' input file nodes, directory trees expanded through their `S` and `D` rules, Xcode and toolchain files left out, and the container's `Package.resolved`, which no Command reads, capped at 20,000 by class; project regular files hashed (`filehash.HashAll`) while their stat matches llbuild's, within `HashBudget`; `InputFilesTruncated`, `InputFileHashesIncomplete`. `PlanRoots`, and `Report.NormalizePaths` over every path in the report, one key space kept, through the new `prefixmap` package the wrapper's prefix maps also use. |
 | S7 | `Run`, one entry point: a share of the deadline per stage with a 10 % reserve, `partial` and `unjoined`, a warning for each and for a `not-preceding`, `unreadable` or `timeout` prior, build.db paired with the log by its mtime and a plan standing in for an unnamed one by its dir's, `prior` (`joined`, `none`, `not-preceding`, `unreadable`, `timeout`, `unchanged`), `build.planHash`, `build.derivedDataPath`, `build.scheme`, `build.command`. |
-| S8 | Pre-build capture: clone (copy fallback up to a cap) bracketed by `whileUnchanged`; the copy kept between builds, one per DerivedData; dead-owner and TTL sweeps. |
+| S8 | `PriorCopies`, not yet called: `Capture`, a clone of build.db and its `-wal` (a plain copy up to a cap where cloning is unsupported, if allowed) bracketed by `whileUnchanged`; `Keep` / `TakeKept`, one copy per DerivedData between builds, keyed by its resolved path, the newer of two racing copies kept; `Sweep` of captures whose process is gone or a day old and of kept copies a week old or whose DerivedData has no build.db; `CaptureError` reasons; `Paths.BuildAnalyzerCapturesDir()` and `Paths.BuildAnalyzerKeptDir()`. |
 | S9 (ACI-5714) | Upload: `analytics.PutInvocationDetails` (`{schemaVersion, report}` envelope), redaction, uploader with a deadline, golden v1 body. |
 | S10 | Producer: analyze, then upload, off the build's path; switch-gated spawn; the prior copy released on every path. |
 | S11 | The details-upload switch and the wrapper host. |
 | S12 | The proxy hosts (enricher, wrapperless emitter) with the shutdown budget. |
-| S13 | Capture orchestration: the wrapper captures before launching xcodebuild; the wrapperless pipeline captures on Start and claims it for the build, else uses the kept copy. |
+| S13 | Capture orchestration: the wrapper captures before launching xcodebuild; the wrapperless pipeline captures on Start and claims it for the build, else uses the kept copy; at each build's end, `Keep` (clone only) before the analysis and `Sweep` after. |
 
 ## Placement in the repo
 
@@ -1906,7 +1964,7 @@ report partial, and it is uploaded so.
   through SQLite but reads the whole DB on the build's start path. An APFS
   clone costs metadata only; consistency comes from taking it while no
   build holds the DB, checked by `whileUnchanged`, with a plain copy as the
-  wrapper's fallback where cloning fails.
+  wrapper's fallback where cloning is unsupported.
 - **Local sidecar vs upload only**: a per-invocation report kept on disk
   would allow reading it locally, but nothing in the CLI reads it, so the
   report goes only to the details endpoint, which keeps what is sent.

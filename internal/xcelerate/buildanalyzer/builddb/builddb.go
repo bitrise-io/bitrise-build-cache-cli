@@ -247,7 +247,7 @@ func Read(ctx context.Context, path string) (Snapshot, error) {
 	// Cleaned once, so the stats and the URI name the same file: a URI reads a leading `//` as an authority.
 	path = filepath.Clean(path)
 
-	return whileUnchanged(path, func() (Snapshot, error) { return readBuildDB(ctx, path) })
+	return WhileUnchanged(path, func() (Snapshot, error) { return readBuildDB(ctx, path) })
 }
 
 // WrittenAt returns when the build.db at path and its non-empty -wal were last written; wal is zero without one.
@@ -311,7 +311,7 @@ func readBuildDB(ctx context.Context, path string) (Snapshot, error) {
 
 // openBuildDB opens path read-only. Without a non-empty `-wal` it is `immutable`: llbuild holds an
 // EXCLUSIVE lock for a whole build with a 5 s busy timeout, so a locking reader could fail it.
-// whileUnchanged makes up for the missing lock.
+// WhileUnchanged makes up for the missing lock.
 func openBuildDB(path string) (*sql.DB, error) {
 	query := "mode=ro&immutable=1"
 	if info, err := os.Stat(path + paths.XcodeBuildDBWALSuffix); err == nil && info.Size() > 0 {
@@ -348,9 +348,9 @@ func statBuildDB(path string) (buildDBState, error) {
 	return buildDBState{modTime: info.ModTime(), size: info.Size(), midWrite: err == nil && journal.Size() > 0}, nil
 }
 
-// whileUnchanged runs read and fails with ErrInFlux unless path was idle and unchanged throughout;
+// WhileUnchanged runs read and fails with ErrInFlux unless path was idle and unchanged throughout;
 // a context error from read is returned as is.
-func whileUnchanged[T any](path string, read func() (T, error)) (T, error) {
+func WhileUnchanged[T any](path string, read func() (T, error)) (T, error) {
 	var zero T
 
 	before, err := statBuildDB(path)

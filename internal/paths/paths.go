@@ -95,6 +95,16 @@ const (
 	// collide across restarts.
 	wrapperlessHandledManifestsFilename = "handled-manifests.ndjson"
 
+	// xcelerateBuildAnalyzerPriorSubdir holds the build analyzer's pre-build build.db copies.
+	xcelerateBuildAnalyzerPriorSubdir = "build-analyzer-prior"
+
+	// buildAnalyzerCapturesSubdir holds a dir per copy taken; buildAnalyzerKeptSubdir a slot per DerivedData.
+	buildAnalyzerCapturesSubdir = "captures"
+	buildAnalyzerKeptSubdir     = "kept"
+
+	// BuildAnalyzerKeptOwnerFileName in a kept slot holds the DerivedData's path, dated to the copy.
+	BuildAnalyzerKeptOwnerFileName = "derived-data"
+
 	// handledManifestsFilename is the NDJSON append-only log of xcactivitylog UUIDs
 	// the Watcher has already emitted, so a proxy restart doesn't replay historic manifests.
 	handledManifestsFilename = "handled-manifests.ndjson"
@@ -437,6 +447,21 @@ func (p Paths) WrapperlessPendingEnrichedPath() string {
 // not emit a duplicate row for the same user action.
 func (p Paths) WrapperlessHandledManifestsPath() string {
 	return filepath.Join(p.XcelerateWrapperlessDir(), wrapperlessHandledManifestsFilename)
+}
+
+// BuildAnalyzerPriorDir returns ~/.local/state/xcelerate/build-analyzer-prior.
+func (p Paths) BuildAnalyzerPriorDir() string {
+	return filepath.Join(p.XcelerateStateDir(), xcelerateBuildAnalyzerPriorSubdir)
+}
+
+// BuildAnalyzerCapturesDir returns ~/.local/state/xcelerate/build-analyzer-prior/captures.
+func (p Paths) BuildAnalyzerCapturesDir() string {
+	return filepath.Join(p.BuildAnalyzerPriorDir(), buildAnalyzerCapturesSubdir)
+}
+
+// BuildAnalyzerKeptDir returns ~/.local/state/xcelerate/build-analyzer-prior/kept.
+func (p Paths) BuildAnalyzerKeptDir() string {
+	return filepath.Join(p.BuildAnalyzerPriorDir(), buildAnalyzerKeptSubdir)
 }
 
 // HandledManifestsFile returns the NDJSON log the enrichment Watcher uses to
