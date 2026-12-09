@@ -635,6 +635,13 @@ Command Values get the byte-level diff only.
   the target's guid, not its project. A driver's own `SwiftDriver
   Compilation` row prefers its project's driver and otherwise takes the
   first free one.
+- **A log can replay rows of an earlier build (S4).** `xcodebuild build
+  test` writes a Building and a Testing log, each with its own plan and one
+  llbuild iteration, but the Testing log repeats some of the Building log's
+  `CreateBuildDirectory` rows with their old times and a flag in the SLF
+  record that the flat walk doesn't read (the nesting-aware walk, ACI-5725,
+  will). Their rules carry the Building log's iteration, yet the Testing
+  log has a section for each, so they classify `unclassified`.
 - **Head-of-chain rules excluded from `RootCauseKeys` (S5).** `ClangStatCache`
   (header stat cache, refreshed every build), llbuild's
   `stale-file-removal` and `build-headers-stale-file-removal` fire on every
