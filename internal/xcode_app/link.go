@@ -50,30 +50,29 @@ func Link(osProxy utils.OsProxy, p LinkParams) (LinkResult, error) {
 		return LinkResult{}, err
 	}
 
-	formats, err := detectProjectFormats(osProxy, projects)
-	if err != nil {
-		return LinkResult{}, err
-	}
-
-	xcprojPlans := make(map[string]*xcprojLinkPlan)
-	for i, proj := range projects {
-		switch formats[i] {
+	xcprojLinkers := make(map[string]*xcprojLinker)
+	for _, proj := range projects {
+		format, err := detectProjectFormat(osProxy, proj)
+		if err != nil {
+			return LinkResult{}, err
+		}
+		switch format {
 		case projectFormatNone:
 			return LinkResult{}, fmt.Errorf("%s has neither %s nor %s", proj, paths.XcodeProjectPbxprojFileName, paths.XcodeProjectXcprojFileName)
 		case projectFormatXcproj:
-			plan, err := prepareXcprojLink(osProxy, proj)
+			linker, err := prepareXcprojLink(osProxy, proj)
 			if err != nil {
 				return LinkResult{}, err
 			}
-			xcprojPlans[proj] = plan
+			xcprojLinkers[proj] = linker
 		case projectFormatPbxproj:
 		}
 	}
 
 	var result LinkResult
 	for _, proj := range projects {
-		if plan, ok := xcprojPlans[proj]; ok {
-			err = plan.apply(osProxy, p.OverrideXCConfigPath, &result)
+		if linker, ok := xcprojLinkers[proj]; ok {
+			err = linker.apply(osProxy, p.OverrideXCConfigPath, &result)
 		} else {
 			err = linkPbxproj(osProxy, proj, p.OverrideXCConfigPath, &result)
 		}
@@ -91,31 +90,28 @@ func Unlink(osProxy utils.OsProxy, p LinkParams) (UnlinkResult, error) {
 		return UnlinkResult{}, err
 	}
 
-	formats, err := detectProjectFormats(osProxy, projects)
-	if err != nil {
-		return UnlinkResult{}, err
-	}
-
-	xcprojPlans := make(map[string]*xcprojUnlinkPlan)
-	for i, proj := range projects {
-		if formats[i] != projectFormatXcproj {
-			continue
-		}
-		plan, err := prepareXcprojUnlink(osProxy, proj)
+	xcprojUnlinkers := make(map[string]*xcprojUnlinker)
+	for _, proj := range projects {
+		format, err := detectProjectFormat(osProxy, proj)
 		if err != nil {
 			return UnlinkResult{}, err
 		}
-		xcprojPlans[proj] = plan
+		if format != projectFormatXcproj {
+			continue
+		}
+		unlinker, err := prepareXcprojUnlink(osProxy, proj)
+		if err != nil {
+			return UnlinkResult{}, err
+		}
+		xcprojUnlinkers[proj] = unlinker
 	}
 
 	var result UnlinkResult
-	for i, proj := range projects {
-		switch formats[i] {
-		case projectFormatXcproj:
-			err = xcprojPlans[proj].apply(osProxy, &result)
-		case projectFormatPbxproj:
+	for _, proj := range projects {
+		if unlinker, ok := xcprojUnlinkers[proj]; ok {
+			err = unlinker.apply(osProxy, &result)
+		} else {
 			err = unlinkPbxproj(osProxy, proj, &result)
-		case projectFormatNone:
 		}
 		if err != nil {
 			return result, err
@@ -133,33 +129,28 @@ const (
 	projectFormatXcproj
 )
 
-// detectProjectFormats classifies every bundle up front, so a bad one fails the run before any write.
-func detectProjectFormats(osProxy utils.OsProxy, projects []string) ([]projectFormat, error) {
-	formats := make([]projectFormat, 0, len(projects))
-	for _, proj := range projects {
-		hasPbxproj, err := fileExists(osProxy, filepath.Join(proj, paths.XcodeProjectPbxprojFileName))
-		if err != nil {
-			return nil, err
-		}
-		hasXcproj, err := fileExists(osProxy, filepath.Join(proj, paths.XcodeProjectXcprojFileName))
-		if err != nil {
-			return nil, err
-		}
-
-		switch {
-		case hasPbxproj && hasXcproj:
-			return nil, fmt.Errorf("%s contains both %s and %s, which Xcode refuses to open: remove the stale one",
-				proj, paths.XcodeProjectPbxprojFileName, paths.XcodeProjectXcprojFileName)
-		case hasXcproj:
-			formats = append(formats, projectFormatXcproj)
-		case hasPbxproj:
-			formats = append(formats, projectFormatPbxproj)
-		default:
-			formats = append(formats, projectFormatNone)
-		}
+// detectProjectFormat runs for every bundle before any write, so a bad one fails the whole run.
+func detectProjectFormat(osProxy utils.OsProxy, proj string) (projectFormat, error) {
+	hasPbxproj, err := fileExists(osProxy, filepath.Join(proj, paths.XcodeProjectPbxprojFileName))
+	if err != nil {
+		return projectFormatNone, err
+	}
+	hasXcproj, err := fileExists(osProxy, filepath.Join(proj, paths.XcodeProjectXcprojFileName))
+	if err != nil {
+		return projectFormatNone, err
 	}
 
-	return formats, nil
+	switch {
+	case hasPbxproj && hasXcproj:
+		return projectFormatNone, fmt.Errorf("%s contains both %s and %s, which Xcode refuses to open: remove the stale one",
+			proj, paths.XcodeProjectPbxprojFileName, paths.XcodeProjectXcprojFileName)
+	case hasXcproj:
+		return projectFormatXcproj, nil
+	case hasPbxproj:
+		return projectFormatPbxproj, nil
+	default:
+		return projectFormatNone, nil
+	}
 }
 
 func fileExists(osProxy utils.OsProxy, path string) (bool, error) {
@@ -174,7 +165,6 @@ func fileExists(osProxy utils.OsProxy, path string) (bool, error) {
 	}
 }
 
-// wireXCConfig adds the override include to xcconfigPath once per run.
 func wireXCConfig(osProxy utils.OsProxy, xcconfigPath, siblingPath, overridePath string, touched map[string]struct{}, result *LinkResult) error {
 	if _, done := touched[xcconfigPath]; done {
 		return nil
@@ -197,7 +187,6 @@ func wireXCConfig(osProxy utils.OsProxy, xcconfigPath, siblingPath, overridePath
 	return nil
 }
 
-// unwireXCConfig strips the override include once per run, deleting the sibling once it is empty.
 func unwireXCConfig(osProxy utils.OsProxy, xcconfigPath, siblingPath string, visited map[string]struct{}, result *UnlinkResult) error {
 	if _, done := visited[xcconfigPath]; done {
 		return nil
@@ -218,7 +207,7 @@ func unwireXCConfig(osProxy utils.OsProxy, xcconfigPath, siblingPath string, vis
 		return nil
 	}
 
-	if stripped == "" || !hasNonMarkerContent(stripped) {
+	if !hasNonMarkerContent(stripped) {
 		if err := osProxy.Remove(xcconfigPath); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return fmt.Errorf("remove %s: %w", xcconfigPath, err)
 		}

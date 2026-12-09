@@ -69,9 +69,15 @@ const minimalPbxNoBaseRef = `// !$*UTF8*$!
 func writeProject(t *testing.T, dir, name, pbxContent string, extraFiles map[string]string) string {
 	t.Helper()
 
+	return writeProjectFile(t, dir, name, paths.XcodeProjectPbxprojFileName, pbxContent, extraFiles)
+}
+
+func writeProjectFile(t *testing.T, dir, name, fileName, content string, extraFiles map[string]string) string {
+	t.Helper()
+
 	projPath := filepath.Join(dir, name)
 	require.NoError(t, os.MkdirAll(projPath, 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(projPath, "project.pbxproj"), []byte(pbxContent), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(projPath, fileName), []byte(content), 0o644))
 
 	for relPath, body := range extraFiles {
 		full := filepath.Join(dir, relPath)

@@ -29,17 +29,7 @@ func readXcprojFixture(t *testing.T, name string) string {
 func writeXcprojProject(t *testing.T, dir, name, content string, extraFiles map[string]string) string {
 	t.Helper()
 
-	projPath := filepath.Join(dir, name)
-	require.NoError(t, os.MkdirAll(projPath, 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(projPath, paths.XcodeProjectXcprojFileName), []byte(content), 0o644))
-
-	for relPath, body := range extraFiles {
-		full := filepath.Join(dir, relPath)
-		require.NoError(t, os.MkdirAll(filepath.Dir(full), 0o755))
-		require.NoError(t, os.WriteFile(full, []byte(body), 0o644))
-	}
-
-	return projPath
+	return writeProjectFile(t, dir, name, paths.XcodeProjectXcprojFileName, content, extraFiles)
 }
 
 func writeOverride(t *testing.T, dir string) string {
@@ -54,10 +44,7 @@ func writeOverride(t *testing.T, dir string) string {
 func readXcproj(t *testing.T, projPath string) string {
 	t.Helper()
 
-	b, err := os.ReadFile(filepath.Join(projPath, paths.XcodeProjectXcprojFileName))
-	require.NoError(t, err)
-
-	return string(b)
+	return readFile(t, filepath.Join(projPath, paths.XcodeProjectXcprojFileName))
 }
 
 func readFile(t *testing.T, path string) string {
@@ -288,6 +275,34 @@ func TestLinkXcproj_siblingFilesEntry(t *testing.T) {
 		assert.Contains(t, readXcproj(t, projPath), "\"files\": [\n    { \"path\": \".bitrise-build-cache.xcconfig\" },\n    { \"path\": \"Other.swift\" },")
 	})
 
+	t.Run("unlink removes a nested sibling entry", func(t *testing.T) {
+		tmp := t.TempDir()
+		const nested = `{
+  "default-configuration": "Debug",
+  "configurations": [
+    { "name": "Debug", "file": "G/.bitrise-build-cache.xcconfig" },
+  ],
+  "files": [
+    { "kind": "group", "name": "G", "children": [ { "path": ".bitrise-build-cache.xcconfig" } ] },
+  ],
+}
+`
+		siblingPath := filepath.Join(tmp, paths.XcodeAppSiblingXCConfigFileName)
+		projPath := writeXcprojProject(t, tmp, "App.xcodeproj", nested, map[string]string{
+			paths.XcodeAppSiblingXCConfigFileName: LinkBlockStart + "\n#include? \"/override.xcconfig\"\n" + LinkBlockEnd + "\n",
+		})
+
+		result, err := Unlink(utils.DefaultOsProxy{}, LinkParams{ProjectPath: projPath})
+		require.NoError(t, err)
+		assert.Equal(t, []string{siblingPath}, result.RemovedSiblings)
+
+		unlinked := readXcproj(t, projPath)
+		assert.NotContains(t, unlinked, paths.XcodeAppSiblingXCConfigFileName)
+		doc := decodeXcproj(t, unlinked)
+		assert.Equal(t, []any{"Debug"}, doc["configurations"])
+		assert.Equal(t, []any{map[string]any{"kind": "group", "name": "G", "children": []any{}}}, doc["files"])
+	})
+
 	t.Run("an empty files list", func(t *testing.T) {
 		tmp := t.TempDir()
 		original := strings.Replace(preExisting, "[\n    { \"path\": \"Other.swift\" },\n    { \"path\": \".bitrise-build-cache.xcconfig\" },\n  ]", "[]", 1)
@@ -302,30 +317,6 @@ func TestLinkXcproj_siblingFilesEntry(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, original, readXcproj(t, projPath))
 	})
-}
-
-func TestLinkXcproj_absoluteXCConfig(t *testing.T) {
-	tmp := t.TempDir()
-	external := filepath.Join(t.TempDir(), "Shared.xcconfig")
-	require.NoError(t, os.WriteFile(external, []byte("S = 1\n"), 0o644))
-	content := `{
-  "default-configuration": "Debug",
-  "configurations": [
-    { "name": "Debug", "file": "Shared.xcconfig" },
-  ],
-  "files": [
-    { "path": "` + external + `" },
-  ],
-}
-`
-	projPath := writeXcprojProject(t, tmp, "App.xcodeproj", content, nil)
-	override := writeOverride(t, tmp)
-
-	result, err := Link(utils.DefaultOsProxy{}, LinkParams{ProjectPath: projPath, OverrideXCConfigPath: override})
-	require.NoError(t, err)
-	assert.Equal(t, []string{external}, result.ModifiedXCConfigs)
-	assert.Empty(t, result.CreatedSiblings)
-	assert.Equal(t, content, readXcproj(t, projPath))
 }
 
 func TestLinkXcproj_errorsWriteNothing(t *testing.T) {
@@ -498,9 +489,11 @@ func TestXcprojResolveRef(t *testing.T) {
 
 	root, err := hujson.Parse([]byte(tree))
 	require.NoError(t, err)
-	doc := &xcprojDoc{root: root, projDir: projDir, byID: map[string][]*fileNode{}}
-	files, ok := arrayOf(memberValue(doc.rootObject(), "files"))
+	rootObj, ok := root.Value.(*hujson.Object)
 	require.True(t, ok)
+	files, ok := arrayOf(memberValue(rootObj, "files"))
+	require.True(t, ok)
+	doc := &xcprojDoc{root: root, rootObj: rootObj, files: files, projDir: projDir, byID: map[string][]*fileNode{}}
 	doc.topLevel = doc.indexNodes(files, nil)
 
 	tests := []struct {

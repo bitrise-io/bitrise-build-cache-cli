@@ -16,80 +16,13 @@ import (
 )
 
 const (
-	xcprojKindFileReference   = "file-reference"
-	xcprojKindFolder          = "folder"
-	xcprojIDPrefix            = "id:"
-	xcprojProjectBase         = "<PROJECT>/"
-	xcprojSpecializedConfigs  = "specialized-configurations"
-	xcprojDefaultIndentStep   = "  "
-	xcprojMemberName          = "name"
-	xcprojMemberFile          = "file"
-	xcprojMemberID            = "id"
-	xcprojMemberConfiguration = "configurations"
+	xcprojKindFileReference  = "file-reference"
+	xcprojIDPrefix           = "id:"
+	xcprojProjectBase        = "<PROJECT>/"
+	xcprojSpecializedConfigs = "specialized-configurations"
 )
 
 var errXcprojRefNotFound = errors.New("no such entry in the project's files tree")
-
-type xcprojLinkPlan struct {
-	doc       *xcprojDoc
-	xcconfigs []string
-}
-
-// prepareXcprojLink edits the project in memory only, so a failure leaves every file untouched.
-func prepareXcprojLink(osProxy utils.OsProxy, projectPath string) (*xcprojLinkPlan, error) {
-	doc, err := loadXcproj(osProxy, projectPath)
-	if err != nil {
-		return nil, err
-	}
-
-	l := xcprojLinker{doc: doc}
-	if err := l.link(); err != nil {
-		return nil, fmt.Errorf("%s: %w", doc.filePath, err)
-	}
-
-	return &xcprojLinkPlan{doc: doc, xcconfigs: l.xcconfigs}, nil
-}
-
-func (p *xcprojLinkPlan) apply(osProxy utils.OsProxy, overridePath string, result *LinkResult) error {
-	touched := map[string]struct{}{}
-	for _, xcconfigPath := range p.xcconfigs {
-		if err := wireXCConfig(osProxy, xcconfigPath, p.doc.siblingPath, overridePath, touched, result); err != nil {
-			return err
-		}
-	}
-
-	return p.doc.write(osProxy)
-}
-
-type xcprojUnlinkPlan struct {
-	doc       *xcprojDoc
-	xcconfigs []string
-}
-
-func prepareXcprojUnlink(osProxy utils.OsProxy, projectPath string) (*xcprojUnlinkPlan, error) {
-	doc, err := loadXcproj(osProxy, projectPath)
-	if err != nil {
-		return nil, err
-	}
-
-	u := xcprojUnlinker{doc: doc}
-	u.unlink()
-
-	return &xcprojUnlinkPlan{doc: doc, xcconfigs: u.xcconfigs}, nil
-}
-
-func (p *xcprojUnlinkPlan) apply(osProxy utils.OsProxy, result *UnlinkResult) error {
-	visited := map[string]struct{}{}
-	for _, xcconfigPath := range p.xcconfigs {
-		if err := unwireXCConfig(osProxy, xcconfigPath, p.doc.siblingPath, visited, result); err != nil {
-			return err
-		}
-	}
-
-	return p.doc.write(osProxy)
-}
-
-// Private — linking
 
 type xcprojLinker struct {
 	doc         *xcprojDoc
@@ -97,9 +30,35 @@ type xcprojLinker struct {
 	needSibling bool
 }
 
+// prepareXcprojLink edits the project in memory only, so a failure leaves every file untouched.
+func prepareXcprojLink(osProxy utils.OsProxy, projectPath string) (*xcprojLinker, error) {
+	doc, err := loadXcproj(osProxy, projectPath)
+	if err != nil {
+		return nil, err
+	}
+
+	l := &xcprojLinker{doc: doc}
+	if err := l.link(); err != nil {
+		return nil, fmt.Errorf("%s: %w", doc.filePath, err)
+	}
+
+	return l, nil
+}
+
+func (l *xcprojLinker) apply(osProxy utils.OsProxy, overridePath string, result *LinkResult) error {
+	touched := map[string]struct{}{}
+	for _, xcconfigPath := range l.xcconfigs {
+		if err := wireXCConfig(osProxy, xcconfigPath, l.doc.siblingPath, overridePath, touched, result); err != nil {
+			return err
+		}
+	}
+
+	return l.doc.write(osProxy)
+}
+
 func (l *xcprojLinker) link() error {
-	root := l.doc.rootObject()
-	projectConfigs := readConfigs(memberValue(root, xcprojMemberConfiguration))
+	root := l.doc.rootObj
+	projectConfigs := readConfigs(memberValue(root, "configurations"))
 	for _, cfg := range projectConfigs {
 		if err := l.wireConfig("project", cfg); err != nil {
 			return err
@@ -152,7 +111,7 @@ func (l *xcprojLinker) useSibling() {
 }
 
 func (l *xcprojLinker) wireTarget(target *hujson.Object, projectConfigs []xcprojConfig) error {
-	name, ok := stringMember(target, xcprojMemberName)
+	name, ok := stringMember(target, "name")
 	if !ok {
 		return errors.New("a target has no name")
 	}
@@ -190,23 +149,39 @@ func (l *xcprojLinker) wireTarget(target *hujson.Object, projectConfigs []xcproj
 	return nil
 }
 
-// Private — unlinking
-
 type xcprojUnlinker struct {
 	doc       *xcprojDoc
 	xcconfigs []string
 }
 
-func (u *xcprojUnlinker) unlink() {
-	root := u.doc.rootObject()
-	for _, cfg := range readConfigs(memberValue(root, xcprojMemberConfiguration)) {
-		if !u.pointsAtSibling(cfg) {
-			continue
+func prepareXcprojUnlink(osProxy utils.OsProxy, projectPath string) (*xcprojUnlinker, error) {
+	doc, err := loadXcproj(osProxy, projectPath)
+	if err != nil {
+		return nil, err
+	}
+
+	u := &xcprojUnlinker{doc: doc}
+	u.unlink()
+
+	return u, nil
+}
+
+func (u *xcprojUnlinker) apply(osProxy utils.OsProxy, result *UnlinkResult) error {
+	visited := map[string]struct{}{}
+	for _, xcconfigPath := range u.xcconfigs {
+		if err := unwireXCConfig(osProxy, xcconfigPath, u.doc.siblingPath, visited, result); err != nil {
+			return err
 		}
-		if obj := cfg.object(); isPlainConfigObject(obj) {
+	}
+
+	return u.doc.write(osProxy)
+}
+
+func (u *xcprojUnlinker) unlink() {
+	root := u.doc.rootObj
+	for _, cfg := range readConfigs(memberValue(root, "configurations")) {
+		if u.pointsAtSibling(cfg) && detachSibling(cfg) {
 			cfg.elem.Value = cfg.nameLit
-		} else {
-			removeMember(obj, memberIndex(obj, xcprojMemberFile))
 		}
 	}
 
@@ -218,14 +193,14 @@ func (u *xcprojUnlinker) unlink() {
 		}
 	}
 
-	files := u.doc.filesArray()
-	for i := len(u.doc.topLevel) - 1; i >= 0; i-- {
-		node := u.doc.topLevel[i]
+	// Reverse walk order removes later elements of a list first, so indexes stay valid.
+	for i := len(u.doc.nodes) - 1; i >= 0; i-- {
+		node := u.doc.nodes[i]
 		if node.kind != xcprojKindFileReference {
 			continue
 		}
 		if p, err := u.doc.nodePath(node); err == nil && p == u.doc.siblingPath {
-			removeElement(files, node.index)
+			removeElement(node.list, node.index)
 		}
 	}
 }
@@ -243,14 +218,9 @@ func (u *xcprojUnlinker) unlinkTarget(target *hujson.Object) {
 	removed := false
 	for i := len(spec.Elements) - 1; i >= 0; i-- {
 		cfg, ok := readConfig(&spec.Elements[i])
-		if !ok || !u.pointsAtSibling(cfg) {
-			continue
-		}
-		if obj := cfg.object(); isPlainConfigObject(obj) {
+		if ok && u.pointsAtSibling(cfg) && detachSibling(cfg) {
 			removeElement(spec, i)
 			removed = true
-		} else {
-			removeMember(obj, memberIndex(obj, xcprojMemberFile))
 		}
 	}
 
@@ -274,16 +244,28 @@ func (u *xcprojUnlinker) pointsAtSibling(cfg xcprojConfig) bool {
 	return xcconfigPath == u.doc.siblingPath
 }
 
-// Private — document
+// detachSibling drops the file member, or reports that the entry only carries our file and goes whole.
+func detachSibling(cfg xcprojConfig) bool {
+	obj := cfg.object()
+	if len(obj.Members) == 2 && memberIndex(obj, "id") < 0 {
+		return true
+	}
+	removeMember(obj, memberIndex(obj, "file"))
+
+	return false
+}
 
 type xcprojDoc struct {
 	filePath       string
 	original       string
 	root           hujson.Value
+	rootObj        *hujson.Object
+	files          *hujson.Array
+	filesIndent    hujson.Extra
 	projDir        string
 	siblingPath    string
-	filesIndex     int
 	topLevel       []*fileNode
+	nodes          []*fileNode
 	byID           map[string][]*fileNode
 	indentStep     string
 	trailingCommas bool
@@ -294,6 +276,7 @@ type fileNode struct {
 	id       string
 	name     string
 	path     string
+	list     *hujson.Array
 	index    int
 	parent   *fileNode
 	children []*fileNode
@@ -310,7 +293,6 @@ func loadXcproj(osProxy utils.OsProxy, projectPath string) (*xcprojDoc, error) {
 		return nil, fmt.Errorf("missing %s", filePath)
 	}
 
-	// The parsed tree aliases its input, so it gets its own copy.
 	root, err := hujson.Parse([]byte(content))
 	if err != nil {
 		return nil, fmt.Errorf("parse %s (Xcode writes JSON with comments and trailing commas; other JSON5 syntax, such as unquoted keys or single-quoted strings, is not supported): %w", filePath, err)
@@ -330,7 +312,11 @@ func loadXcproj(osProxy utils.OsProxy, projectPath string) (*xcprojDoc, error) {
 	}
 
 	filesIndex := memberIndex(rootObj, "files")
-	files, ok := arrayOf(memberValue(rootObj, "files"))
+	if filesIndex < 0 {
+		return nil, fmt.Errorf("%s has no files list", filePath)
+	}
+	filesMember := rootObj.Members[filesIndex]
+	files, ok := filesMember.Value.Value.(*hujson.Array)
 	if !ok {
 		return nil, fmt.Errorf("%s has no files list", filePath)
 	}
@@ -340,23 +326,17 @@ func loadXcproj(osProxy utils.OsProxy, projectPath string) (*xcprojDoc, error) {
 		filePath:    filePath,
 		original:    content,
 		root:        root,
+		rootObj:     rootObj,
+		files:       files,
+		filesIndent: filesMember.Name.BeforeExtra,
 		projDir:     projDir,
 		siblingPath: filepath.Join(projDir, paths.XcodeAppSiblingXCConfigFileName),
-		filesIndex:  filesIndex,
 		byID:        map[string][]*fileNode{},
 	}
 	doc.topLevel = doc.indexNodes(files, nil)
 	doc.indentStep, doc.trailingCommas = detectLayout(rootObj)
 
 	return doc, nil
-}
-
-func (d *xcprojDoc) rootObject() *hujson.Object {
-	return d.root.Value.(*hujson.Object) //nolint:forcetypeassert // checked in loadXcproj
-}
-
-func (d *xcprojDoc) filesArray() *hujson.Array {
-	return d.rootObject().Members[d.filesIndex].Value.Value.(*hujson.Array) //nolint:forcetypeassert // checked in loadXcproj
 }
 
 func (d *xcprojDoc) write(osProxy utils.OsProxy) error {
@@ -382,20 +362,21 @@ func (d *xcprojDoc) indexNodes(arr *hujson.Array, parent *fileNode) []*fileNode 
 			continue
 		}
 
-		node := &fileNode{kind: xcprojKindFileReference, index: i, parent: parent}
+		node := &fileNode{kind: xcprojKindFileReference, list: arr, index: i, parent: parent}
 		if kind, ok := stringMember(obj, "kind"); ok {
 			node.kind = kind
 		}
-		node.id, _ = stringMember(obj, xcprojMemberID)
+		node.id, _ = stringMember(obj, "id")
 		node.path, _ = stringMember(obj, "path")
-		if name, ok := stringMember(obj, xcprojMemberName); ok {
+		if name, ok := stringMember(obj, "name"); ok {
 			node.name = name
 		} else {
-			node.name = lastPathComponent(xcprojPathTail(node.path))
+			node.name = defaultNodeName(node.path)
 		}
 		if node.id != "" {
 			d.byID[node.id] = append(d.byID[node.id], node)
 		}
+		d.nodes = append(d.nodes, node)
 		if children, ok := arrayOf(memberValue(obj, "children")); ok {
 			node.children = d.indexNodes(children, node)
 		}
@@ -405,7 +386,6 @@ func (d *xcprojDoc) indexNodes(arr *hujson.Array, parent *fileNode) []*fileNode 
 	return nodes
 }
 
-// nodePath resolves a files-tree entry to disk; bases that need build settings are rejected.
 func (d *xcprojDoc) nodePath(node *fileNode) (string, error) {
 	switch {
 	case strings.HasPrefix(node.path, xcprojProjectBase):
@@ -434,7 +414,7 @@ func (d *xcprojDoc) nodePath(node *fileNode) (string, error) {
 func (d *xcprojDoc) resolveConfigFile(ref hujson.ValueTrimmed) (string, bool, error) {
 	resolved, err := d.resolveRef(ref)
 	if errors.Is(err, errXcprojRefNotFound) {
-		if lit, ok := ref.(hujson.Literal); ok && lit.Kind() == '"' && lit.String() == paths.XcodeAppSiblingXCConfigFileName {
+		if s, ok := stringValue(ref); ok && s == paths.XcodeAppSiblingXCConfigFileName {
 			return d.siblingPath, true, nil
 		}
 	}
@@ -472,8 +452,8 @@ func (d *xcprojDoc) resolveRef(ref hujson.ValueTrimmed) (string, error) {
 }
 
 func (d *xcprojDoc) resolveTreeRefPath(ref hujson.ValueTrimmed) (string, error) {
-	if lit, ok := ref.(hujson.Literal); ok && lit.Kind() == '"' && strings.HasPrefix(lit.String(), xcprojIDPrefix) {
-		id := strings.TrimPrefix(lit.String(), xcprojIDPrefix)
+	if s, ok := stringValue(ref); ok && strings.HasPrefix(s, xcprojIDPrefix) {
+		id := strings.TrimPrefix(s, xcprojIDPrefix)
 		switch nodes := d.byID[id]; len(nodes) {
 		case 0:
 			return "", fmt.Errorf("id %s: %w", id, errXcprojRefNotFound)
@@ -534,7 +514,7 @@ func (d *xcprojDoc) walk(components []namePathComponent) (*fileNode, []namePathC
 			return nil, nil, fmt.Errorf("%q: %w", c.name, errXcprojRefNotFound)
 		}
 		current = match
-		if current.kind == xcprojKindFolder {
+		if current.kind == "folder" {
 			return current, components[i+1:], nil
 		}
 	}
@@ -546,38 +526,24 @@ func (d *xcprojDoc) walk(components []namePathComponent) (*fileNode, []namePathC
 	return current, nil, nil
 }
 
-// ensureSiblingFileEntry makes the sibling's bare name resolve, reusing a matching top-level entry.
 func (d *xcprojDoc) ensureSiblingFileEntry() error {
-	var match *fileNode
-	for _, node := range d.topLevel {
-		if node.name != paths.XcodeAppSiblingXCConfigFileName {
-			continue
-		}
-		if match != nil {
-			return d.siblingCollisionError()
-		}
-		match = node
-	}
-
-	if match == nil {
-		files := d.filesArray()
+	node, _, err := d.walk([]namePathComponent{{name: paths.XcodeAppSiblingXCConfigFileName}})
+	if errors.Is(err, errXcprojRefNotFound) {
 		entry := &hujson.Object{
 			Members:    []hujson.ObjectMember{compactMember("path", hujson.String(paths.XcodeAppSiblingXCConfigFileName))},
 			AfterExtra: hujson.Extra(" "),
 		}
-		d.insertElement(files, 0, d.rootObject().Members[d.filesIndex].Name.BeforeExtra, entry)
+		d.insertElement(d.files, 0, d.filesIndent, entry)
 
 		return nil
 	}
 
-	if p, err := d.nodePath(match); err != nil || p != d.siblingPath || match.kind != xcprojKindFileReference {
-		return d.siblingCollisionError()
+	if err == nil && node.kind == xcprojKindFileReference {
+		if p, err := d.nodePath(node); err == nil && p == d.siblingPath {
+			return nil
+		}
 	}
 
-	return nil
-}
-
-func (d *xcprojDoc) siblingCollisionError() error {
 	return fmt.Errorf("the files list already has a top-level entry named %s that is not %s: rename or remove it",
 		paths.XcodeAppSiblingXCConfigFileName, d.siblingPath)
 }
@@ -590,19 +556,8 @@ func (d *xcprojDoc) attachSibling(cfg xcprojConfig) {
 		return
 	}
 
-	at := memberIndex(obj, xcprojMemberName)
-	layout := obj.Members[at]
-	insertMember(obj, at+1, hujson.ObjectMember{
-		Name: hujson.Value{
-			BeforeExtra: lineBreakAndIndent(layout.Name.BeforeExtra),
-			Value:       hujson.String(xcprojMemberFile),
-			AfterExtra:  bytes.Clone(layout.Name.AfterExtra),
-		},
-		Value: hujson.Value{
-			BeforeExtra: bytes.Clone(layout.Value.BeforeExtra),
-			Value:       hujson.String(paths.XcodeAppSiblingXCConfigFileName),
-		},
-	})
+	at := memberIndex(obj, "name")
+	insertMember(obj, at+1, memberLike(obj.Members[at], "file", hujson.String(paths.XcodeAppSiblingXCConfigFileName)))
 }
 
 func (d *xcprojDoc) addSpecializedConfigs(target *hujson.Object, values []hujson.ValueTrimmed) {
@@ -616,17 +571,9 @@ func (d *xcprojDoc) addSpecializedConfigs(target *hujson.Object, values []hujson
 		layout = target.Members[index]
 	}
 
-	member := hujson.ObjectMember{
-		Name: hujson.Value{
-			BeforeExtra: lineBreakAndIndent(layout.Name.BeforeExtra),
-			Value:       hujson.String(xcprojSpecializedConfigs),
-			AfterExtra:  bytes.Clone(layout.Name.AfterExtra),
-		},
-		Value: hujson.Value{BeforeExtra: bytes.Clone(layout.Value.BeforeExtra)},
-	}
 	arr := &hujson.Array{}
+	member := memberLike(layout, xcprojSpecializedConfigs, arr)
 	d.appendElements(arr, member.Name.BeforeExtra, values)
-	member.Value.Value = arr
 	insertMember(target, index, member)
 }
 
@@ -667,11 +614,7 @@ func (d *xcprojDoc) insertElement(arr *hujson.Array, index int, memberBefore huj
 }
 
 func detectLayout(root *hujson.Object) (string, bool) {
-	if len(root.Members) == 0 {
-		return xcprojDefaultIndentStep, true
-	}
-
-	step := xcprojDefaultIndentStep
+	step := "  "
 	before := root.Members[0].Name.BeforeExtra
 	if i := bytes.LastIndexByte(before, '\n'); i >= 0 {
 		if indent := before[i+1:]; len(indent) > 0 && len(bytes.Trim(indent, " \t")) == 0 {
@@ -681,8 +624,6 @@ func detectLayout(root *hujson.Object) (string, bool) {
 
 	return step, root.Members[len(root.Members)-1].Value.AfterExtra != nil
 }
-
-// Private — configurations
 
 type xcprojConfig struct {
 	name    string
@@ -698,7 +639,7 @@ func (c xcprojConfig) object() *hujson.Object {
 
 func (c xcprojConfig) file() *hujson.Value {
 	if obj := c.object(); obj != nil {
-		return memberValue(obj, xcprojMemberFile)
+		return memberValue(obj, "file")
 	}
 
 	return nil
@@ -706,17 +647,18 @@ func (c xcprojConfig) file() *hujson.Value {
 
 // readConfig accepts both encodings Xcode writes: a bare name, or an object with name and optional id / file.
 func readConfig(elem *hujson.Value) (xcprojConfig, bool) {
-	lit, ok := elem.Value.(hujson.Literal)
+	lit, _ := elem.Value.(hujson.Literal)
 	if obj, isObj := elem.Value.(*hujson.Object); isObj {
-		if v := memberValue(obj, xcprojMemberName); v != nil {
-			lit, ok = v.Value.(hujson.Literal)
+		if v := memberValue(obj, "name"); v != nil {
+			lit, _ = v.Value.(hujson.Literal)
 		}
 	}
-	if !ok || lit.Kind() != '"' {
+	name, ok := stringValue(lit)
+	if !ok {
 		return xcprojConfig{}, false
 	}
 
-	return xcprojConfig{name: lit.String(), nameLit: lit, elem: elem}, true
+	return xcprojConfig{name: name, nameLit: lit, elem: elem}, true
 }
 
 func readConfigs(list *hujson.Value) []xcprojConfig {
@@ -748,16 +690,11 @@ func findConfig(spec *hujson.Array, name string) (xcprojConfig, bool) {
 	return xcprojConfig{}, false
 }
 
-// isPlainConfigObject reports an entry that only carries our file, so unlink can drop it whole.
-func isPlainConfigObject(obj *hujson.Object) bool {
-	return obj != nil && len(obj.Members) == 2 && memberIndex(obj, xcprojMemberName) >= 0 && memberIndex(obj, xcprojMemberFile) >= 0
-}
-
 func siblingConfigObject(nameLit hujson.Literal) *hujson.Object {
 	return &hujson.Object{
 		Members: []hujson.ObjectMember{
-			compactMember(xcprojMemberName, bytes.Clone(nameLit)),
-			compactMember(xcprojMemberFile, hujson.String(paths.XcodeAppSiblingXCConfigFileName)),
+			compactMember("name", bytes.Clone(nameLit)),
+			compactMember("file", hujson.String(paths.XcodeAppSiblingXCConfigFileName)),
 		},
 		AfterExtra: hujson.Extra(" "),
 	}
@@ -773,50 +710,45 @@ func followsSpecializedConfigs(member string) bool {
 	}
 }
 
-// Private — name paths
-
 type namePathComponent struct {
 	name     string
 	relative bool
 }
 
 func parseNamePath(v hujson.ValueTrimmed) ([]namePathComponent, error) {
-	switch t := v.(type) {
-	case hujson.Literal:
-		if t.Kind() != '"' {
-			break
-		}
-		parts := strings.Split(t.String(), "/")
+	if s, ok := stringValue(v); ok {
+		parts := strings.Split(s, "/")
 		out := make([]namePathComponent, 0, len(parts))
 		for _, part := range parts {
 			out = append(out, namePathComponent{name: part, relative: part == "." || part == ".."})
 		}
 
 		return out, nil
-	case *hujson.Array:
-		out := make([]namePathComponent, 0, len(t.Elements))
-		for _, el := range t.Elements {
-			if lit, ok := el.Value.(hujson.Literal); ok && lit.Kind() == '"' {
-				s := lit.String()
-				out = append(out, namePathComponent{name: s, relative: s == "." || s == ".."})
-
-				continue
-			}
-			obj, ok := el.Value.(*hujson.Object)
-			if !ok {
-				return nil, fmt.Errorf("unsupported name path component %s", packTrimmed(el.Value))
-			}
-			name, ok := stringMember(obj, xcprojMemberName)
-			if !ok {
-				return nil, fmt.Errorf("unsupported name path component %s", packTrimmed(el.Value))
-			}
-			out = append(out, namePathComponent{name: name})
-		}
-
-		return out, nil
 	}
 
-	return nil, fmt.Errorf("unsupported reference %s", packTrimmed(v))
+	arr, ok := v.(*hujson.Array)
+	if !ok {
+		return nil, fmt.Errorf("unsupported reference %s", packTrimmed(v))
+	}
+	out := make([]namePathComponent, 0, len(arr.Elements))
+	for _, el := range arr.Elements {
+		if s, ok := stringValue(el.Value); ok {
+			out = append(out, namePathComponent{name: s, relative: s == "." || s == ".."})
+
+			continue
+		}
+		obj, ok := el.Value.(*hujson.Object)
+		if !ok {
+			return nil, fmt.Errorf("unsupported name path component %s", packTrimmed(el.Value))
+		}
+		name, ok := stringMember(obj, "name")
+		if !ok {
+			return nil, fmt.Errorf("unsupported name path component %s", packTrimmed(el.Value))
+		}
+		out = append(out, namePathComponent{name: name})
+	}
+
+	return out, nil
 }
 
 func joinNamePath(dir string, components []namePathComponent) string {
@@ -829,20 +761,16 @@ func joinNamePath(dir string, components []namePathComponent) string {
 	return filepath.Join(elems...)
 }
 
-// xcprojPathTail strips the path base, for deriving an entry's default name.
-func xcprojPathTail(p string) string {
+func defaultNodeName(p string) string {
+	name := lastPathComponent(p)
 	if strings.HasPrefix(p, "<") {
-		if i := strings.Index(p, ">/"); i >= 0 {
-			return p[i+2:]
-		}
-
-		return p
+		return name
 	}
-	if unescaped, err := unescapeXcprojPath(p); err == nil {
+	if unescaped, err := unescapeXcprojPath(name); err == nil {
 		return unescaped
 	}
 
-	return p
+	return name
 }
 
 func lastPathComponent(p string) string {
@@ -877,8 +805,6 @@ func unescapeXcprojPath(p string) (string, error) {
 	return b.String(), nil
 }
 
-// Private — hujson helpers
-
 func arrayOf(v *hujson.Value) (*hujson.Array, bool) {
 	if v == nil {
 		return nil, false
@@ -888,17 +814,22 @@ func arrayOf(v *hujson.Value) (*hujson.Array, bool) {
 	return arr, ok
 }
 
-func stringMember(obj *hujson.Object, name string) (string, bool) {
-	v := memberValue(obj, name)
-	if v == nil {
-		return "", false
-	}
-	lit, ok := v.Value.(hujson.Literal)
+func stringValue(v hujson.ValueTrimmed) (string, bool) {
+	lit, ok := v.(hujson.Literal)
 	if !ok || lit.Kind() != '"' {
 		return "", false
 	}
 
 	return lit.String(), true
+}
+
+func stringMember(obj *hujson.Object, name string) (string, bool) {
+	v := memberValue(obj, name)
+	if v == nil {
+		return "", false
+	}
+
+	return stringValue(v.Value)
 }
 
 func memberValue(obj *hujson.Object, name string) *hujson.Value {
@@ -928,6 +859,17 @@ func compactMember(name string, value hujson.Literal) hujson.ObjectMember {
 	return hujson.ObjectMember{
 		Name:  hujson.Value{BeforeExtra: hujson.Extra(" "), Value: hujson.String(name)},
 		Value: hujson.Value{BeforeExtra: hujson.Extra(" "), Value: value},
+	}
+}
+
+func memberLike(layout hujson.ObjectMember, name string, v hujson.ValueTrimmed) hujson.ObjectMember {
+	return hujson.ObjectMember{
+		Name: hujson.Value{
+			BeforeExtra: lineBreakAndIndent(layout.Name.BeforeExtra),
+			Value:       hujson.String(name),
+			AfterExtra:  bytes.Clone(layout.Name.AfterExtra),
+		},
+		Value: hujson.Value{BeforeExtra: bytes.Clone(layout.Value.BeforeExtra), Value: v},
 	}
 }
 
