@@ -39,45 +39,53 @@ func JoinManifest(report *Report, manifest buildplan.Manifest) {
 
 	// rows maps a manifest key to the index of the row that represents its Command.
 	rows := make(map[string]int, len(entries))
-	// A driver's file lists go on one task only: its own row, else its first sub-event.
-	var subEvents []int
+	matched := make([]bool, len(report.Tasks))
 
-	for i := range report.Tasks {
-		task := &report.Tasks[i]
-
-		hit, own := pickCommand(byDescription[normalizeMatchKey(stripInTargetSuffix(task.Key))], extractTarget(task.Key), rows)
-		if !own {
-			var ok bool
-			if hit, ok = matchSwiftDriver(report.Tasks, i, swiftDrivers); !ok {
+	// Untargeted rows match last, so they can't take a command from its own target's row.
+	for _, match := range []targetMatch{sameTarget, oneUntargeted} {
+		for i := range report.Tasks {
+			if matched[i] {
 				continue
 			}
+
+			task := &report.Tasks[i]
+
+			hit, ok := pickCommand(byDescription[normalizeMatchKey(stripInTargetSuffix(task.Key))], extractTarget(task.Key), match, rows)
+			if !ok {
+				continue
+			}
+
+			matched[i] = true
+			rows[hit.manifestKey] = i
+			task.Planned = true
+			task.ManifestKey = hit.manifestKey
+			task.Priority = hit.priority
+			task.Inputs, task.Outputs, task.Args = hit.cmd.Inputs, hit.cmd.Outputs, hit.cmd.Args
+		}
+	}
+
+	// A driver's file lists go on one task only: its own row, else its first sub-event.
+	for i := range report.Tasks {
+		if matched[i] {
+			continue
 		}
 
+		hit, ok := matchSwiftDriver(report.Tasks, i, swiftDrivers)
+		if !ok {
+			continue
+		}
+
+		task := &report.Tasks[i]
 		task.Planned = true
 		task.ManifestKey = hit.manifestKey
 		task.Priority = hit.priority
 
-		if !own {
-			subEvents = append(subEvents, i)
-
+		if _, done := rows[hit.manifestKey]; done {
 			continue
 		}
 
 		rows[hit.manifestKey] = i
-		task.Inputs = hit.cmd.Inputs
-		task.Outputs = hit.cmd.Outputs
-		task.Args = hit.cmd.Args
-	}
-
-	for _, i := range subEvents {
-		task := &report.Tasks[i]
-		if _, done := rows[task.ManifestKey]; done {
-			continue
-		}
-
-		rows[task.ManifestKey] = i
-		cmd := manifest.Commands[task.ManifestKey]
-		task.Inputs, task.Outputs, task.Args = cmd.Inputs, cmd.Outputs, cmd.Args
+		task.Inputs, task.Outputs, task.Args = hit.cmd.Inputs, hit.cmd.Outputs, hit.cmd.Args
 	}
 
 	var ran, plannedOnly []commandEntry
@@ -144,16 +152,29 @@ func describedCommands(manifest buildplan.Manifest) []commandEntry {
 	return entries
 }
 
-// pickCommand returns the first of cands no earlier row matched whose target
-// is the row's, an empty target on either side matching any; false when there
-// is none.
-func pickCommand(cands []commandEntry, target string, matched map[string]int) (commandEntry, bool) {
+// targetMatch is how a row's target must relate to its command's.
+type targetMatch int
+
+const (
+	sameTarget targetMatch = iota
+	// oneUntargeted pairs a row and a command of which exactly one has no target.
+	oneUntargeted
+)
+
+// pickCommand returns the first of cands no row has taken whose target
+// relates to the row's as match says; false when there is none.
+func pickCommand(cands []commandEntry, target string, match targetMatch, taken map[string]int) (commandEntry, bool) {
 	for _, c := range cands {
-		if c.target != target && c.target != "" && target != "" {
+		fits := c.target == target
+		if match == oneUntargeted {
+			fits = (c.target == "") != (target == "")
+		}
+
+		if !fits {
 			continue
 		}
 
-		if _, done := matched[c.manifestKey]; !done {
+		if _, done := taken[c.manifestKey]; !done {
 			return c, true
 		}
 	}
