@@ -1,0 +1,189 @@
+//go:build unit
+
+package buildanalyzer_test
+
+import (
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/paths"
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/buildanalyzer"
+)
+
+// synthManifest is a minimal manifest.json in the shape Xcode 26 writes.
+const synthManifest = `{
+  "client": {"name":"basic","version":0},
+  "targets": {"": ["<all>"]},
+  "nodes": {},
+  "commands": {
+    "<all>": {"tool":"phony","inputs":["x"],"outputs":["<all>"]},
+    "P0:::ClangStatCache /usr/bin/clang-stat-cache /sdk /dd/sdk.sdkstatcache": {
+      "tool":"shell",
+      "description":"ClangStatCache /usr/bin/clang-stat-cache /sdk /dd/sdk.sdkstatcache",
+      "signature":"7e9cb864660ca9fc5927a8824e2c1f3d",
+      "inputs":["/usr/bin/clang-stat-cache","/sdk"],
+      "outputs":["/dd/sdk.sdkstatcache"],
+      "args":["/usr/bin/clang-stat-cache","/sdk","-o","/dd/sdk.sdkstatcache"]
+    },
+    "P2:target-Nuke-3bebe025f6553e4f4763e06c2b1fbff0a44a791fbff50acbc3175a13e3689a81-SDKROOT:macosx27.2:SDK_VARIANT:macos:Debug:Ld /dd/Nuke normal": {
+      "tool":"linker",
+      "description":"Ld /dd/Nuke normal",
+      "inputs":["/dd/Nuke.LinkFileList"],
+      "outputs":["/dd/Nuke"]
+    }
+  }
+}`
+
+func TestReadManifest_DecodesCommands(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "manifest.json")
+	require.NoError(t, os.WriteFile(path, []byte(synthManifest), 0o600))
+
+	m, err := buildanalyzer.ReadManifest(path)
+	require.NoError(t, err)
+	require.Len(t, m.Commands, 3)
+
+	cs := m.Commands["P0:::ClangStatCache /usr/bin/clang-stat-cache /sdk /dd/sdk.sdkstatcache"]
+	assert.Equal(t, "shell", cs.Tool)
+	assert.Equal(t, "ClangStatCache /usr/bin/clang-stat-cache /sdk /dd/sdk.sdkstatcache", cs.Description)
+	assert.Equal(t, []string{"/usr/bin/clang-stat-cache", "/sdk"}, cs.Inputs)
+	assert.Equal(t, []string{"/dd/sdk.sdkstatcache"}, cs.Outputs)
+	assert.Equal(t, []string{"/usr/bin/clang-stat-cache", "/sdk", "-o", "/dd/sdk.sdkstatcache"}, cs.Args)
+
+	phony := m.Commands["<all>"]
+	assert.Equal(t, "phony", phony.Tool)
+	assert.Empty(t, phony.Description, "phony orchestration commands omit description")
+}
+
+func TestReadManifest_MissingFile(t *testing.T) {
+	_, err := buildanalyzer.ReadManifest(filepath.Join(t.TempDir(), "nope.json"))
+	require.ErrorIs(t, err, fs.ErrNotExist)
+}
+
+func TestReadManifest_BadJSON(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "manifest.json")
+	require.NoError(t, os.WriteFile(path, []byte("{not json"), 0o600))
+
+	_, err := buildanalyzer.ReadManifest(path)
+	require.Error(t, err)
+}
+
+// planHash is the i-th 32-hex build plan name, ordered by name as i is.
+func planHash(i int) string { return fmt.Sprintf("%032x", i) }
+
+// writeBuildDataManifest writes `<name>.xcbuilddata/manifest.json` and dates the dir dirMtime.
+func writeBuildDataManifest(t *testing.T, derivedData, name string, dirMtime time.Time) string {
+	t.Helper()
+
+	dir := filepath.Join(paths.XcodeBuildDataDir(derivedData), name+paths.XcodeBuildDataDirSuffix)
+	require.NoError(t, os.MkdirAll(dir, 0o755))
+
+	path := filepath.Join(dir, paths.XcodeBuildManifestFileName)
+	require.NoError(t, os.WriteFile(path, []byte("{}"), 0o600))
+	require.NoError(t, os.Chtimes(dir, dirMtime, dirMtime))
+
+	return path
+}
+
+func TestLocateManifest_PicksNewestXCBuildData(t *testing.T) {
+	dir := t.TempDir()
+	base := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
+
+	newer := writeBuildDataManifest(t, dir, planHash(1), base.Add(time.Minute))
+	writeBuildDataManifest(t, dir, planHash(2), base)
+
+	path, err := buildanalyzer.LocateManifest(dir)
+	require.NoError(t, err)
+	assert.Equal(t, newer, path)
+}
+
+func TestLocateManifest_AReusedPlanOutranksANewerManifest(t *testing.T) {
+	dir := t.TempDir()
+	base := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
+
+	// Plan 1 built first, plan 2 next, then a build reused plan 1.
+	reused := writeBuildDataManifest(t, dir, planHash(1), base.Add(2*time.Minute))
+	require.NoError(t, os.Chtimes(reused, base, base))
+	other := writeBuildDataManifest(t, dir, planHash(2), base.Add(time.Minute))
+	require.NoError(t, os.Chtimes(other, base.Add(time.Minute), base.Add(time.Minute)))
+
+	path, err := buildanalyzer.LocateManifest(dir)
+	require.NoError(t, err)
+	assert.Equal(t, reused, path)
+}
+
+func TestLocateManifest_AFutureMtimeCountsAsNow(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
+
+	current := writeBuildDataManifest(t, dir, planHash(1), now)
+	writeBuildDataManifest(t, dir, planHash(2), now.Add(time.Hour))
+
+	path, err := buildanalyzer.LocateManifestAt(dir, now)
+	require.NoError(t, err)
+	assert.Equal(t, current, path, "the future-dated plan ties at now, and the tie goes to the first by name")
+}
+
+func TestLocateManifest_SkipsWhatIsNoBuildPlan(t *testing.T) {
+	dir := t.TempDir()
+	base := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
+
+	plan := writeBuildDataManifest(t, dir, planHash(1), base)
+	writeBuildDataManifest(t, dir, "Script-ABCD", base.Add(time.Minute))
+	writeBuildDataManifest(t, dir, strings.ToUpper(planHash(0xabc)), base.Add(time.Minute))
+
+	noManifest := filepath.Join(paths.XcodeBuildDataDir(dir), planHash(2)+paths.XcodeBuildDataDirSuffix)
+	require.NoError(t, os.Mkdir(noManifest, 0o755))
+	require.NoError(t, os.Chtimes(noManifest, base.Add(time.Minute), base.Add(time.Minute)))
+
+	path, err := buildanalyzer.LocateManifest(dir)
+	require.NoError(t, err)
+	assert.Equal(t, plan, path)
+}
+
+func TestLocateManifest_TieKeepsFirstByName(t *testing.T) {
+	dir := t.TempDir()
+	newest := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
+
+	// Over 12 dirs: below that sort.Slice is an insertion sort and keeps a tie's order.
+	var first string
+	for i := range 16 {
+		mtime := newest.Add(-time.Duration(i+1) * time.Minute)
+		if i%4 == 1 {
+			mtime = newest
+		}
+
+		path := writeBuildDataManifest(t, dir, planHash(i), mtime)
+		if i == 1 {
+			first = path
+		}
+	}
+
+	path, err := buildanalyzer.LocateManifest(dir)
+	require.NoError(t, err)
+	assert.Equal(t, first, path)
+}
+
+func TestLocateManifest_NoXCBuildDataDir(t *testing.T) {
+	path, err := buildanalyzer.LocateManifest(t.TempDir())
+	require.NoError(t, err)
+	assert.Empty(t, path)
+}
+
+func TestLocateManifest_EmptyXCBuildDataDir(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.MkdirAll(paths.XcodeBuildDataDir(dir), 0o755))
+
+	path, err := buildanalyzer.LocateManifest(dir)
+	require.NoError(t, err)
+	assert.Empty(t, path)
+}

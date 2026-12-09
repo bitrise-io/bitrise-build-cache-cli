@@ -155,14 +155,24 @@ const (
 	// DerivedData workspace root. Each ⌘B creates a new entry whose basename
 	// (minus suffix) is the build-request hash; the proxy watches these so it
 	// can reseat the derived InvocationID per IDE ⌘B.
-	XcodeBuildRequestHashGlobRelative = "Build/Intermediates.noindex/XCBuildData/*.xcbuilddata"
+	XcodeBuildRequestHashGlobRelative = xcodeBuildDataRelative + "/*" + XcodeBuildDataDirSuffix
 
 	// XcodeIndexBuildRequestHashGlobRelative is the index-store sibling of
 	// XcodeBuildRequestHashGlobRelative; the live-index build Xcode runs as the
 	// user types writes its own XCBuildData dirs under Index.noindex. Watched
 	// alongside the build glob so an index-only rebuild still mints a fresh
 	// InvocationID.
-	XcodeIndexBuildRequestHashGlobRelative = "Index.noindex/Build/Intermediates.noindex/XCBuildData/*.xcbuilddata"
+	XcodeIndexBuildRequestHashGlobRelative = "Index.noindex/" + XcodeBuildRequestHashGlobRelative
+
+	// xcodeBuildDataRelative is the DerivedData-relative dir holding build.db
+	// and the per-build-request `<hash>.xcbuilddata` dirs.
+	xcodeBuildDataRelative = "Build/Intermediates.noindex/XCBuildData"
+
+	// XcodeBuildDataDirSuffix ends each per-build-request dir under XcodeBuildDataDir.
+	XcodeBuildDataDirSuffix = ".xcbuilddata"
+
+	// XcodeBuildManifestFileName is the llbuild manifest in each `<hash>.xcbuilddata` dir.
+	XcodeBuildManifestFileName = "manifest.json"
 
 	// xcodeBuildLogsRelative is the DerivedData-relative dir holding build .xcactivitylogs.
 	xcodeBuildLogsRelative = "Logs/Build"
@@ -466,6 +476,11 @@ func DerivedDataFromManifestPath(manifestPath string) string {
 // XcodeBuildLogsDir returns <derivedData>/Logs/Build.
 func XcodeBuildLogsDir(derivedData string) string {
 	return filepath.Join(derivedData, xcodeBuildLogsRelative)
+}
+
+// XcodeBuildDataDir returns <derivedData>/Build/Intermediates.noindex/XCBuildData.
+func XcodeBuildDataDir(derivedData string) string {
+	return filepath.Join(derivedData, xcodeBuildDataRelative)
 }
 
 // XcodeSelectLinkCASPluginPath returns the CAS plugin dylib rooted at the

@@ -107,6 +107,12 @@ func TestXcodeBuildLogsDir(t *testing.T) {
 	assert.Equal(t, "/project/DD/Logs/Build", XcodeBuildLogsDir("/project/DD"))
 }
 
+func TestXcodeBuildDataDir(t *testing.T) {
+	assert.Equal(t, "/project/DD/Build/Intermediates.noindex/XCBuildData", XcodeBuildDataDir("/project/DD"))
+	assert.Equal(t, "Build/Intermediates.noindex/XCBuildData/*.xcbuilddata", XcodeBuildRequestHashGlobRelative)
+	assert.Equal(t, "Index.noindex/Build/Intermediates.noindex/XCBuildData/*.xcbuilddata", XcodeIndexBuildRequestHashGlobRelative)
+}
+
 func TestDerivedDataFromManifestPath_ValidShape(t *testing.T) {
 	// Canonical IDE layout: <DD>/Logs/Build/LogStoreManifest.plist
 	assert.Equal(t,
