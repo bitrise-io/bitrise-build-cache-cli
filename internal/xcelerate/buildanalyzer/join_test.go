@@ -563,6 +563,46 @@ func TestJoinManifest_ARowOrCommandWithoutATargetMatchesAnyTarget(t *testing.T) 
 	assert.Equal(t, "P0:::"+statCache, report.Tasks[2].ManifestKey)
 }
 
+func TestJoinManifest_ATargetsOwnRowJoinsItsCommandBeforeAnUntargetedRow(t *testing.T) {
+	const (
+		extract   = "ExtractAppIntentsMetadata"
+		statCache = "ClangStatCache /usr/bin/clang-stat-cache /sdk /dd/sdk.sdkstatcache"
+	)
+	extractCmd := buildplan.Command{Tool: "shell", Description: extract, Args: []string{"appintentsmetadataprocessor"}}
+	statCacheCmd := buildplan.Command{Tool: "shell", Description: statCache, Args: []string{"/usr/bin/clang-stat-cache"}}
+
+	for name, tc := range map[string]struct {
+		rows     []string
+		commands map[string]buildplan.Command
+		want     []string
+	}{
+		"an untargeted row ahead of a target's row": {
+			rows:     []string{extract, logKey(extract, "App")},
+			commands: map[string]buildplan.Command{targetKey(0, "App", extract): extractCmd, targetKey(0, "Widget", extract): extractCmd},
+			want:     []string{targetKey(0, "Widget", extract), targetKey(0, "App", extract)},
+		},
+		"an untargeted command ahead of a target's command": {
+			rows:     []string{logKey(statCache, "App"), statCache},
+			commands: map[string]buildplan.Command{"P0:::" + statCache: statCacheCmd, targetKey(0, "App", statCache): statCacheCmd},
+			want:     []string{targetKey(0, "App", statCache), "P0:::" + statCache},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			report := buildanalyzer.Report{}
+			for _, row := range tc.rows {
+				report.Tasks = append(report.Tasks, buildanalyzer.Task{Key: row, Ran: true})
+			}
+
+			buildanalyzer.JoinManifest(&report, buildplan.Manifest{Commands: tc.commands})
+
+			require.Len(t, report.Tasks, len(tc.rows), "every command ran, so none is appended as planned-only")
+			for i, want := range tc.want {
+				assert.Equal(t, want, report.Tasks[i].ManifestKey, "row %d", i)
+			}
+		})
+	}
+}
+
 func TestJoinManifest_SameTargetTwiceTakesTheNextUnmatchedCommand(t *testing.T) {
 	const desc = "SwiftDriver Compilation CasePathsMacros normal arm64 com.apple.xcode.tools.swift.compiler"
 	scope := "P0:target-CasePathsMacros-PACKAGE-TARGET:CasePathsMacros-SDKROOT:"
