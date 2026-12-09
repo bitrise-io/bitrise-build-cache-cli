@@ -139,16 +139,35 @@ func TestLocate_AReusedPlanOutranksANewerManifest(t *testing.T) {
 	assert.Equal(t, reused, path)
 }
 
-func TestLocate_AFutureMtimeCountsAsNow(t *testing.T) {
+func TestLocate_AFutureDatedPlanRanksBelowEveryOther(t *testing.T) {
+	now := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
+
+	for name, currentMtime := range map[string]time.Time{
+		"older than now": now.Add(-time.Minute),
+		"exactly now":    now,
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			writeBuildDataManifest(t, dir, planHash(1), now.Add(time.Hour))
+			current := writeBuildDataManifest(t, dir, planHash(2), currentMtime)
+
+			path, err := buildplan.LocateAt(dir, now)
+			require.NoError(t, err)
+			assert.Equal(t, current, path)
+		})
+	}
+}
+
+func TestLocate_FutureDatedPlansAloneFallToNameOrder(t *testing.T) {
 	dir := t.TempDir()
 	now := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
 
-	current := writeBuildDataManifest(t, dir, planHash(1), now)
-	writeBuildDataManifest(t, dir, planHash(2), now.Add(time.Hour))
+	first := writeBuildDataManifest(t, dir, planHash(1), now.Add(time.Hour))
+	writeBuildDataManifest(t, dir, planHash(2), now.Add(2*time.Hour))
 
 	path, err := buildplan.LocateAt(dir, now)
 	require.NoError(t, err)
-	assert.Equal(t, current, path, "the future-dated plan ties at now, and the tie goes to the first by name")
+	assert.Equal(t, first, path)
 }
 
 func TestLocate_SkipsWhatIsNoBuildPlan(t *testing.T) {
