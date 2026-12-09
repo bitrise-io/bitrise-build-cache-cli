@@ -120,8 +120,9 @@ It runs five stages in order, each needing the ones before it:
    [Pairing](#pairing-builddb-and-the-plan-with-the-log)); then
    `JoinManifest`, and `build.planHash` names the plan joined.
 3. **build.db.** `builddb.Locate` and `builddb.Read`, the pairing check
-   below, the prior (`builddb.Read`, then `builddb.Snapshot.WithPrior`),
-   then `Classify`.
+   below (`builddb.WrittenAt`), the prior (`builddb.Read`,
+   `builddb.Unchanged`, then `builddb.Snapshot.WithPrior`), then
+   `Classify`.
 4. **Input files.** `ListInputFiles` with the roots `PlanRoots` completes,
    the container `buildplan.Container` reads beside the plan, and the hash
    budget.
@@ -153,14 +154,14 @@ the input files stage as `ListInputFiles` starts, counted from then, so it
 ends by the stage's midpoint and the rows survive a cut hashing.
 
 A stage stops at its deadline only inside its reads and loops: the log and
-the manifest between chunks, build.db and the prior between rows,
-`Classify` between tasks, the input file listing between commands and the
-hashing between reads. Each build.db read also stops at 30 s of its own,
-with or without a deadline. The rest runs to its end: opening the files
-(`os.Open` of the log and the manifest, SQLite's connect to build.db and
-the prior as their read begins), the log's parse, locating the plan and
-build.db, the manifest join, the prior's checks (`precedes()` and the
-unchanged check), `Classify`'s cause index, `PlanRoots`' read of
+the manifest between chunks (`ctxio.Reader`), build.db and the prior
+between rows, `Classify` between tasks, the input file listing between
+commands and the hashing between reads. Each build.db read also stops at
+30 s of its own, with or without a deadline. The rest runs to its end:
+opening the files (`os.Open` of the log and the manifest, SQLite's connect
+to build.db and the prior as their read begins), the log's parse, locating
+the plan and build.db, the manifest join, the prior's checks (`precedes()`
+and `builddb.Unchanged`), `Classify`'s cause index, `PlanRoots`' read of
 `build-request.json` and its git walk, building and sorting the input file
 rows, and `NormalizePaths`. With no deadline the stages are unbounded but
 for the build.db reads' 30 s, and the hashing gets `HashBudget`.
@@ -214,7 +215,8 @@ partial report: the rows stay, unhashed, with `inputFileHashesIncomplete`.
 
 build.db is shared by every build in the DerivedData, so Run checks that it
 is the one the log's build left before classifying against it: when build.db
-was last written, against the log's build times, 1 s of slack either way.
+was last written (`builddb.WrittenAt`: its mtime, and a non-empty `-wal`'s),
+against the log's build times, 1 s of slack either way.
 
 - **Written after the build:** a later build ran, `newer-build-data`. The
   stat is taken after `builddb.Read`, which saw no write during its read,
@@ -276,7 +278,7 @@ Run did not get that far, and Run reads no prior before then.
 | `not-preceding` | `builddb.Snapshot.WithPrior` refused it (`builddb.ErrNotPreceding`); `Classify` diffs nothing | the check it failed: `prior iteration 1 is not the one before build iteration 3`, `1 kept row differs from the prior's`, `no kept rows to compare` |
 | `unreadable` | `builddb.Read` failed on it; `Classify` diffs nothing | the error, its paths normalized |
 | `timeout` | reading it, or `Classify` against it, ran out of time; nothing is diffed | the error |
-| `unchanged` | it holds build.db's iteration and every row: the build did not reach llbuild; build.db is not classified, `build-db-unpaired` | — |
+| `unchanged` | it holds build.db's iteration and every row (`builddb.Unchanged`): the build did not reach llbuild; build.db is not classified, `build-db-unpaired` | — |
 
 `unchanged` is a status of its own rather than a `not-preceding`: the copy
 is sound, and it proves build.db is the previous build's, which stops the
@@ -1579,7 +1581,7 @@ key names one task.
   at a stage's deadline. Opening the files (the log, the manifest, and
   SQLite's connect to build.db and the prior), the log's parse, locating
   the plan and build.db, the manifest join, the prior's `precedes()` and
-  unchanged checks, `Classify`'s cause index, `PlanRoots`' read of
+  `builddb.Unchanged` checks, `Classify`'s cause index, `PlanRoots`' read of
   `build-request.json` and its git walk, building and sorting the input
   file rows, and `NormalizePaths` run to their end, into the 10 % reserve
   once they overrun the stages' end. Run fails only when ctx has ended
@@ -1655,8 +1657,8 @@ in `buildanalyzer`, which nothing under it imports.
   - `filehash/` — `filehash.HashAll`, the stat-checked hashing of input
     files up to a deadline, over a `filehash.FileSystem` (`filehash.OS` on
     the host); `filehash.Hashable` picks the files it reads (S6b).
-  - `internal/ctxio/` — reads a context can cut short, shared by the
-    readers (S7).
+  - `internal/ctxio/` — `ctxio.Reader`, a read a context cuts short,
+    shared by `activitylog`, `buildplan` and `filehash` (S7).
   - `priorcopy/` — `priorcopy.Copies`: the pre-build capture, the kept copy
     and the sweeps under `Paths.BuildAnalyzerPriorDir()`; `clonefile` on
     darwin, unsupported elsewhere (S8).
