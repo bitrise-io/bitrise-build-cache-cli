@@ -77,16 +77,6 @@ func TestPlanRoots_NoContainerDirThatHoldsHome(t *testing.T) {
 	}
 }
 
-func TestPlanRoots_NoManifestPathReadsNoBuildRequest(t *testing.T) {
-	cwd := t.TempDir()
-	container := filepath.Join(cwd, "App.xcodeproj")
-	mkdirs(t, container)
-	require.NoError(t, os.WriteFile(filepath.Join(cwd, "build-request.json"), []byte(`{"containerPath":"`+container+`"}`), 0o600))
-	t.Chdir(cwd)
-
-	assert.Empty(t, PlanRoots("", prefixmap.Roots{Home: "/Users/x"}).ProjectDir)
-}
-
 func TestPlanRoots_TheHostsRootsWin(t *testing.T) {
 	repo := t.TempDir()
 	projectDir := filepath.Join(repo, "ios")
@@ -114,16 +104,4 @@ func TestPlanRoots_HomeFromTheOS(t *testing.T) {
 	roots := PlanRoots(filepath.Join(t.TempDir(), "manifest.json"), prefixmap.Roots{})
 
 	assert.Equal(t, prefixmap.Roots{Home: "/Users/from-env"}, roots)
-}
-
-func TestPlanRoots_NoProjectWithoutAUsableBuildRequest(t *testing.T) {
-	for name, body := range map[string]string{
-		"a relative container": `{"containerPath":"App.xcodeproj"}`,
-		"no container":         `{"qos":"default"}`,
-		"not JSON":             `{`,
-	} {
-		t.Run(name, func(t *testing.T) {
-			assert.Empty(t, PlanRoots(planDir(t, body), prefixmap.Roots{Home: "/Users/x"}).ProjectDir)
-		})
-	}
 }

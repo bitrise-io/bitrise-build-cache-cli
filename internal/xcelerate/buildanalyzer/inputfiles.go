@@ -34,8 +34,8 @@ type InputFile struct {
 type InputFileOptions struct {
 	// Roots classify each file by the narrowest root it is under; only ProjectDir's are hashed.
 	Roots prefixmap.Roots
-	// Container is the plan's PlanContainer; its Package.resolved is listed when a project file,
-	// though no Command reads it.
+	// Container is the plan's buildplan.Container; its Package.resolved is listed when a project
+	// file, though no Command reads it.
 	Container string
 	// HashBudget bounds the hashing; zero or less is 5 s.
 	HashBudget time.Duration
@@ -81,12 +81,6 @@ func ListInputFiles(ctx context.Context, report *Report, snap builddb.Snapshot, 
 // Private — input file listing
 
 const maxInputFiles = 20_000
-
-const (
-	ruleKindNode              = 'N'
-	ruleKindDirectoryContents = 'D'
-	ruleKindDirectoryTree     = 'S'
-)
 
 // fileClass orders the classes by the cap's priority.
 type fileClass int
@@ -142,7 +136,7 @@ func (w *inputWalk) each(key string, visit func(string)) {
 	switch {
 	case w.isInputFile(key):
 		visit(key)
-	case isTreeKey(key):
+	case builddb.IsTreeNodeKey(key):
 		for _, node := range w.tree(key) {
 			visit(node)
 		}
@@ -151,7 +145,7 @@ func (w *inputWalk) each(key string, visit func(string)) {
 
 // isInputFile is a file node no rule produces: a node with dependencies is a Command's output.
 func (w *inputWalk) isInputFile(key string) bool {
-	return isFileNodeKey(key) && !strings.HasSuffix(key, "/") && len(w.snap.Deps[key]) == 0
+	return builddb.IsFileNodeKey(key) && !builddb.IsTreeNodeKey(key) && len(w.snap.Deps[key]) == 0
 }
 
 // tree returns the input file nodes under a `<path>/` node, through its signature (S) and
@@ -178,7 +172,7 @@ func (w *inputWalk) tree(root string) []string {
 			switch {
 			case w.isInputFile(dep):
 				nodes = append(nodes, dep)
-			case len(dep) > 0 && (dep[0] == ruleKindDirectoryTree || dep[0] == ruleKindDirectoryContents):
+			case builddb.IsDirectoryKey(dep):
 				stack = append(stack, dep)
 			}
 		}
@@ -189,28 +183,19 @@ func (w *inputWalk) tree(root string) []string {
 	return nodes
 }
 
-// isFileNodeKey is a node rule's key, not a virtual `<…>` node's.
-func isFileNodeKey(key string) bool {
-	return len(key) > 1 && key[0] == ruleKindNode && key[1] != '<'
-}
-
-func isTreeKey(key string) bool {
-	return isFileNodeKey(key) && strings.HasSuffix(key, "/")
-}
-
 // inputRows leaves out the Xcode and toolchain files and nodes whose value is not an input file's.
 func inputRows(readers map[string]int, snap builddb.Snapshot, mapper prefixmap.Mapper) []inputRow {
 	rows := make([]inputRow, 0, len(readers))
 	for node, count := range readers {
-		row := inputRow{file: InputFile{Path: node[1:], Readers: count}}
+		row := inputRow{file: InputFile{Path: builddb.NodePath(node), Readers: count}}
 		if row.class = classifyInput(row.file.Path, mapper); row.class == classOmitted {
 			continue
 		}
 
 		value := snap.Rules[node].Value
-		if info := decodeFileInfo(value); info != nil {
+		if info := builddb.DecodeFileInfo(value); info != nil {
 			row.file.Mode, row.file.Size, row.file.ModTime = info.Mode, info.Size, info.ModTime
-		} else if row.file.Missing = isMissingInput(value); !row.file.Missing {
+		} else if row.file.Missing = builddb.IsMissingInput(value); !row.file.Missing {
 			continue
 		}
 

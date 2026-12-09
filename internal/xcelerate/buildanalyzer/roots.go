@@ -1,13 +1,13 @@
 package buildanalyzer
 
 import (
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/gitroot"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/paths"
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/buildanalyzer/buildplan"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/prefixmap"
 )
 
@@ -26,7 +26,7 @@ func PlanRoots(manifestPath string, host prefixmap.Roots) prefixmap.Roots {
 
 	start := roots.ProjectDir
 	if start == "" {
-		container := PlanContainer(manifestPath)
+		container := buildplan.Container(manifestPath)
 		if container == "" {
 			return roots
 		}
@@ -41,28 +41,6 @@ func PlanRoots(manifestPath string, host prefixmap.Roots) prefixmap.Roots {
 	}
 
 	return roots
-}
-
-// PlanContainer returns the absolute project, workspace or Swift package path the plan builds, from
-// the build-request.json beside manifestPath; "" when unknown.
-func PlanContainer(manifestPath string) string {
-	if manifestPath == "" {
-		return ""
-	}
-
-	body, err := os.ReadFile(filepath.Join(filepath.Dir(manifestPath), paths.XcodeBuildRequestFileName))
-	if err != nil {
-		return ""
-	}
-
-	var request struct {
-		ContainerPath string `json:"containerPath"`
-	}
-	if json.Unmarshal(body, &request) != nil || !filepath.IsAbs(request.ContainerPath) {
-		return ""
-	}
-
-	return filepath.Clean(request.ContainerPath)
 }
 
 // Private — plan roots
