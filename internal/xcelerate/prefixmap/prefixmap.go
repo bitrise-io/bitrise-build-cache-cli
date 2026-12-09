@@ -11,7 +11,6 @@ import (
 // VirtualPrefix starts every virtual name.
 const VirtualPrefix = "/^"
 
-// The virtual names.
 const (
 	ProjectTempDirName = VirtualPrefix + "obj"
 	DerivedDataName    = VirtualPrefix + "dd"
@@ -55,8 +54,8 @@ func (r Roots) ClangRules() []Rule {
 }
 
 // Mapper rewrites paths by the narrowest of r's rules, of their spellings through macOS's
-// /tmp and /var links into /private and with `\ `-escaped spaces, and of the Xcode developer
-// dir, `<name>.app/Contents/Developer`, which it maps to XcodeName.
+// /tmp and /var links into /private and as log signatures escape them, and of the Xcode
+// developer dir, `<name>.app/Contents/Developer`, which it maps to XcodeName.
 func (r Roots) Mapper() Mapper {
 	var rules []Rule
 	for _, rule := range r.ClangRules() {
@@ -72,8 +71,8 @@ func (r Roots) Mapper() Mapper {
 
 		for _, spelling := range spellings {
 			rules = append(rules, Rule{spelling, rule.Virtual})
-			if strings.Contains(spelling, " ") {
-				rules = append(rules, Rule{strings.ReplaceAll(spelling, " ", `\ `), rule.Virtual})
+			if escaped := escapeAsSignature(spelling); escaped != spelling {
+				rules = append(rules, Rule{escaped, rule.Virtual})
 			}
 		}
 	}
@@ -196,6 +195,21 @@ func isTextTerminator(c byte) bool {
 	}
 
 	return false
+}
+
+// escapeAsSignature spells path as swift-build's quotedDescription does in log signatures.
+func escapeAsSignature(path string) string {
+	var b strings.Builder
+	for i := range len(path) {
+		switch path[i] {
+		case ' ', '\t', '\n', '\r', '"', '\'', '\\':
+			b.WriteByte('\\')
+		}
+
+		b.WriteByte(path[i])
+	}
+
+	return b.String()
 }
 
 // privateTwin is path's other spelling through macOS's /tmp and /var links into /private, "" when none.

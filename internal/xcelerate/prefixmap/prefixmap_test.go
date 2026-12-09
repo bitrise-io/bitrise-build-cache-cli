@@ -42,6 +42,13 @@ func TestNormalize_TheNarrowestRootOnWholeComponents(t *testing.T) {
 	}
 }
 
+func TestNormalize_TheNarrowestRootWhicheverClangRulesListsFirst(t *testing.T) {
+	m := prefixmap.Roots{ProjectTempDir: "/w", DerivedDataPath: "/w/dd"}.Mapper()
+
+	assert.Equal(t, "/^dd/a.o", m.Normalize("/w/dd/a.o"))
+	assert.Equal(t, "/^obj/a.o", m.Normalize("/w/a.o"))
+}
+
 func TestNormalize_ARootsPrivateTwinMatchesToo(t *testing.T) {
 	m := prefixmap.Roots{DerivedDataPath: "/tmp/dd", ProjectTempDir: "/private/var/folders/T/ptd"}.Mapper()
 
@@ -111,4 +118,27 @@ func TestNormalizeText_ReplacesEveryPathsRoot(t *testing.T) {
 	} {
 		assert.Equal(t, want, m.NormalizeText(text), text)
 	}
+}
+
+func TestNormalizeText_ARootAsLogSignaturesEscapeIt(t *testing.T) {
+	m := prefixmap.Roots{
+		Home:            "/Users/x",
+		ProjectDir:      `/Users/x/Bob's "App" (Dev)`,
+		DerivedDataPath: `/Users/x/d\d`,
+		ProjectTempDir:  "/tmp/Bob's tmp",
+	}.Mapper()
+
+	for text, want := range map[string]string{
+		`CompileC /Users/x/Bob\'s\ \"App\"\ (Dev)/a.m normal arm64`: "CompileC /^src/a.m normal arm64",
+		`Ld /Users/x/d\\d/App normal`:                               "Ld /^dd/App normal",
+		`SwiftCompile /private/tmp/Bob\'s\ tmp/a.swift`:             "SwiftCompile /^obj/a.swift",
+		`CompileC /Users/x/Bob\'s\ \"App\"\ (Dev)/a\\b.m`:           `CompileC /^src/a\\b.m`,
+		`CompileC /Users/x/Bob\'s\ \"App\"\ (Dev)\\/a.m`:            `CompileC /^home/Bob\'s\ \"App\"\ (Dev)\\/a.m`,
+	} {
+		assert.Equal(t, want, m.NormalizeText(text), text)
+	}
+
+	assert.Equal(t, `/^src/a\b.m`, m.Normalize(`/Users/x/Bob's "App" (Dev)/a\b.m`))
+	assert.Equal(t, `/^home/Bob's "App" (Dev)\/a.m`, m.Normalize(`/Users/x/Bob's "App" (Dev)\/a.m`))
+	assert.Equal(t, "/^dd/a.o", m.Normalize(`/Users/x/d\d/a.o`))
 }

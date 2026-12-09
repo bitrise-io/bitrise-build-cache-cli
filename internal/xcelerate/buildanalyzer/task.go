@@ -13,6 +13,8 @@ type Task struct {
 	// ` (in target 'Foo')` when it has one, or the manifest key when that
 	// doesn't end in `:` and the description. A Task holding its Command's file
 	// lists takes the full manifest key where another row has that key too.
+	// In a normalized report its roots are virtual names; a key that would
+	// then name two tasks takes the manifest key or a ` #<n>` suffix.
 	Key string `json:"key"`
 	// Target is the name in the signature's `in target 'X'` clause, or in the
 	// manifest key on a planned-only Task; empty when there is none
@@ -34,7 +36,8 @@ type Task struct {
 	Ran bool `json:"ran,omitempty"`
 	// Inputs / Outputs are the matched Command's llbuild-declared file
 	// paths. A driver's go on one row only, its own or else its first
-	// sub-event's, so the other sub-event rows leave them empty.
+	// sub-event's, so the other sub-event rows leave them empty. In a
+	// normalized report their roots are virtual names.
 	Inputs  []string `json:"inputs,omitempty"`
 	Outputs []string `json:"outputs,omitempty"`
 	// Args is the matched Command's argv, which only `shell` Commands carry.
@@ -44,7 +47,9 @@ type Task struct {
 	// higher one is scheduled first among ready tasks.
 	Priority int `json:"priority,omitempty"`
 	// ManifestKey is the matched Command's full llbuild key, `P<N>:` prefix
-	// included; Dependency edges reference Key, not this.
+	// included; Dependency edges reference Key, not this. In a normalized
+	// report its roots are virtual names, so it may no longer name its
+	// build.db rule.
 	ManifestKey string `json:"manifestKey,omitempty"`
 
 	// ExecutionReason is the build.db bucket; empty when no build.db was read or the task has no
@@ -74,6 +79,8 @@ type Task struct {
 	// walk reaches only a cycle of such Commands, the nearest) is named by its manifest key.
 	ChangeCauseKeys          []string `json:"changeCauseKeys,omitempty"`
 	ChangeCauseKeysTruncated bool     `json:"changeCauseKeysTruncated,omitempty"`
+	// allCauseKeys is the sorted list ChangeCauseKeys is cut from, to cut again once keys are renamed.
+	allCauseKeys []string
 
 	// ValueChanged marks a rule that ran this build and changed its value, a successful Command's
 	// outputs' stats: its computed_at is the build's iteration. A rule new this build has it, as its
@@ -125,6 +132,13 @@ type Report struct {
 	// keys of the roots no task represents that a task's walk named, even past its ChangeCauseKeys
 	// cut, sorted.
 	RootCauseKeys []string `json:"rootCauseKeys,omitempty"`
+
+	// InputFiles are the files the plan read, sorted by path.
+	InputFiles []InputFile `json:"inputFiles,omitempty"`
+	// InputFilesTruncated marks InputFiles cut at their cap.
+	InputFilesTruncated bool `json:"inputFilesTruncated,omitempty"`
+	// InputFileHashesIncomplete marks InputFiles whose hashing ran out of its budget.
+	InputFileHashesIncomplete bool `json:"inputFileHashesIncomplete,omitempty"`
 
 	// taskKeys maps a joined Command's manifest key to the Task.Key that represents it.
 	taskKeys map[string]string

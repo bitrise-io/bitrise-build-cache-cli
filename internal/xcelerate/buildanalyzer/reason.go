@@ -71,7 +71,7 @@ func Classify(ctx context.Context, report *Report, snap builddb.Snapshot) error 
 		task := &tasks[i]
 		task.ExecutionReason, task.Iteration, task.Signature = "", 0, ""
 		task.UpstreamChangedCount, task.RootCause, task.ValueChanged = 0, false, false
-		task.ChangeCauseKeys, task.ChangeCauseKeysTruncated = nil, false
+		task.ChangeCauseKeys, task.ChangeCauseKeysTruncated, task.allCauseKeys = nil, false, nil
 		clearPriorDiff(task)
 
 		if task.ManifestKey == "" {
@@ -108,7 +108,8 @@ func Classify(ctx context.Context, report *Report, snap builddb.Snapshot) error 
 		case task.ExecutionReason == ReasonRanThisBuild || task.ExecutionReason == ReasonRanUnlogged:
 			a := causes.attribute(builddb.CommandKey(task.ManifestKey))
 			task.UpstreamChangedCount, task.RootCause = a.upstream, a.upstream == 0
-			task.ChangeCauseKeys, task.ChangeCauseKeysTruncated = a.causes, a.truncated
+			task.allCauseKeys = a.causes
+			task.ChangeCauseKeys, task.ChangeCauseKeysTruncated = limitKeys(a.causes)
 		}
 	}
 

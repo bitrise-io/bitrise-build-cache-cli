@@ -174,6 +174,23 @@ const (
 	// XcodeBuildManifestFileName is the llbuild manifest in each `<hash>.xcbuilddata` dir.
 	XcodeBuildManifestFileName = "manifest.json"
 
+	// XcodeBuildRequestFileName is the build request beside XcodeBuildManifestFileName.
+	XcodeBuildRequestFileName = "build-request.json"
+
+	// XcodeProjectSuffix and XcodeWorkspaceSuffix end a build request's containerPath; any other
+	// container is a Swift package dir.
+	XcodeProjectSuffix   = ".xcodeproj"
+	XcodeWorkspaceSuffix = ".xcworkspace"
+
+	// swiftPackageResolvedFileName pins the versions of a Swift package graph's packages.
+	swiftPackageResolvedFileName = "Package.resolved"
+
+	// xcodeProjectWorkspaceDirName is the workspace each .xcodeproj embeds.
+	xcodeProjectWorkspaceDirName = "project.xcworkspace"
+
+	// xcodeWorkspaceSwiftPMRelative is the workspace-relative dir holding its Package.resolved.
+	xcodeWorkspaceSwiftPMRelative = "xcshareddata/swiftpm"
+
 	// XcodeBuildDBFileName is llbuild's database, shared by every build request, directly under XcodeBuildDataDir.
 	XcodeBuildDBFileName = "build.db"
 
@@ -508,6 +525,19 @@ func IsXcodeBuildDataHash(s string) bool {
 	}
 
 	return true
+}
+
+// SwiftPackageResolvedFile returns the Package.resolved that pins a build request container's Swift
+// packages.
+func SwiftPackageResolvedFile(container string) string {
+	switch filepath.Ext(container) {
+	case XcodeProjectSuffix:
+		return filepath.Join(container, xcodeProjectWorkspaceDirName, xcodeWorkspaceSwiftPMRelative, swiftPackageResolvedFileName)
+	case XcodeWorkspaceSuffix:
+		return filepath.Join(container, xcodeWorkspaceSwiftPMRelative, swiftPackageResolvedFileName)
+	default:
+		return filepath.Join(container, swiftPackageResolvedFileName)
+	}
 }
 
 // XcodeSelectLinkCASPluginPath returns the CAS plugin dylib rooted at the
