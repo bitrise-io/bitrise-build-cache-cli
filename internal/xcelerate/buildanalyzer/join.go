@@ -1,6 +1,7 @@
 package buildanalyzer
 
 import (
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -301,7 +302,8 @@ type commandEntry struct {
 }
 
 // deriveDependencies emits one edge per file a Command outputs and another
-// inputs, naming each Command by its Task.Key in taskKeys.
+// inputs, naming each Command by its Task.Key in taskKeys. A directory-tree
+// input `p/` reads `p` and every output under `p/`.
 func deriveDependencies(entries []commandEntry, taskKeys map[string]string) []Dependency {
 	producers := make(map[string][]string, len(entries))
 	for _, e := range entries {
@@ -310,20 +312,41 @@ func deriveDependencies(entries []commandEntry, taskKeys map[string]string) []De
 		}
 	}
 
+	outputs := slices.Sorted(maps.Keys(producers))
 	seen := make(map[Dependency]struct{}, len(entries))
 	deps := make([]Dependency, 0, len(entries))
+
+	link := func(out, to string) {
+		for _, from := range producers[out] {
+			dep := Dependency{From: from, To: to}
+			if _, dup := seen[dep]; dup || from == to {
+				continue
+			}
+			seen[dep] = struct{}{}
+
+			deps = append(deps, dep)
+		}
+	}
 
 	for _, e := range entries {
 		to := taskKeys[e.manifestKey]
 		for _, in := range e.cmd.Inputs {
-			for _, from := range producers[in] {
-				dep := Dependency{From: from, To: to}
-				if _, dup := seen[dep]; dup || from == to {
-					continue
-				}
-				seen[dep] = struct{}{}
+			link(in, to)
 
-				deps = append(deps, dep)
+			dir, isTree := strings.CutSuffix(in, "/")
+			if !isTree || dir == "" {
+				continue
+			}
+
+			link(dir, to)
+
+			start, _ := slices.BinarySearch(outputs, in)
+			for _, out := range outputs[start:] {
+				if !strings.HasPrefix(out, in) {
+					break
+				}
+
+				link(out, to)
 			}
 		}
 	}
