@@ -1,0 +1,92 @@
+//go:build unit
+
+package buildanalyzer_test
+
+import (
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcactivitylog/slf/slftest"
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/buildanalyzer"
+)
+
+func TestReadReport_Synthesized(t *testing.T) {
+	const (
+		base = 812533954.0
+		hash = "aa9ccd877f32332a658e475ae8d30b1c"
+	)
+	start := time.Unix(978307200+812533954, 0).UTC()
+
+	path := slftest.WriteLog(t, "build.xcactivitylog", slftest.BuildLog(t, "Build CasProbe", base, base+10, []slftest.Section{
+		slftest.CreateBuildDescription(hash, base),
+		{
+			Title:     "Compile Foo.swift",
+			Signature: "SwiftCompile normal arm64 Foo.swift (in target 'CasProbe' from project 'CasProbe')",
+			Started:   base + 1,
+			Stopped:   base + 2.5,
+		},
+		{
+			Title:     "Link Foo",
+			Signature: "Ld /Foo.app/Foo normal arm64 (in target 'Foo' from project 'Foo')",
+			Started:   base + 3,
+			Stopped:   base + 4,
+		},
+	}))
+
+	report, err := buildanalyzer.ReadReport(path)
+	require.NoError(t, err)
+
+	assert.Equal(t, buildanalyzer.Report{
+		Build: buildanalyzer.BuildMeta{
+			Title:                "Build CasProbe",
+			StartedAt:            start,
+			FinishedAt:           start.Add(10 * time.Second),
+			Duration:             10 * time.Second,
+			BuildDescriptionHash: hash,
+		},
+		Tasks: []buildanalyzer.Task{
+			{Key: "CreateBuildDescription", Tool: "CreateBuildDescription", StartedAt: start, Ran: true},
+			{
+				Key:       "SwiftCompile normal arm64 Foo.swift (in target 'CasProbe' from project 'CasProbe')",
+				Target:    "CasProbe",
+				Tool:      "SwiftCompile",
+				StartedAt: start.Add(time.Second),
+				Duration:  1500 * time.Millisecond,
+				Ran:       true,
+			},
+			{
+				Key:       "Ld /Foo.app/Foo normal arm64 (in target 'Foo' from project 'Foo')",
+				Target:    "Foo",
+				Tool:      "Ld",
+				StartedAt: start.Add(3 * time.Second),
+				Duration:  time.Second,
+				Ran:       true,
+			},
+		},
+	}, report)
+}
+
+// TestReadReport_RealSample reads the xcactivitylog package's CasProbe fixture
+// (logFormatVersion 13), shared to avoid committing a second real log.
+func TestReadReport_RealSample(t *testing.T) {
+	path := filepath.Join("..", "..", "xcactivitylog", "testdata", "sample.xcactivitylog")
+	require.FileExists(t, path)
+
+	report, err := buildanalyzer.ReadReport(path)
+	require.NoError(t, err)
+
+	assert.Equal(t, "Build CasProbe", report.Build.Title)
+	assert.Equal(t, "edd98fcade2eb33aa542593a7cd8b696", report.Build.BuildDescriptionHash)
+	require.Len(t, report.Tasks, 340)
+	assert.Equal(t, "SwiftDriver CasProbe normal arm64 com.apple.xcode.tools.swift.compiler (in target 'CasProbe' from project 'CasProbe')", report.Tasks[314].Key)
+	assert.Equal(t, "CasProbe", report.Tasks[314].Target)
+	assert.Equal(t, "SwiftDriver", report.Tasks[314].Tool)
+
+	for _, task := range report.Tasks {
+		assert.True(t, task.Ran, task.Key)
+	}
+}

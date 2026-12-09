@@ -396,11 +396,15 @@ of executed tasks, already better than `xcodebuild -verbose` greps).
     from the store given the log's finish-time; `ReadSnapshotPair(...)`
     opens both and populates `Snapshot.PriorRules` so Classify runs the
     signature-diff + new-task promotion path.
-  - `slf.go` — tokenizer for the activity log's SLF encoding.
-  - `activity.go` — SLF walker that surfaces one Task per
-    `IDEActivityLogCommandInvocationSection`, plus v1's `JoinManifest`
-    that annotates Tasks with Planned/Tool/Inputs/Outputs and emits
-    `Dependency` edges from the manifest's input/output file-path join.
+  - `activitylog/` — SLF walker: `activitylog.Read` returns the log's
+    primary build section and one `Command` per
+    `IDEActivityLogCommandInvocationSection`; `activitylog.MostRecent`
+    finds a DerivedData's newest log. The tokenizer for the SLF encoding
+    is `internal/xcactivitylog/slf`.
+  - `report.go` — `ReadReport` turns those Commands into Tasks, target and
+    tool read off the signature; v1's `JoinManifest` annotates them with
+    Planned/Tool/Inputs/Outputs and emits `Dependency` edges from the
+    manifest's input/output file-path join.
   - `dot.go` — pure stdlib Graphviz `.dot` renderer (v1); nodes
     color-coded green/grey, with v2's `penwidth` bump for
     `ran-this-build` borders.

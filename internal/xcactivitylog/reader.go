@@ -1,5 +1,6 @@
 // Package xcactivitylog extracts the compile-cache hit rate from Xcode's
-// gzip-compressed `.xcactivitylog` files.
+// gzip-compressed `.xcactivitylog` files; the build analyzer walks their
+// sections in internal/xcelerate/buildanalyzer/activitylog.
 //
 // Uses ReadAll + regex rather than a line scanner because SLF payloads carry
 // multi-MB rows (file lists, signatures) that trip bufio.Scanner even with a

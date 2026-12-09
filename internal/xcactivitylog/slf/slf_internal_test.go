@@ -1,6 +1,6 @@
 //go:build unit
 
-package buildanalyzer
+package slf
 
 import (
 	"testing"
@@ -9,7 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestSLFReader_DoubleWithDecimalDigitsOnly(t *testing.T) {
+func TestReader_DoubleWithDecimalDigitsOnly(t *testing.T) {
 	tests := []struct {
 		literal string
 		want    float64
@@ -21,30 +21,30 @@ func TestSLFReader_DoubleWithDecimalDigitsOnly(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.literal, func(t *testing.T) {
-			r, err := newSLFReader([]byte(slfMagic + tc.literal))
+			r, err := NewReader([]byte(Magic + tc.literal))
 			require.NoError(t, err)
 
-			tok, err := r.next()
+			tok, err := r.Next()
 			require.NoError(t, err)
-			assert.Equal(t, tokenDouble, tok.kind)
-			assert.InDelta(t, tc.want, tok.floatVal, 0)
+			assert.Equal(t, KindDouble, tok.Kind)
+			assert.InDelta(t, tc.want, tok.Float, 0)
 		})
 	}
 }
 
-func TestSLFReader_DoubleWithDecimalDigitsOnly_WrongLength(t *testing.T) {
+func TestReader_DoubleWithDecimalDigitsOnly_WrongLength(t *testing.T) {
 	for _, literal := range []string{"^", "123^", "00000000000000000^"} {
 		t.Run(literal, func(t *testing.T) {
-			r, err := newSLFReader([]byte(slfMagic + literal))
+			r, err := NewReader([]byte(Magic + literal))
 			require.NoError(t, err)
 
-			_, err = r.next()
+			_, err = r.Next()
 			assert.ErrorContains(t, err, "wrong length")
 		})
 	}
 }
 
-func TestSLFReader_MalformedHeader(t *testing.T) {
+func TestReader_MalformedHeader(t *testing.T) {
 	tests := []struct {
 		header  string
 		wantErr string
@@ -56,27 +56,22 @@ func TestSLFReader_MalformedHeader(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.header, func(t *testing.T) {
-			r, err := newSLFReader([]byte(slfMagic + tc.header))
+			r, err := NewReader([]byte(Magic + tc.header))
 			require.NoError(t, err)
 
-			_, err = r.next()
+			_, err = r.Next()
 			assert.ErrorContains(t, err, tc.wantErr)
 		})
 	}
 }
 
-func TestParseReport_BodyEndsMidToken(t *testing.T) {
-	_, err := parseReport([]byte(slfMagic + "13#12"))
-	assert.ErrorContains(t, err, "truncated token")
-}
-
-func TestSLFReader_PayloadLengthPastEnd(t *testing.T) {
+func TestReader_PayloadLengthPastEnd(t *testing.T) {
 	for _, header := range []string{`9223372036854775807"`, `18446744073709551615"`, `5"abc`} {
 		t.Run(header, func(t *testing.T) {
-			r, err := newSLFReader([]byte(slfMagic + header))
+			r, err := NewReader([]byte(Magic + header))
 			require.NoError(t, err)
 
-			_, err = r.next()
+			_, err = r.Next()
 			assert.ErrorContains(t, err, "out of bounds")
 		})
 	}

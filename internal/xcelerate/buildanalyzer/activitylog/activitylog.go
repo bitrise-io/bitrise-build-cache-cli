@@ -1,4 +1,5 @@
-package buildanalyzer
+// Package activitylog reads the build and command sections of a gzipped .xcactivitylog; internal/xcactivitylog reads the same file for the hit rate only.
+package activitylog
 
 import (
 	"cmp"
@@ -9,43 +10,68 @@ import (
 	"math"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/paths"
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcactivitylog/slf"
 )
 
-// ReadReport decompresses a .xcactivitylog and returns a Report with one
-// Task per IDEActivityLogCommandInvocationSection found in the log.
-func ReadReport(path string) (Report, error) {
+// Log is what an .xcactivitylog records: its primary build and the commands it ran, in log order.
+type Log struct {
+	Build    Build
+	Commands []Command
+}
+
+// Build is the log's longest build section.
+type Build struct {
+	Title      string
+	StartedAt  time.Time
+	FinishedAt time.Time
+	Duration   time.Duration
+	// DescriptionHash names the `XCBuildData/<hash>.xcbuilddata` the build ran with.
+	DescriptionHash string
+}
+
+// Command is a single IDEActivityLogCommandInvocationSection.
+type Command struct {
+	// Signature is the section signature, e.g.
+	// `Ld /path/Foo.app/Foo normal (in target 'Foo' from project 'Foo')`.
+	Signature string
+	StartedAt time.Time
+	Duration  time.Duration
+}
+
+// Read decompresses a .xcactivitylog and returns its primary build and one
+// Command per IDEActivityLogCommandInvocationSection found in the log.
+func Read(path string) (Log, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return Report{}, fmt.Errorf("open xcactivitylog: %w", err)
+		return Log{}, fmt.Errorf("open xcactivitylog: %w", err)
 	}
 	defer f.Close()
 
 	gz, err := gzip.NewReader(f)
 	if err != nil {
-		return Report{}, fmt.Errorf("gzip reader: %w", err)
+		return Log{}, fmt.Errorf("gzip reader: %w", err)
 	}
 	defer gz.Close()
 
 	// SLF payloads carry multi-MB rows; ReadAll matches internal/xcactivitylog.
 	body, err := io.ReadAll(gz)
 	if err != nil {
-		return Report{}, fmt.Errorf("read xcactivitylog body: %w", err)
+		return Log{}, fmt.Errorf("read xcactivitylog body: %w", err)
 	}
 
-	return parseReport(body)
+	return parse(body)
 }
 
-// MostRecentActivityLog walks DerivedData/Logs/Build/*.xcactivitylog under
+// MostRecent walks DerivedData/Logs/Build/*.xcactivitylog under
 // derivedData and returns the newest by mtime, the first by name on a tie.
 // Empty string + no error when the directory holds no such file (callers
 // decide whether that's fatal).
-func MostRecentActivityLog(derivedData string) (string, error) {
+func MostRecent(derivedData string) (string, error) {
 	dir := paths.XcodeBuildLogsDir(derivedData)
 
 	// ReadDir sorts by name, so keeping only a strictly newer entry breaks ties by name.
@@ -79,10 +105,10 @@ func MostRecentActivityLog(derivedData string) (string, error) {
 
 // Private — SLF parse
 
-// commandInvocationClass is the one section class whose instances become Tasks.
+// commandInvocationClass is the one section class whose instances become Commands.
 const commandInvocationClass = "IDEActivityLogCommandInvocationSection"
 
-// Non-command section classes are BuildMeta candidates; xcodebuild writes
+// Non-command section classes are Build candidates; xcodebuild writes
 // its top-level section as an IDECommandLineBuildLog.
 const (
 	buildSectionClass        = "IDEActivityLogSection"
@@ -95,54 +121,54 @@ const (
 // xcbuildSignature names the build description the build ran with.
 const createBuildDescriptionDetail = "CreateBuildDescription"
 
-// parseReport walks the SLF token stream once. Section fields vary in count
+// parse walks the SLF token stream once. Section fields vary in count
 // (attachments and nested messages are variable-length lists), so instead of
 // consuming a fixed window per class, the walker buffers tokens between
 // consecutive section openers (classRefs to a section class).
 // Attachments and diagnostics are classRef to OTHER classes; those are not
 // section boundaries and get swallowed into the current buffer.
-func parseReport(body []byte) (Report, error) {
-	rd, err := newSLFReader(body)
+func parse(body []byte) (Log, error) {
+	rd, err := slf.NewReader(body)
 	if err != nil {
-		return Report{}, err
+		return Log{}, fmt.Errorf("decode xcactivitylog: %w", err)
 	}
 
 	st := &parseState{pool: []string{""}}
 
-	for !rd.atEOF() {
-		tok, err := rd.next()
+	for !rd.AtEOF() {
+		tok, err := rd.Next()
 		if err != nil {
-			return Report{}, err
+			return Log{}, fmt.Errorf("decode xcactivitylog: %w", err)
 		}
 
 		st.consume(tok)
 	}
 	st.flush()
 
-	build := pickPrimaryBuild(st.metas)
-	build.BuildDescriptionHash = st.buildDescriptionFor(build)
+	build := pickPrimaryBuild(st.builds)
+	build.DescriptionHash = st.buildDescriptionFor(build)
 
-	return Report{Build: build, Tasks: st.tasks}, nil
+	return Log{Build: build, Commands: st.commands}, nil
 }
 
 // pickPrimaryBuild returns the longest build section, nested ones included
 // (the walker is flat); ties keep the first.
-func pickPrimaryBuild(metas []BuildMeta) BuildMeta {
-	if len(metas) == 0 {
-		return BuildMeta{}
+func pickPrimaryBuild(builds []Build) Build {
+	if len(builds) == 0 {
+		return Build{}
 	}
 
-	return slices.MaxFunc(metas, func(a, b BuildMeta) int { return cmp.Compare(a.Duration, b.Duration) })
+	return slices.MaxFunc(builds, func(a, b Build) int { return cmp.Compare(a.Duration, b.Duration) })
 }
 
 // parseState is the walker's working set.
 type parseState struct {
 	pool []string
 
-	tasks []Task
-	metas []BuildMeta
+	commands []Command
+	builds   []Build
 
-	fields    []token
+	fields    []slf.Token
 	isCommand bool
 	haveOpen  bool
 
@@ -156,15 +182,15 @@ type buildDescription struct {
 	at   time.Time
 }
 
-func (s *parseState) consume(tok token) {
-	switch tok.kind {
-	case tokenClassName:
-		s.pool = append(s.pool, tok.strVal)
-	case tokenClassRef:
+func (s *parseState) consume(tok slf.Token) {
+	switch tok.Kind {
+	case slf.KindClassName:
+		s.pool = append(s.pool, tok.Str)
+	case slf.KindClassRef:
 		s.consumeClassRef(tok)
-	case tokenInt, tokenString, tokenDouble, tokenNil, tokenListHeader, tokenJSONAttachment:
-		if tok.kind == tokenString {
-			s.noteBuildDescription(tok.strVal)
+	case slf.KindInt, slf.KindString, slf.KindDouble, slf.KindNil, slf.KindListHeader, slf.KindJSONAttachment:
+		if tok.Kind == slf.KindString {
+			s.noteBuildDescription(tok.Str)
 		}
 
 		if s.haveOpen {
@@ -189,8 +215,8 @@ func (s *parseState) noteBuildDescription(str string) {
 
 func (s *parseState) sectionStart() time.Time {
 	for _, tok := range s.fields {
-		if tok.kind == tokenDouble {
-			return absoluteTimeToTime(tok.floatVal)
+		if tok.Kind == slf.KindDouble {
+			return absoluteTimeToTime(tok.Float)
 		}
 	}
 
@@ -198,7 +224,7 @@ func (s *parseState) sectionStart() time.Time {
 }
 
 // buildDescriptionFor is the last plan named inside build's window; package preparation writes its plan before the main build's.
-func (s *parseState) buildDescriptionFor(build BuildMeta) string {
+func (s *parseState) buildDescriptionFor(build Build) string {
 	for _, d := range slices.Backward(s.buildDescriptions) {
 		if !d.at.Before(build.StartedAt) && !d.at.After(build.FinishedAt) {
 			return d.hash
@@ -231,12 +257,23 @@ func decodeBuildDescriptionSignature(str string) string {
 	return string(raw[1:])
 }
 
-func (s *parseState) consumeClassRef(tok token) {
-	idx := int(tok.intVal)
+func isHex(b byte) bool {
+	switch {
+	case b >= '0' && b <= '9':
+		return true
+	case b >= 'a' && b <= 'f':
+		return true
+	default:
+		return false
+	}
+}
+
+func (s *parseState) consumeClassRef(tok slf.Token) {
+	idx := int(tok.Int)
 	switch {
 	case idx <= 0 || idx >= len(s.pool):
 		if s.haveOpen {
-			s.fields = append(s.fields, token{kind: tokenNil})
+			s.fields = append(s.fields, slf.Token{Kind: slf.KindNil})
 		}
 	case isSectionClass(s.pool[idx]):
 		s.flush()
@@ -261,11 +298,11 @@ func (s *parseState) flush() {
 	}
 
 	if s.isCommand {
-		if task, ok := taskFromFields(s.fields); ok {
-			s.tasks = append(s.tasks, task)
+		if cmd, ok := commandFromFields(s.fields); ok {
+			s.commands = append(s.commands, cmd)
 		}
-	} else if m, ok := metaFromFields(s.fields); ok {
-		s.metas = append(s.metas, m)
+	} else if b, ok := buildFromFields(s.fields); ok {
+		s.builds = append(s.builds, b)
 	}
 
 	s.fields = s.fields[:0]
@@ -273,32 +310,29 @@ func (s *parseState) flush() {
 	s.isCommand = false
 }
 
-// taskFromFields lifts a Task from a section's buffered tokens, which may
+// commandFromFields lifts a Command from a section's buffered tokens, which may
 // include tokens of nested attachments and messages.
-func taskFromFields(fields []token) (Task, bool) {
+func commandFromFields(fields []slf.Token) (Command, bool) {
 	h, ok := headerFromFields(fields)
 	if !ok {
-		return Task{}, false
+		return Command{}, false
 	}
 
-	return Task{
-		Key:       h.signature,
-		Target:    extractTarget(h.signature),
-		Tool:      extractTool(h.signature),
+	return Command{
+		Signature: h.signature,
 		StartedAt: absoluteTimeToTime(h.started),
 		Duration:  durationBetween(h.started, h.stopped),
-		Ran:       true,
 	}, true
 }
 
-// metaFromFields lifts a BuildMeta from a build section's buffered tokens.
-func metaFromFields(fields []token) (BuildMeta, bool) {
+// buildFromFields lifts a Build from a build section's buffered tokens.
+func buildFromFields(fields []slf.Token) (Build, bool) {
 	h, ok := headerFromFields(fields)
 	if !ok {
-		return BuildMeta{}, false
+		return Build{}, false
 	}
 
-	return BuildMeta{
+	return Build{
 		Title:      h.title,
 		StartedAt:  absoluteTimeToTime(h.started),
 		FinishedAt: absoluteTimeToTime(h.stopped),
@@ -318,52 +352,24 @@ type sectionHeader struct {
 
 // headerFromFields reads the header by position: sectionType, domainType,
 // title, signature, timeStartedRecording, timeStoppedRecording.
-func headerFromFields(fields []token) (sectionHeader, bool) {
-	if len(fields) < 6 || fields[0].kind != tokenInt || fields[4].kind != tokenDouble || fields[5].kind != tokenDouble {
+func headerFromFields(fields []slf.Token) (sectionHeader, bool) {
+	if len(fields) < 6 || fields[0].Kind != slf.KindInt || fields[4].Kind != slf.KindDouble || fields[5].Kind != slf.KindDouble {
 		return sectionHeader{}, false
 	}
 
-	// A nil string's strVal is empty.
+	// A nil string's Str is empty.
 	for _, tok := range fields[1:4] {
-		if tok.kind != tokenString && tok.kind != tokenNil {
+		if tok.Kind != slf.KindString && tok.Kind != slf.KindNil {
 			return sectionHeader{}, false
 		}
 	}
 
 	return sectionHeader{
-		title:     fields[2].strVal,
-		signature: fields[3].strVal,
-		started:   fields[4].floatVal,
-		stopped:   fields[5].floatVal,
+		title:     fields[2].Str,
+		signature: fields[3].Str,
+		started:   fields[4].Float,
+		stopped:   fields[5].Float,
 	}, true
-}
-
-// targetFromSignatureRegexp pulls the target name out of signatures shaped
-// like `Ld /path/Foo.app/Foo normal (in target 'Foo' from project 'Foo')`.
-//
-//nolint:gochecknoglobals // compiled once, read-only
-var targetFromSignatureRegexp = regexp.MustCompile(`in target '([^']+)'`)
-
-func extractTarget(signature string) string {
-	if m := targetFromSignatureRegexp.FindStringSubmatch(signature); m != nil {
-		return m[1]
-	}
-
-	return ""
-}
-
-// extractTool returns the signature's first word (`Ld`, `SwiftCompile`, …).
-func extractTool(signature string) string {
-	sig := strings.TrimSpace(signature)
-	if sig == "" {
-		return ""
-	}
-
-	if i := strings.IndexAny(sig, " \t"); i > 0 {
-		return sig[:i]
-	}
-
-	return sig
 }
 
 // absoluteTimeToTime converts a CoreFoundation absolute time (seconds since
