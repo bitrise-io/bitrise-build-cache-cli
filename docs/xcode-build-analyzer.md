@@ -615,7 +615,8 @@ Command Values get the byte-level diff only.
   when their descriptions carry no path: the join knows a command's project
   only from a swift driver's intermediates dir, and a manifest key carries
   the target's guid, not its project. A driver's own `SwiftDriver
-  Compilation` row takes its project's driver.
+  Compilation` row prefers its project's driver and otherwise takes the
+  first free one.
 - **Head-of-chain rules excluded from `RootCauseKeys` (S5).** `ClangStatCache`
   (header stat cache, refreshed every build), llbuild's
   `stale-file-removal` and `build-headers-stale-file-removal` fire on every
