@@ -671,6 +671,58 @@ func TestJoinManifest_SwiftSubEventsOfAmbiguousDriversJoinNeither(t *testing.T) 
 	}
 }
 
+func TestJoinManifest_ASwiftSubEventJoinsALoneDriverOrItsProjectsOne(t *testing.T) {
+	const (
+		core          = "SwiftDriver Compilation Core normal arm64 com.apple.xcode.tools.swift.compiler"
+		intermediates = "/dd/Build/Intermediates.noindex/"
+		subEvent      = "SwiftCompile normal arm64 /src/Core.swift"
+	)
+	coreKey := func(guid string) string {
+		return fmt.Sprintf("P0:target-Core-%s-SDKROOT:macosx27.2:SDK_VARIANT:macos:Debug:%s", guid, core)
+	}
+	coreDriver := func(output string) buildplan.Command {
+		return buildplan.Command{Tool: "swift-driver-compilation", Description: core, Outputs: []string{output}}
+	}
+	first, second := coreKey(strings.Repeat("ab", 32)), coreKey(strings.Repeat("cd", 32))
+
+	for name, tc := range map[string]struct {
+		row      string
+		commands map[string]buildplan.Command
+		want     string
+	}{
+		"a lone driver of another known project": {
+			row:      projectLogKey(subEvent, "Core", "B"),
+			commands: map[string]buildplan.Command{first: coreDriver(intermediates + "A.build/Debug/Core.build/Objects-normal/arm64/Core.o")},
+			want:     first,
+		},
+		"its project's driver beside one of unknown project": {
+			row: projectLogKey(subEvent, "Core", "A"),
+			commands: map[string]buildplan.Command{
+				first:  coreDriver("/dd/Core.o"),
+				second: coreDriver(intermediates + "A.build/Debug/Core.build/Objects-normal/arm64/Core.o"),
+			},
+			want: second,
+		},
+		"a project clause that carries its path": {
+			row: subEvent + " (in target 'Core' from project 'B' at path '/src/B/B.xcodeproj')",
+			commands: map[string]buildplan.Command{
+				first:  coreDriver(intermediates + "A.build/Debug/Core.build/Objects-normal/arm64/Core.o"),
+				second: coreDriver(intermediates + "B.build/Debug/Core.build/Objects-normal/arm64/Core.o"),
+			},
+			want: second,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			report := buildanalyzer.Report{Tasks: []buildanalyzer.Task{{Key: tc.row, Ran: true}}}
+
+			buildanalyzer.JoinManifest(&report, buildplan.Manifest{Commands: tc.commands})
+
+			assert.True(t, report.Tasks[0].Planned)
+			assert.Equal(t, tc.want, report.Tasks[0].ManifestKey)
+		})
+	}
+}
+
 func TestJoinManifest_AttachesSwiftSubEventsOfASpacedTargetName(t *testing.T) {
 	const (
 		target = "Notification Service Extension"
@@ -678,7 +730,10 @@ func TestJoinManifest_AttachesSwiftSubEventsOfASpacedTargetName(t *testing.T) {
 	)
 	key := "P0:target-" + target + "-" + nukeGUID + "-:Debug:" + desc
 	report := buildanalyzer.Report{
-		Tasks: []buildanalyzer.Task{{Key: logKey(`SwiftCompile normal arm64 /src/NotificationService.swift`, target), Ran: true}},
+		Tasks: []buildanalyzer.Task{
+			{Key: logKey("SwiftDriver "+target+" normal arm64 com.apple.xcode.tools.swift.compiler", target), Ran: true},
+			{Key: logKey(`SwiftCompile normal arm64 /src/NotificationService.swift`, target), Ran: true},
+		},
 	}
 	manifest := buildplan.Manifest{Commands: map[string]buildplan.Command{
 		key: {Tool: "swift-driver-compilation", Description: desc},
@@ -686,9 +741,11 @@ func TestJoinManifest_AttachesSwiftSubEventsOfASpacedTargetName(t *testing.T) {
 
 	buildanalyzer.JoinManifest(&report, manifest)
 
-	require.Len(t, report.Tasks, 1, "the driver is represented by its sub-event, so no planned-only row")
-	assert.True(t, report.Tasks[0].Planned)
-	assert.Equal(t, key, report.Tasks[0].ManifestKey)
+	require.Len(t, report.Tasks, 2, "the driver is represented by its sub-events, so no planned-only row")
+	for _, task := range report.Tasks {
+		assert.True(t, task.Planned, task.Key)
+		assert.Equal(t, key, task.ManifestKey, task.Key)
+	}
 }
 
 func TestJoinManifest_JoinsTheRowsOfATargetNameWithAnApostrophe(t *testing.T) {
