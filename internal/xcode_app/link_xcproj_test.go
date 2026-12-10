@@ -134,6 +134,16 @@ func TestLinkXcproj_layouts(t *testing.T) {
 			},
 		},
 		{
+			name:    "untouched Xcode 27.2 app template",
+			fixture: "xcode-27.2-app-template.xcproj",
+			check: func(t *testing.T, linked string) {
+				t.Helper()
+				assert.Contains(t, linked, "  \"configurations\": [\n    { \"name\": \"Debug\", \"file\": \".bitrise-build-cache.xcconfig\" },\n    { \"name\": \"Release\", \"file\": \".bitrise-build-cache.xcconfig\" },\n  ],\n")
+				assert.Contains(t, linked, "  \"files\": [\n    { \"path\": \".bitrise-build-cache.xcconfig\" },\n    { \"kind\": \"folder\", \"path\": \"MyApp\", \"target-membership\": [ \"MyApp\" ] },\n")
+				assert.Contains(t, linked, "      \"product-type\": \"application\",\n      \"specialized-configurations\": [\n        { \"name\": \"Debug\", \"file\": \".bitrise-build-cache.xcconfig\" },\n        { \"name\": \"Release\", \"file\": \".bitrise-build-cache.xcconfig\" },\n      ],\n      \"build-phases\": [\n")
+			},
+		},
+		{
 			name:    "aggregate and external build system targets",
 			fixture: "target-kinds.xcproj",
 			check: func(t *testing.T, linked string) {
