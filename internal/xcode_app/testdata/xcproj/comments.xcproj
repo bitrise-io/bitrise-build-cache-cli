@@ -1,0 +1,31 @@
+{
+	// Hand-maintained: comments, tabs and no trailing commas.
+	"default-configuration": "Release",
+	"configurations": [
+		/* the usual pair */
+		"Debug",
+		"Release" // shipped
+	],
+	"localizations": {
+		"development": "en"
+	},
+	"files": [
+		// top-level files
+		{ "path": "Sources" }
+	],
+	"targets": [
+		{
+			"name": "Tool",
+			"id": "FFFF00000000000000000001",
+			"product-type": "tool",
+			// phases follow
+			"build-phases": [
+				"compile-sources"
+			]
+		},
+		{
+			"name": "Empty",
+			"id": "FFFF00000000000000000002" /* no phases */
+		}
+	]
+}

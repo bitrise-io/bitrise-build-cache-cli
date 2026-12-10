@@ -93,13 +93,14 @@ calls `swiftc` directly via the `SwiftBuild` service.
 
 `activate xcode` writes an override xcconfig at `~/.bitrise-xcelerate/xcode-app.xcconfig`
 and installs the Bitrise toolchain as a side effect. `xcode link <project>` wires the
-xcconfig into the project's `baseConfigurationReference`. Once the toolchain is also
+xcconfig into every build configuration of the project (`baseConfigurationReference` in
+`project.pbxproj`, the configuration's `file` in `project.xcproj`). Once the toolchain is also
 selected in Xcode.app, ⌘B / ▶ routes through the xcelerate-proxy for remote CAS the
 same way the CLI wrapper does. macOS only.
 
 ```bash
 bitrise-build-cache activate xcode                  # writes override xcconfig, installs toolchain
-bitrise-build-cache xcode link <path-to-project>    # wires it into pbxproj
+bitrise-build-cache xcode link <path-to-project>    # wires it into the project file
 ```
 
 Then pick **Xcode → Toolchains → Bitrise Build Cache** in Xcode.app (one-time). The
@@ -109,6 +110,12 @@ Then pick **Xcode → Toolchains → Bitrise Build Cache** in Xcode.app (one-tim
 Accepts a `.xcodeproj` or `.xcworkspace`. For a workspace, every referenced
 `.xcodeproj` is processed; `Package.swift` references and nested project-of-project
 references are skipped. Idempotent — re-run after a path change picks up cleanly.
+
+Both project file formats are handled: `project.pbxproj`, and the JSON `project.xcproj`
+Xcode 27.2 writes in its place. A bundle holding both is rejected before anything is
+written. In `project.xcproj`, `link` also adds a top-level `files` entry for the sibling,
+and fails if a referenced xcconfig sits under `<PRODUCTS>/`, `<SDK>/`, `<DEVELOPER>/` or a
+build-setting base, or if an unrelated top-level entry already uses the sibling's name.
 
 If Xcode.app has the project loaded already, quit and relaunch — the include is
 not re-read for an already-loaded project.
@@ -140,7 +147,7 @@ and `internal/xcode_app/toolchain.go` if they ever change.
 
 ### SPM targets
 
-The sibling xcconfig + `baseConfigurationReference` alone do not reach Swift
+The sibling xcconfig wiring alone does not reach Swift
 Package Manager package targets — those build settings resolve in a scope that
 does not pick up a project-level xcconfig include. The toolchain bundle's
 `OverrideBuildSettings` carries the CAS keys instead.
@@ -192,10 +199,15 @@ bitrise-build-cache deactivate xcode                 # removes override xcconfig
 Switch **Xcode → Toolchains** back to the default Xcode toolchain as well.
 
 `unlink` strips the marker block from every xcconfig `link` touched and removes a
-sibling file whose only remaining content was the marker. `baseConfigurationReference`
-entries pointing to the sibling xcconfig are removed; pre-existing ones pointing to
-non-sibling xcconfigs are left in place — pbxproj offers no way to tell "user had it"
-from "we set it".
+sibling file whose only remaining content was the marker. Project references to the
+sibling xcconfig are removed — in `project.xcproj` also its `files` entries, nested ones
+included, even one that predates `link`. References to the project's own xcconfigs are
+left in place and listed in a warning. In `project.xcproj`, a build configuration's reference
+that `unlink` cannot resolve is left in place with a warning of its own; if `link` wired it,
+remove the include block from that xcconfig by hand.
+A `project.xcproj` that Xcode wrote comes back byte for byte, as long as Xcode did not
+re-save it between `link` and `unlink`; hand-written shapes (for example a bare
+configuration name in a target's list) are restored by meaning, not byte for byte.
 
 ### Troubleshooting
 

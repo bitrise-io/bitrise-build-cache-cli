@@ -1,0 +1,45 @@
+{
+  "default-configuration": "Release",
+  "configurations": [
+    { "id": "AAAA00000000000000000001", "name": "Debug" },
+    { "name": "Release", "file": { "anchor": "Config", "relative-path": "Release.xcconfig" } },
+  ],
+  "localizations": {
+    "development": "en",
+  },
+  "files": [
+    { "kind": "folder", "path": "Config", "target-membership": [ "App" ] },
+    {
+      "kind": "group",
+      "name": "Shared Settings",
+      "path": "Shared",
+      "children": [
+        { "path": "Base.xcconfig", "id": "BBBB00000000000000000001" },
+        { "path": "Nested/Lib.xcconfig" },
+      ],
+    },
+  ],
+  "targets": [
+    {
+      "name": "App",
+      "id": "CCCC00000000000000000001",
+      "product-type": "application",
+      "specialized-configurations": [
+        { "name": "Debug", "file": "id:BBBB00000000000000000001" },
+        { "id": "DDDD00000000000000000001", "name": "Release" },
+      ],
+      "build-phases": [
+        "compile-sources",
+      ],
+    }, {
+      "name": "Lib",
+      "id": "CCCC00000000000000000002",
+      "product-type": "framework",
+      "specialized-configurations": [
+        { "name": "Debug", "file": [ "Shared Settings", "Lib.xcconfig" ] },
+        { "name": "Release", "file": "Config/Targets/Lib.xcconfig" },
+        { "name": "Profile", "file": "Missing.xcconfig" },
+      ],
+    },
+  ],
+}

@@ -46,8 +46,14 @@ const (
 	AppleCASPluginRelative = "usr/lib/libToolchainCASPlugin.dylib"
 
 	// XcodeAppSiblingXCConfigFileName is the xcconfig `xcode link` writes next to a
-	// .xcodeproj when a build configuration has no baseConfigurationReference.
+	// .xcodeproj when a build configuration has no xcconfig of its own.
 	XcodeAppSiblingXCConfigFileName = ".bitrise-build-cache.xcconfig"
+
+	// XcodeProjectPbxprojFileName is the OpenStep-plist project file inside a .xcodeproj.
+	XcodeProjectPbxprojFileName = "project.pbxproj"
+
+	// XcodeProjectXcprojFileName is the JSON project file Xcode 27.2+ writes in place of project.pbxproj.
+	XcodeProjectXcprojFileName = "project.xcproj"
 
 	// BitriseBuildCacheDirRelative is the repo-local config dir committed alongside the source
 	// tree, holding files such as the persisted xcode-{build,test}.json invocation specs.

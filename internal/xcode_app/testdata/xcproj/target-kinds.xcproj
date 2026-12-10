@@ -1,0 +1,26 @@
+{
+  "default-configuration": "Release",
+  "configurations": [
+    "Debug",
+    "Release",
+  ],
+  "localizations": {
+    "development": "en",
+  },
+  "files": [
+    { "path": "Makefile" },
+  ],
+  "targets": [
+    {
+      "name": "Bundle",
+      "id": "EEEE00000000000000000001",
+      "kind": "aggregate",
+    }, {
+      "name": "Make",
+      "id": "EEEE00000000000000000002",
+      "kind": "external-build-system",
+      "build-tool-path": "/usr/bin/make",
+      "build-tool-arguments": "$(ACTION)",
+    },
+  ],
+}
