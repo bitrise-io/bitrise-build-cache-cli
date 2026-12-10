@@ -15,7 +15,8 @@ import (
 
 // Runner runs a binary with arguments and returns stdout, stderr, exit code, and err.
 // ExitCode is -1 when the command never started; for non-zero exits err is nil and
-// ExitCode carries the value so callers can branch on supervisor-specific codes.
+// ExitCode carries the value, 128+N for a command killed by signal N, so callers
+// can branch on supervisor-specific codes.
 // Callers that want "any non-zero is a failure" should use RunCheck instead.
 type Runner interface {
 	Run(ctx context.Context, bin string, args ...string) (stdout string, stderr string, exitCode int, err error)
@@ -63,7 +64,7 @@ func (r ExecRunner) Run(ctx context.Context, bin string, args ...string) (string
 	if err := cmd.Run(); err != nil {
 		var exitErr *osexec.ExitError
 		if errors.As(err, &exitErr) {
-			return stdout.String(), stderr.String(), exitErr.ExitCode(), nil
+			return stdout.String(), stderr.String(), ShellExitCode(exitErr.ProcessState), nil
 		}
 
 		return stdout.String(), stderr.String(), -1, fmt.Errorf("run %s: %w", bin, err)
