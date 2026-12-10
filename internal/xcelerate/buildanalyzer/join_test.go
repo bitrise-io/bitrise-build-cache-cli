@@ -564,6 +564,33 @@ func TestJoinManifest_SwiftSubEventsJoinTheirProjectsDriver(t *testing.T) {
 	assert.Equal(t, keyB, report.Tasks[1].ManifestKey)
 }
 
+func TestJoinManifest_DriverRowsOfSameNamedTargetsJoinTheirProjectsDriver(t *testing.T) {
+	const desc = "SwiftDriver Compilation Core normal arm64 com.apple.xcode.tools.swift.compiler"
+	driverKey := func(guid string) string {
+		return fmt.Sprintf("P0:target-Core-%s-SDKROOT:macosx27.2:SDK_VARIANT:macos:Debug:%s", guid, desc)
+	}
+	// B's driver sorts first by key, A's row comes first in the log.
+	keyA, keyB := driverKey(strings.Repeat("cd", 32)), driverKey(strings.Repeat("ab", 32))
+	driverRow := func(project string) string {
+		return projectLogKey(`SwiftDriver\ Compilation Core normal arm64 com.apple.xcode.tools.swift.compiler`, "Core", project)
+	}
+	report := buildanalyzer.Report{
+		Tasks: []buildanalyzer.Task{{Key: driverRow("A"), Ran: true}, {Key: driverRow("B"), Ran: true}},
+	}
+	manifest := buildplan.Manifest{Commands: map[string]buildplan.Command{
+		keyA: {Tool: "swift-driver-compilation", Description: desc, Outputs: []string{"/dd/Build/Intermediates.noindex/A.build/Debug/Core.build/Objects-normal/arm64/Core.o"}},
+		keyB: {Tool: "swift-driver-compilation", Description: desc, Outputs: []string{"/dd/Build/Intermediates.noindex/B.build/Debug/Core.build/Objects-normal/arm64/Core.o"}},
+	}}
+
+	buildanalyzer.JoinManifest(&report, manifest)
+
+	require.Len(t, report.Tasks, 2, "each driver is represented by its own row")
+	assert.Equal(t, keyA, report.Tasks[0].ManifestKey)
+	assert.Equal(t, []string{"/dd/Build/Intermediates.noindex/A.build/Debug/Core.build/Objects-normal/arm64/Core.o"}, report.Tasks[0].Outputs)
+	assert.Equal(t, keyB, report.Tasks[1].ManifestKey)
+	assert.Equal(t, []string{"/dd/Build/Intermediates.noindex/B.build/Debug/Core.build/Objects-normal/arm64/Core.o"}, report.Tasks[1].Outputs)
+}
+
 func TestJoinManifest_SwiftSubEventsOfAmbiguousDriversJoinNeither(t *testing.T) {
 	const (
 		shared        = "SwiftDriver Compilation Shared normal arm64 com.apple.xcode.tools.swift.compiler"
