@@ -105,7 +105,8 @@ type Report struct {
 	Tasks        []Task       `json:"tasks"`
 	Dependencies []Dependency `json:"dependencies,omitempty"`
 	// RootCauseKeys are the Task.Keys that represent the RootCause tasks' Commands, and the manifest
-	// keys of the roots no task represents that ChangeCauseKeys name, sorted.
+	// keys of the roots no task represents that a task's walk named, even past its ChangeCauseKeys
+	// cut, sorted.
 	RootCauseKeys []string `json:"rootCauseKeys,omitempty"`
 
 	// taskKeys maps a joined Command's manifest key to the Task.Key that represents it.

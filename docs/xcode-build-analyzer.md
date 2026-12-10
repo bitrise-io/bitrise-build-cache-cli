@@ -713,8 +713,9 @@ changed this build (`computed_at` == `info.iteration`), of any rule kind
   output, or a task that runs every build.
 - `Report.RootCauseKeys`: the Task.Keys that represent the root causes'
   Commands, sorted, each once; a swift driver's sub-events share their
-  driver's. A root no task represents is listed by the manifest key a
-  task's `changeCauseKeys` names it by.
+  driver's. A root no task represents is listed by its manifest key once
+  a task's walk names it, even past the cut at 10 that leaves it out of
+  that task's `changeCauseKeys`.
 
 None of these is set on a build.db's first build (`info.iteration` 1): on
 a clean build the causes would only be the graph.
