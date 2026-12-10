@@ -26,13 +26,15 @@ func JoinManifest(report *Report, manifest buildplan.Manifest) {
 	// Swift sub-event rows have no command of their own and attach to their target's driver.
 	swiftDrivers := make(swiftDriverIndex)
 
-	for _, entry := range entries {
-		desc := normalizeMatchKey(entry.cmd.Description)
-		byDescription[desc] = append(byDescription[desc], entry)
-
+	for i := range entries {
+		entry := &entries[i]
 		if driver, ok := parseSwiftDriver(entry.cmd); ok {
-			swiftDrivers.add(driver, entry)
+			entry.project = driver.project
+			swiftDrivers.add(driver, *entry)
 		}
+
+		desc := normalizeMatchKey(entry.cmd.Description)
+		byDescription[desc] = append(byDescription[desc], *entry)
 	}
 
 	// rows maps a manifest key to the index of the row that represents its Command.
@@ -48,7 +50,7 @@ func JoinManifest(report *Report, manifest buildplan.Manifest) {
 
 			task := &report.Tasks[i]
 
-			hit, ok := pickCommand(byDescription[normalizeMatchKey(stripInTargetSuffix(task.Key))], extractTarget(task.Key), match, rows)
+			hit, ok := pickCommand(byDescription[normalizeMatchKey(stripInTargetSuffix(task.Key))], extractTarget(task.Key), extractProject(task.Key), match, rows)
 			if !ok {
 				continue
 			}
@@ -159,25 +161,36 @@ const (
 	oneUntargeted
 )
 
-// pickCommand returns the first of cands no row has taken whose target
-// relates to the row's as match says; false when there is none.
-func pickCommand(cands []commandEntry, target string, match targetMatch, taken map[string]int) (commandEntry, bool) {
+// pickCommand returns, of cands no row has taken whose target relates to the
+// row's as match says, the first of the row's project, else the first; false
+// when there is none.
+func pickCommand(cands []commandEntry, target, project string, match targetMatch, taken map[string]int) (commandEntry, bool) {
+	var (
+		first commandEntry
+		found bool
+	)
+
 	for _, c := range cands {
 		fits := c.target == target
 		if match == oneUntargeted {
 			fits = (c.target == "") != (target == "")
 		}
 
-		if !fits {
+		if _, done := taken[c.manifestKey]; !fits || done {
 			continue
 		}
 
-		if _, done := taken[c.manifestKey]; !done {
+		// Same-named targets of two projects share their drivers' descriptions.
+		if project == "" || c.project == project {
 			return c, true
+		}
+
+		if !found {
+			first, found = c, true
 		}
 	}
 
-	return commandEntry{}, false
+	return first, found
 }
 
 // matchSwiftDriver attributes the swift-driver sub-event row tasks[i] to its
@@ -232,12 +245,7 @@ type swiftDriver struct {
 
 // swiftDriverIndex lists each driver slot's Commands, keyed by a swiftDriver
 // with no project.
-type swiftDriverIndex map[swiftDriver][]projectCommand
-
-type projectCommand struct {
-	project string
-	entry   commandEntry
-}
+type swiftDriverIndex map[swiftDriver][]commandEntry
 
 type driverLookup int
 
@@ -248,9 +256,8 @@ const (
 )
 
 func (idx swiftDriverIndex) add(driver swiftDriver, entry commandEntry) {
-	project := driver.project
 	driver.project = ""
-	idx[driver] = append(idx[driver], projectCommand{project: project, entry: entry})
+	idx[driver] = append(idx[driver], entry)
 }
 
 // find returns driver's slot's lone Command, else the single one of its
@@ -265,7 +272,7 @@ func (idx swiftDriverIndex) find(driver swiftDriver) (commandEntry, driverLookup
 		return commandEntry{}, driverMissing
 	case 1:
 		// A lone driver is taken as is, so a misread project costs only ties.
-		return cands[0].entry, driverFound
+		return cands[0], driverFound
 	}
 
 	var (
@@ -275,7 +282,7 @@ func (idx swiftDriverIndex) find(driver swiftDriver) (commandEntry, driverLookup
 
 	for _, c := range cands {
 		if c.project != "" && c.project == project {
-			hit = c.entry
+			hit = c
 			matches++
 		}
 	}
@@ -297,10 +304,12 @@ func swiftVariantArch(s string) string {
 	return fields[0] + " " + fields[1]
 }
 
-// commandEntry is a described Command with what its manifest key encodes.
+// commandEntry is a described Command with what its manifest key encodes,
+// and, for a swift driver, the project its intermediates dir names.
 type commandEntry struct {
 	manifestKey string
 	target      string
+	project     string
 	priority    int
 	cmd         buildplan.Command
 }
