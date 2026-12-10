@@ -245,28 +245,11 @@ func decodeBuildDescriptionSignature(str string) string {
 	}
 
 	raw, err := hex.DecodeString(str)
-	if err != nil || raw[0] != 0x01 {
+	if err != nil || raw[0] != 0x01 || !paths.IsXcodeBuildDataHash(string(raw[1:])) {
 		return ""
 	}
 
-	for _, b := range raw[1:] {
-		if !isHex(b) {
-			return ""
-		}
-	}
-
 	return string(raw[1:])
-}
-
-func isHex(b byte) bool {
-	switch {
-	case b >= '0' && b <= '9':
-		return true
-	case b >= 'a' && b <= 'f':
-		return true
-	default:
-		return false
-	}
 }
 
 func (s *parseState) consumeClassRef(tok slf.Token) {
