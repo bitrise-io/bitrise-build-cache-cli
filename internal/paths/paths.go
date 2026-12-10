@@ -163,6 +163,9 @@ const (
 	// alongside the build glob so an index-only rebuild still mints a fresh
 	// InvocationID.
 	XcodeIndexBuildRequestHashGlobRelative = "Index.noindex/Build/Intermediates.noindex/XCBuildData/*.xcbuilddata"
+
+	// xcodeBuildLogsRelative is the DerivedData-relative dir holding build .xcactivitylogs.
+	xcodeBuildLogsRelative = "Logs/Build"
 )
 
 // The Trampoline* constants below are referenced by the trampoline package via
@@ -458,6 +461,11 @@ func DerivedDataFromManifestPath(manifestPath string) string {
 	}
 
 	return filepath.Dir(logsDir)
+}
+
+// XcodeBuildLogsDir returns <derivedData>/Logs/Build.
+func XcodeBuildLogsDir(derivedData string) string {
+	return filepath.Join(derivedData, xcodeBuildLogsRelative)
 }
 
 // XcodeSelectLinkCASPluginPath returns the CAS plugin dylib rooted at the
