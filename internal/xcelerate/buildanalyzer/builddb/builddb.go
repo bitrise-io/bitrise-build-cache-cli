@@ -240,7 +240,7 @@ func readRules(ctx context.Context, db queryer) (map[string]RuleResult, map[stri
 	const q = `
 SELECT r.key_id, k.key, r.built_at, r.computed_at, r.start, r.signature, r.value, r.dependencies
 FROM rule_results r
-JOIN key_names k ON k.id = r.key_id
+JOIN key_names k ON k.id = r.key_id AND k.key IS NOT NULL
 `
 	rows, err := db.QueryContext(ctx, q)
 	if err != nil {
@@ -261,7 +261,7 @@ JOIN key_names k ON k.id = r.key_id
 		var (
 			keyID int64
 			key   string
-			// NULL reads as 0, so one bad row can't fail the whole snapshot.
+			// NULL reads as 0 and the JOIN skips a NULL key: a NULL built_at, computed_at or key can't fail the snapshot.
 			builtAt    sql.NullInt64
 			computedAt sql.NullInt64
 			start      sql.NullFloat64
