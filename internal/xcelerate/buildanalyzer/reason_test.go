@@ -104,8 +104,9 @@ func TestClassify_ARowWithANullIterationIsUnclassified(t *testing.T) {
 		{Key: "CP0:::Ld X", BuiltAt: 4},
 		{Key: "CP0:::Compile Y", BuiltAt: 2},
 		{Key: "CP0:::Copy Z", BuiltAt: 4},
+		{Key: "CP0:::Touch W", BuiltAt: 2},
 	})
-	builddbtest.Exec(t, path, "UPDATE rule_results SET built_at = NULL WHERE key_id = 3")
+	builddbtest.Exec(t, path, "UPDATE rule_results SET built_at = NULL WHERE key_id IN (3, 4)")
 	snap, err := builddb.Read(t.Context(), path)
 	require.NoError(t, err)
 
@@ -114,6 +115,7 @@ func TestClassify_ARowWithANullIterationIsUnclassified(t *testing.T) {
 			{Key: "Ld X", ManifestKey: "P0:::Ld X", Ran: true},
 			{Key: "Compile Y", ManifestKey: "P0:::Compile Y"},
 			{Key: "Copy Z", ManifestKey: "P0:::Copy Z", Ran: true},
+			{Key: "Touch W", ManifestKey: "P0:::Touch W"},
 		},
 	}
 
@@ -122,6 +124,7 @@ func TestClassify_ARowWithANullIterationIsUnclassified(t *testing.T) {
 	assert.Equal(t, ReasonRanThisBuild, report.Tasks[0].ExecutionReason)
 	assert.Equal(t, ReasonSkippedUpToDate, report.Tasks[1].ExecutionReason)
 	assert.Equal(t, ReasonUnclassified, report.Tasks[2].ExecutionReason)
+	assert.Equal(t, ReasonUnclassified, report.Tasks[3].ExecutionReason, "a NULL built_at is no older build")
 }
 
 func TestClassify_OnlyTheCommandRuleMatches(t *testing.T) {
