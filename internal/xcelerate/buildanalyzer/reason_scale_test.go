@@ -82,6 +82,23 @@ func layeredBuild(layers, width, fanIn int) (Report, builddb.Snapshot) {
 	return report, snap
 }
 
+// everyThirdUnrepresented drops every third task, so its Command has no task, as a Gate.
+func everyThirdUnrepresented(built Report) (Report, map[string]bool) {
+	report := Report{taskKeys: map[string]string{}}
+	unrepresented := map[string]bool{}
+	for i, task := range built.Tasks {
+		if i%3 == 0 {
+			unrepresented[task.ManifestKey] = true
+
+			continue
+		}
+		report.Tasks = append(report.Tasks, task)
+		report.taskKeys[task.ManifestKey] = task.Key
+	}
+
+	return report, unrepresented
+}
+
 // changedUpstream is the plain walk Classify's index must agree with.
 func changedUpstream(snap builddb.Snapshot, start string) map[string]bool {
 	found, seen := map[string]bool{}, map[string]bool{start: true}
@@ -141,18 +158,7 @@ func TestClassify_ANonZeroUpstreamCountAlwaysNamesACause(t *testing.T) {
 	built, snap := layeredBuild(12, 30, 3)
 	first := builddb.CommandKey("P0:target-T0:Compile 0")
 	snap.Deps[first] = append(snap.Deps[first], "N/out/11/0.o", "N/out/11/1.o", "N/out/11/3.o")
-	// Every third Command has no task, as a Gate.
-	report := Report{taskKeys: map[string]string{}}
-	unrepresented := map[string]bool{}
-	for i, task := range built.Tasks {
-		if i%3 == 0 {
-			unrepresented[task.ManifestKey] = true
-
-			continue
-		}
-		report.Tasks = append(report.Tasks, task)
-		report.taskKeys[task.ManifestKey] = task.Key
-	}
+	report, unrepresented := everyThirdUnrepresented(built)
 
 	require.NoError(t, Classify(t.Context(), &report, snap))
 
@@ -215,9 +221,17 @@ func BenchmarkClassify_Attribution(b *testing.B) {
 }
 
 // BenchmarkClassify_AttributionEveryRuleChanged is the worst case: no walk stops at an unchanged input.
+// Its every-third-unrepresented shape measures the naming walk through Commands no task represents.
 func BenchmarkClassify_AttributionEveryRuleChanged(b *testing.B) {
-	for _, shape := range []struct{ layers, width int }{{20, 700}, {60, 250}, {150, 100}} {
-		b.Run(fmt.Sprintf("layers=%d/width=%d", shape.layers, shape.width), func(b *testing.B) {
+	for _, shape := range []struct {
+		layers, width           int
+		everyThirdUnrepresented bool
+	}{{20, 700, false}, {60, 250, false}, {150, 100, false}, {150, 100, true}} {
+		name := fmt.Sprintf("layers=%d/width=%d", shape.layers, shape.width)
+		if shape.everyThirdUnrepresented {
+			name += "/every-third-unrepresented"
+		}
+		b.Run(name, func(b *testing.B) {
 			base, snap := layeredBuild(shape.layers, shape.width, 4)
 			for key, rule := range snap.Rules {
 				rule.Iteration, rule.ComputedAt = snap.Iteration, snap.Iteration
@@ -225,6 +239,9 @@ func BenchmarkClassify_AttributionEveryRuleChanged(b *testing.B) {
 			}
 			for i := range base.Tasks {
 				base.Tasks[i].Ran = true
+			}
+			if shape.everyThirdUnrepresented {
+				base, _ = everyThirdUnrepresented(base)
 			}
 
 			for b.Loop() {
