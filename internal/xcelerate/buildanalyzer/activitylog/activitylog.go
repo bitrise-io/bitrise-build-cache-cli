@@ -223,7 +223,7 @@ func (s *parseState) sectionStart() time.Time {
 	return time.Time{}
 }
 
-// buildDescriptionFor is the last plan named inside build's window; package preparation writes its plan before the main build's.
+// buildDescriptionFor is the last plan named inside build's window; a package-preparation plan, if a log names one, comes before the main build's.
 func (s *parseState) buildDescriptionFor(build Build) string {
 	for _, d := range slices.Backward(s.buildDescriptions) {
 		// The window stops short of the finish, where a following build may start.

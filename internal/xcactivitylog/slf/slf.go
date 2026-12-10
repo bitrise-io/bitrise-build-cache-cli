@@ -1,4 +1,4 @@
-// Package slf tokenizes the SLF body of an .xcactivitylog; its parent internal/xcactivitylog scans that body for the hit rate, and buildanalyzer/activitylog walks these tokens.
+// Package slf tokenizes the SLF body of a decompressed .xcactivitylog.
 package slf
 
 import (
@@ -24,7 +24,7 @@ const (
 	KindJSONAttachment             // `N*<N bytes>` — JSON-encoded attachment payload
 )
 
-// Token is one SLF token: Int is its N (a payload's length), Str its payload, Float a double's value.
+// Token is one SLF token: Int is its N (the value, class index, element count or payload length), Str its payload, Float a double's value.
 type Token struct {
 	Kind  Kind
 	Int   int64

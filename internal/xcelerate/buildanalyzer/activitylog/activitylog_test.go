@@ -252,7 +252,7 @@ func TestRead_CommandLineBuildLog(t *testing.T) {
 	assert.Len(t, log.Commands, 2)
 }
 
-// Package preparation writes its plan inside the build's window, ahead of the main one.
+// A package-preparation plan, if a log names one, comes before the main build's, both inside the build's window.
 func TestRead_CommandLineBuildLog_PackagePlanFirst(t *testing.T) {
 	const (
 		base        = 817467066.12388
