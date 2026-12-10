@@ -118,9 +118,10 @@ No flags required. Every Xcode build writes these as a side-effect.
 
 ### 1. `build.db` — llbuild incremental state
 
-Path on Xcode 26: `<DerivedData>/Build/Intermediates.noindex/XCBuildData/build.db`.
-It sits next to the `<build-hex>.xcbuilddata/` dirs, not inside one, and
-covers every plan in them: one row per rule key, shared by all the plans.
+Path on Xcode 26: `<DerivedData>/Build/Intermediates.noindex/XCBuildData/build.db`,
+read by `builddb`. It sits next to the `<build-hex>.xcbuilddata/` dirs, not
+inside one, and covers every plan in them: one row per rule key, shared by
+all the plans.
 
 SQLite database. Source of "did this task's signature change". Key tables as
 observed on Xcode 26.x:
@@ -129,23 +130,36 @@ observed on Xcode 26.x:
   pool for rule keys. Keys carry a one-byte rule-kind prefix: `C` for a
   Command rule (manifest-command-keyed), `N` for a Node rule (file /
   virtual node). The classifier looks up a Task's rule as
-  `"C" + Task.ManifestKey`; a Task without one gets no reason.
+  `builddb.CommandKey(Task.ManifestKey)`, `"C"` + the key; a Task without
+  one gets no reason.
 - `rule_results (key_id, value BLOB, signature INTEGER, built_at INTEGER,
   computed_at INTEGER, start REAL, end REAL, dependencies BLOB)`.
-  - `built_at` is **an iteration counter, not a timestamp**: it equals
-    `info.iteration` on the build that last ran the rule and stays at an
-    older value for rules carried over unchanged.
+  - `built_at` is **an iteration counter, not a timestamp**: the
+    iteration the rule last ran. llbuild writes a row only when it runs
+    the task, so a reused rule keeps an older value.
+  - `computed_at` is the iteration the rule's value last changed. llbuild
+    reruns a rule when an input's `computed_at` is past the rule's
+    `built_at`.
+  - A NULL `built_at` or `computed_at` reads as 0, which keeps the row in
+    the snapshot; a task over a NULL `built_at` is `unclassified` and has
+    no `iteration`. A row whose `key_names` key is NULL is left out.
   - `start` / `end` are seconds on a clock that is not CoreFoundation
     absolute time, so they order rules within one build but can't be
     compared with the activity log's wall-clock.
-  - `signature` is an 8-byte INTEGER (int64 / uint64 bit pattern).
+  - `signature` is an 8-byte INTEGER (int64 / uint64 bit pattern);
+    `Task.Signature` is its big-endian bytes as 16 lowercase hex chars.
   - `dependencies` packs the adjacency (there is no `rule_dependencies`
     table since llbuild's schema v7): little-endian uint64 slots of
     `key_id<<2 | singleUse<<1 | orderOnly` (llbuild's `SQLiteBuildDB.cpp`).
     The reader keeps each untagged dependency once: llbuild never reruns a
     rule for an order-only or single-use input.
-- `info (id, version, client_version, iteration)` — one row carrying the
-  current build's iteration counter, which drives the classifier.
+- `info (id, version, client_version, iteration)` — llbuild's row has
+  id 0. `iteration` drives the classifier; llbuild commits it, from 1, in
+  the same transaction as the build's rows. The reader refuses any
+  `version` but 17, the dependency-slot layout it decodes, and a DB with
+  no info table or row, or a NULL in it (`builddb.ErrUnsupportedSchema`).
+  `client_version` is llbuild's key and value encoding version (9 on every
+  DB seen), recorded but not checked.
 
 Telling `new-task` from a changed signature needs the build.db as it was
 before the build: the pre-build capture above.
@@ -242,7 +256,9 @@ JSON in an envelope:
         "outputs": ["Foo.app/Foo"],
         "priority": 2,
         "manifestKey": "P2:target-Foo-<guid>-SDKROOT:macosx27.2:SDK_VARIANT:macos:Debug:Ld /Foo.app/Foo normal",
-        "executionReason": "ran-this-build"
+        "executionReason": "ran-this-build",
+        "iteration": 7,
+        "signature": "9fc2e71583cbe7be"
       }
     ],
     "dependencies": [{ "from": "…", "to": "…" }]
@@ -283,8 +299,8 @@ repeat: a target built for two SDKs runs some of its signatures twice. The
 join gives each Task that represents a manifest command a key no other
 Task has, so each `Dependency`'s `from` and `to` names one Task. A joined
 Task's `manifestKey` names its llbuild command; build.db keys that
-command's rule `C` + the same key (S4). Each stage fills its own fields;
-the tables say which stage sets each.
+command's rule `C` + the same key (`builddb.CommandKey`, S4). Each stage
+fills its own fields; the tables say which stage sets each.
 
 ### Report
 
@@ -320,6 +336,9 @@ the tables say which stage sets each.
 | `args` | manifest join (S3) | The command's argv; only `shell` commands carry one. |
 | `priority` | manifest join (S3) | The manifest key's `P<N>:`, swift-build's task priority: a higher one is scheduled first among ready tasks. |
 | `manifestKey` | manifest join (S3) | The command's full llbuild key, `P<N>:` prefix included. |
+| `executionReason` | Classify (S4) | Why the task ran or didn't, from its command's build.db rule: `ran-this-build` (`built_at` is `info.iteration` and the log has a section), `ran-unlogged` (`built_at` is `info.iteration`, no section), `skipped-up-to-date` (an older, non-zero `built_at`, no section), `never-built` (no rule: llbuild never finished the command in this DerivedData) or `unclassified` (the rule contradicts the log or the DB). S6 adds `new-task`. Absent without a `manifestKey` or a build.db. A swift sub-event carries its driver's. |
+| `iteration` | Classify (S4) | The rule's `built_at`: the llbuild iteration that last ran the command, a counter, not a time. Absent when no rule matched or its `built_at` is NULL. |
+| `signature` | Classify (S4) | The rule's llbuild signature, its 8 big-endian bytes as 16 lowercase hex chars; llbuild reruns a command whose signature changed. Absent when no rule matched or its `signature` is NULL. |
 
 ### Dependency
 
@@ -449,6 +468,49 @@ of 101 dependencies:
 }
 ```
 
+### Example: build.db classification
+
+`Classify` on the same Nuke edit build, against the build.db it left
+(`info.iteration` 2): of the 96 tasks with a manifest key, 31 are
+`ran-this-build` and 65 `skipped-up-to-date`. The arm64 link, which ran,
+and the arm64 compile of `Nuke_vers.c`, which llbuild reused from the first
+build:
+
+```jsonc
+{
+  "tasks": [
+    {
+      "key": "Ld <DerivedData>/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/Objects-normal/arm64/Binary/Nuke normal arm64 (in target 'Nuke' from project 'Nuke')",
+      "target": "Nuke",
+      "tool": "Ld",
+      "startedAt": "2026-12-09T13:01:51.624428987Z",
+      "duration": 252382993,
+      "planned": true,
+      "ran": true,
+      // inputs, outputs and args left out
+      "priority": 2,
+      "manifestKey": "P2:target-Nuke-3bebe025f6553e4f4763e06c2b1fbff0a44a791fbff50acbc3175a13e3689a81-SDKROOT:macosx27.0:SDK_VARIANT:macos:Debug:Ld <DerivedData>/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/Objects-normal/arm64/Binary/Nuke normal arm64",
+      "executionReason": "ran-this-build",
+      "iteration": 2,
+      "signature": "b7f48262e4cf36fd"
+    },
+    {
+      // planned-only: llbuild didn't rerun it, so the log has no section
+      "key": "CompileC <DerivedData>/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/Objects-normal/arm64/Nuke_vers.o <DerivedData>/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/DerivedSources/Nuke_vers.c normal arm64 c com.apple.compilers.llvm.clang.1_0.compiler (in target 'Nuke')",
+      "target": "Nuke",
+      "tool": "CompileC",
+      "planned": true,
+      // inputs and outputs left out
+      "priority": 1,
+      "manifestKey": "P1:target-Nuke-3bebe025f6553e4f4763e06c2b1fbff0a44a791fbff50acbc3175a13e3689a81-SDKROOT:macosx27.0:SDK_VARIANT:macos:Debug:CompileC <DerivedData>/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/Objects-normal/arm64/Nuke_vers.o <DerivedData>/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/DerivedSources/Nuke_vers.c normal arm64 c com.apple.compilers.llvm.clang.1_0.compiler",
+      "executionReason": "skipped-up-to-date",
+      "iteration": 1,
+      "signature": "6ad6e1c9bd9dd66c"
+    }
+  ]
+}
+```
+
 ### Source records
 
 What each reader returns, and the Report fields it feeds.
@@ -458,6 +520,8 @@ What each reader returns, and the Report fields it feeds.
 | `activitylog` | `Build` | `build`: `DescriptionHash` → `buildDescriptionHash`, the other fields by name. |
 | `activitylog` | `Command` | One `Task`: `Signature` → `key`, with `target` and `tool` read off it; `StartedAt` → `startedAt`; `Duration` → `duration`; `ran` is true. |
 | `buildplan` | `Command`, keyed by its manifest key in `Manifest.Commands` | The joined Task, or a planned-only one: the key → `manifestKey`, with `priority` and, on a planned-only task, `target` read off it (`buildplan.ParseKey`); `Inputs`, `Outputs`, `Args` by name; `Description` is the join key, and a planned-only task's `key` and `tool`. `Tool` (llbuild's label) feeds no field. Each pair of commands where one inputs a path the other outputs → one `Dependency`, however many paths link them; a directory-tree input `p/` links the producers of `p` and of every output under `p/`. |
+| `builddb` | `Snapshot` | `Iteration` (`info.iteration`) is what each matched rule's `Iteration` is compared with for `executionReason`; `Rules` holds the `RuleResult`s. `Deps` and `ClientVersion` feed no field in S4. |
+| `builddb` | `RuleResult`, keyed by its raw rule key in `Snapshot.Rules` | The Task whose `builddb.CommandKey(manifestKey)` is that key: `Iteration` → `iteration` and, with `ran`, `executionReason`; `Signature` → `signature`, as hex. `ComputedAt`, `BuiltAtStart` and `Value` feed no field in S4. A Task with a `manifestKey` but no rule is `never-built`. |
 
 The `Command` behind the `Ld` task above:
 
@@ -489,25 +553,49 @@ buildplan.Command{
 }
 ```
 
+The build.db row behind the Nuke `Ld` task, `key_names` id 1586 (the key is
+`C` + the task's `manifestKey`):
+
+| key_id | built_at | computed_at | signature | start | end | value | dependencies |
+|---|---|---|---|---|---|---|---|
+| 1586 | 2 | 2 | -5191381109194148099 | 477.853439875 | 478.107745666 | 245 bytes | 349 slots |
+
+`builddb.Read` keeps 210 of its 349 dependency slots in `Snapshot.Deps`,
+each untagged dependency once, and returns the row as:
+
+```go
+builddb.RuleResult{
+	Key:          "CP2:target-Nuke-3bebe025f6553e4f4763e06c2b1fbff0a44a791fbff50acbc3175a13e3689a81-SDKROOT:macosx27.0:SDK_VARIANT:macos:Debug:Ld <DerivedData>/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/Objects-normal/arm64/Binary/Nuke normal arm64",
+	Iteration:    2,
+	ComputedAt:   2,
+	BuiltAtStart: 477.853439875,
+	Signature:    []byte{0xb7, 0xf4, 0x82, 0x62, 0xe4, 0xcf, 0x36, 0xfd},
+	Value:        []byte{0x0a, 0x03, 0x00, 0x00, 0x00 /* … */}, // 245 bytes
+}
+```
+
 ## Execution reasons — how we classify
 
 S4 classifies each task with a `ManifestKey` from its Command rule in the
-current build.db:
+build.db the log's own build left, read before a later build changes it:
 
 | Condition | Reason |
 |---|---|
-| No `rule_results` row for the task's `C`-prefixed manifest key | `cold` |
+| No `rule_results` row for the task's `C`-prefixed manifest key: llbuild never finished the command in this DerivedData | `never-built` |
 | Rule's `built_at` == `info.iteration` AND the activity log has a section (`Ran == true`) | `ran-this-build` |
-| Rule's `built_at` == `info.iteration` AND no log section joined the task | `re-evaluated-cached` |
+| Rule's `built_at` == `info.iteration` AND no log section joined the task | `ran-unlogged` |
 | Rule's `built_at` == `info.iteration` AND the activity log has a section AND a prior copy has no rule for this key; overrides `ran-this-build` (S6) | `new-task` |
 | 0 < Rule's `built_at` < `info.iteration` AND no log section | `skipped-up-to-date` |
-| Anything else: `built_at` > `info.iteration` or zero, or older with a section | `unclassified` |
+| Anything else: `info.iteration` or `built_at` zero, `built_at` > `info.iteration`, or older with a section | `unclassified` |
 
-`re-evaluated-cached` means the rule ran this build (its `built_at` is the
-current iteration) but no log section joined the task; it is not a cache
-hit. It splits the rules llbuild ran into those a log section confirms and
-the rest, which matters on warm builds: on IceCubes 50 rules carry the
-current iteration but only 13 have a log section.
+`ran-unlogged` is a task llbuild ran this build that no activity-log
+section joined: Xcode logs no section for some tasks
+(`CompileAssetCatalogVariant unthinned`, `LinkAssetCatalogSignature` on
+Kickstarter), or the join missed. llbuild persists no re-evaluation, so a
+row at the current iteration always means the task ran.
+
+A matched row under `info.iteration` 0 is `unclassified`: llbuild commits
+a build's rows with its iteration, which starts at 1.
 
 **Signature-change detection (S6):** orthogonal to the bucket. With a
 prior copy, a matched task whose prior rule carries a different Value BLOB
@@ -617,6 +705,13 @@ Command Values get the byte-level diff only.
   the target's guid, not its project. A driver's own `SwiftDriver
   Compilation` row prefers its project's driver and otherwise takes the
   first free one.
+- **A log can replay rows of an earlier build (S4).** `xcodebuild build
+  test` writes a Building and a Testing log, each with its own plan and one
+  llbuild iteration, but the Testing log repeats some of the Building log's
+  `CreateBuildDirectory` rows with their old times and a flag in the SLF
+  record that the flat walk doesn't read (the nesting-aware walk, ACI-5725,
+  will). Their rules carry the Building log's iteration, yet the Testing
+  log has a section for each, so they classify `unclassified`.
 - **Head-of-chain rules excluded from `RootCauseKeys` (S5).** `ClangStatCache`
   (header stat cache, refreshed every build), llbuild's
   `stale-file-removal` and `build-headers-stale-file-removal` fire on every
@@ -640,7 +735,7 @@ Command Values get the byte-level diff only.
 |---|---|
 | S2 | xcactivitylog → flat list of tasks with duration. No manifest, no build.db. |
 | S3 | manifest join: `Planned`, Inputs / Outputs / Args and `Priority` / `ManifestKey` from the Command a row's description and target match (`\X` escapes and whitespace runs normalized); swift sub-events (`SwiftCompile`, `SwiftEmitModule`, `SwiftDriverJobDiscovery` and the driver's `SwiftDriver <target>` planning row) attributed to their target's driver for their arch, `SwiftDriver Compilation Requirements` for the emit-module job's rows (the plain driver when the plan has none) and `SwiftDriver Compilation` for the rest, told apart by project among same-arch drivers (none unless exactly one is the row's project's), each driver's file lists on one row; planned-only tasks; Dependency edges between Task.Keys. |
-| S4 | build.db read (`modernc.org/sqlite`, pure Go) → `Task.ExecutionReason` / `Task.Iteration` / `Task.Signature`; `Iteration` is `built_at`, an iteration counter, not a wall-clock timestamp. |
+| S4 | build.db read (`builddb.Read`, `modernc.org/sqlite`, pure Go) → `Task.ExecutionReason` / `Task.Iteration` / `Task.Signature`; `Iteration` is `built_at`, an iteration counter, not a wall-clock timestamp. |
 | S5 | Upstream attribution over the `rule_results.dependencies` adjacency: `C -> N -> C` two-hop walks, `Task.UpstreamRanCount`, `Task.RootCause`, `Task.ChangeCauseKeys` (truncated at 10 + `…`), Report-level `RootCauseKeys`; head-of-chain filter, Gate walk-through, nearest-ran-ancestor fallthrough. |
 | S6 | Classification against the prior copy: `Task.SignatureChanged`, `PriorValueHex` / `CurrentValueHex`, byte-level diff and `FileInfo`, `new-task`, `Report.FileChanges`; `precedes()` drops a copy another build came between. |
 | S7 | `Run`, one entry point: partial reports, `build.derivedDataPath`, the prior status, the build.db stage's budget. |
@@ -671,11 +766,12 @@ in `buildanalyzer`, which nothing under it imports.
     the plan's `build-request.json` (S6b); `buildplan.ManifestFor` names a
     plan's manifest (S7).
   - `builddb/` — the `modernc.org/sqlite` reader for build.db:
-    `builddb.Read` returns a `Snapshot` of its rules, adjacency included
-    (S4); `Snapshot.WithPrior` and `precedes()` (S6); the `FileInfo` value
-    decode and the node-key kinds (S6b); `builddb.WrittenAt` and
-    `builddb.Unchanged` (S7); `builddb.WhileUnchanged` (S8). `builddbtest/`
-    writes build.db fixtures for tests.
+    `builddb.Locate` finds it, `builddb.Read` returns a `Snapshot` of its
+    rules, adjacency included, and `builddb.CommandKey` names a manifest
+    command's rule (S4); `Snapshot.WithPrior` and `precedes()` (S6); the
+    `FileInfo` value decode and the node-key kinds (S6b); `builddb.WrittenAt`
+    and `builddb.Unchanged` (S7); `builddb.WhileUnchanged` (S8).
+    `builddbtest/` writes build.db fixtures for tests.
   - `filehash/` — the stat-checked, budgeted hashing of input files (S6b).
   - `internal/ctxio/` — reads a context can cut short, shared by the
     readers (S7).
