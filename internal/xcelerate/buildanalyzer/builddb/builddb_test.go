@@ -105,6 +105,7 @@ func TestRead_RefusesANullInfoColumn(t *testing.T) {
 			_, err := Read(t.Context(), path)
 
 			require.ErrorIs(t, err, ErrUnsupportedSchema)
+			assert.ErrorContains(t, err, "NULL")
 		})
 	}
 }

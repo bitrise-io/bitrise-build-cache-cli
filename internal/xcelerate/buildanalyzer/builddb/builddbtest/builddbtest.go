@@ -22,7 +22,7 @@ type Row struct {
 	// KeyID zero takes the row's 1-based position.
 	KeyID   int64
 	BuiltAt int64
-	// ComputedAt zero is BuiltAt.
+	// ComputedAt zero means BuiltAt; write 0 or NULL with Exec.
 	ComputedAt int64
 	Start      float64
 	Signature  int64
