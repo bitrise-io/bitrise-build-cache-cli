@@ -251,10 +251,12 @@ JSON in an envelope:
 ```
 
 A planned-only task (`planned` without `ran`) has no `startedAt` or
-`duration`. Its key is its description followed by ` (in target '<name>')`
-when it has a target, or its full manifest key when another task's key
-would be the same (one target built for several SDKs, same-named targets of
-two projects, a package's product and target of one name). A ran task
+`duration`; tell one by `ran`, never by those fields. Its key is its
+description followed by ` (in target '<name>')` when it has a target, or
+its full manifest key when another task's key would be the same (one
+target built for several SDKs, same-named targets of two projects, a
+package's product and target of one name) or the manifest key doesn't end
+in `:` and the description. A ran task
 holding its command's file lists takes its manifest key the same way when
 another row shares its signature, as a target built for two SDKs logs.
 Dependency edges name tasks by these keys. S7 adds `build.derivedDataPath`
@@ -307,11 +309,11 @@ the tables say which stage sets each.
 | Field | Set by | Meaning |
 |---|---|---|
 | `key` | log read (S2) | The section signature. |
-| `key` | manifest join (S3) | On a planned-only task, the command's description followed by ` (in target 'X')` when it has a target. A task holding its command's file lists takes the full manifest key instead when another task's key would be the same (one target built for several SDKs). |
+| `key` | manifest join (S3) | On a planned-only task, the command's description followed by ` (in target 'X')` when it has a target, or the full manifest key when that doesn't end in `:` and the description. A task holding its command's file lists takes the full manifest key instead when another task's key would be the same (one target built for several SDKs). |
 | `target` | log read (S2) | The name in the signature's `in target 'X'` clause; absent when there is none. On a planned-only task, the target the manifest key names. |
 | `tool` | log read (S2) | The signature's first word as written (`Ld`, `SwiftCompile`, …), less the backslash of an escaped space (`SwiftDriver` from `SwiftDriver\ Compilation …`): a prose signature gives a prose word (`Create` from `Create build request`). On a planned-only task, the description's. |
-| `startedAt` | log read (S2) | When the section started, UTC. Absent on a planned-only task. |
-| `duration` | log read (S2) | How long it ran, in nanoseconds. Absent on a planned-only task. |
+| `startedAt` | log read (S2) | When the section started, UTC. Absent on a planned-only task; tell one by `ran`, not by this field. |
+| `duration` | log read (S2) | How long it ran, in nanoseconds. Absent on a planned-only task, and on a ran task whose section starts and stops on one timestamp, so tell the two apart by `ran`. |
 | `planned` | manifest join (S3) | True: the task joined a manifest command, by description and target, or, as a swift sub-event, its target's driver. |
 | `ran` | log read (S2) | True: the log has a section for the task. |
 | `inputs`, `outputs` | manifest join (S3) | The command's declared file paths and virtual nodes. A swift driver's go on one task only: its own row, else its first sub-event. |
@@ -326,8 +328,12 @@ the tables say which stage sets each.
 | `from` | manifest join (S3) | The `key` of the task whose command outputs a file. |
 | `to` | manifest join (S3) | The `key` of the task whose command inputs that file, or a directory-tree input (`p/`) holding it. |
 
-Edges join described commands only: ordering that runs through Gate nodes
-or other virtual nodes is not in the graph, and a task never depends on
+Edges join described commands only: ordering that runs through a command
+with no description (Gate and other phony commands) is not in the graph.
+A virtual node one described command outputs and another inputs, such as
+`<ClangStatCache …>` or `<TRIGGER: …>`, does link them (10 of the 101
+edges in the Nuke example below). One edge stands for each pair of
+commands, however many paths link them, and a task never depends on
 itself.
 
 ### Example
@@ -401,8 +407,8 @@ of 101 dependencies:
       "ran": true,
       "inputs": [
         "<DerivedData>/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/Script-0C06C96F22E47FD1000AA0A6.sh",
-        "<target-Nuke-3bebe025f6553e4f4763e06c2b1fbff0a44a791fbff50acbc3175a13e3689a81-SDKROOT:macosx27.0:SDK_VARIANT:macos-entry>"
         // one more virtual node
+        "<target-Nuke-3bebe025f6553e4f4763e06c2b1fbff0a44a791fbff50acbc3175a13e3689a81-SDKROOT:macosx27.0:SDK_VARIANT:macos-entry>"
       ],
       "outputs": [
         "<execute-shell-script-3bebe025f6553e4f4763e06c2b1fbff0b91be28adb6453f9384fb3adad92a575-target-Nuke-3bebe025f6553e4f4763e06c2b1fbff0a44a791fbff50acbc3175a13e3689a81-SDKROOT:macosx27.0:SDK_VARIANT:macos>"
@@ -451,7 +457,7 @@ What each reader returns, and the Report fields it feeds.
 |---|---|---|
 | `activitylog` | `Build` | `build`: `DescriptionHash` → `buildDescriptionHash`, the other fields by name. |
 | `activitylog` | `Command` | One `Task`: `Signature` → `key`, with `target` and `tool` read off it; `StartedAt` → `startedAt`; `Duration` → `duration`; `ran` is true. |
-| `buildplan` | `Command`, keyed by its manifest key in `Manifest.Commands` | The joined Task, or a planned-only one: the key → `manifestKey`, with `priority` and, on a planned-only task, `target` read off it (`buildplan.ParseKey`); `Inputs`, `Outputs`, `Args` by name; `Description` is the join key, and a planned-only task's `key` and `tool`. `Tool` (llbuild's label) feeds no field. Every pair of a command's output and another's input → one `Dependency`. |
+| `buildplan` | `Command`, keyed by its manifest key in `Manifest.Commands` | The joined Task, or a planned-only one: the key → `manifestKey`, with `priority` and, on a planned-only task, `target` read off it (`buildplan.ParseKey`); `Inputs`, `Outputs`, `Args` by name; `Description` is the join key, and a planned-only task's `key` and `tool`. `Tool` (llbuild's label) feeds no field. Each pair of commands where one inputs a path the other outputs → one `Dependency`, however many paths link them; a directory-tree input `p/` links the producers of `p` and of every output under `p/`. |
 
 The `Command` behind the `Ld` task above:
 
@@ -592,7 +598,7 @@ Command Values get the byte-level diff only.
   and arch but not its SDK. Among several drivers that
   fit, the join takes the one whose intermediates dir
   (`<Project>.build/<config>/<target dir>/Objects-<variant>/<arch>/`) names
-  the row's project, and none when that leaves more than one, e.g. a
+  the row's project, and none unless exactly one does, e.g. a
   package library both a macro and an iOS app use, built for macOS and the
   simulator under one project. A driver no row joins is planned-only
   (`ran-unlogged` from S4 when it ran). The drivers' own `SwiftDriver
@@ -632,7 +638,7 @@ Command Values get the byte-level diff only.
 | Slice | Adds |
 |---|---|
 | S2 | xcactivitylog → flat list of tasks with duration. No manifest, no build.db. |
-| S3 | manifest join: `Planned`, Inputs / Outputs / Args and `Priority` / `ManifestKey` from the Command a row's description and target match (`\X` escapes and whitespace runs normalized); swift sub-events (`SwiftCompile`, `SwiftEmitModule`, `SwiftDriverJobDiscovery` and the driver's `SwiftDriver <target>` planning row) attributed to their target's driver for their arch, `SwiftDriver Compilation Requirements` for the emit-module job's rows (the plain driver when the plan has none) and `SwiftDriver Compilation` for the rest, told apart by project among same-arch drivers and left unmatched when that leaves several, each driver's file lists on one row; planned-only tasks; Dependency edges between Task.Keys. |
+| S3 | manifest join: `Planned`, Inputs / Outputs / Args and `Priority` / `ManifestKey` from the Command a row's description and target match (`\X` escapes and whitespace runs normalized); swift sub-events (`SwiftCompile`, `SwiftEmitModule`, `SwiftDriverJobDiscovery` and the driver's `SwiftDriver <target>` planning row) attributed to their target's driver for their arch, `SwiftDriver Compilation Requirements` for the emit-module job's rows (the plain driver when the plan has none) and `SwiftDriver Compilation` for the rest, told apart by project among same-arch drivers (none unless exactly one is the row's project's), each driver's file lists on one row; planned-only tasks; Dependency edges between Task.Keys. |
 | S4 | build.db read (`modernc.org/sqlite`, pure Go) → `Task.ExecutionReason` / `Task.Iteration` / `Task.Signature`; `Iteration` is `built_at`, an iteration counter, not a wall-clock timestamp. |
 | S5 | Upstream attribution over the `rule_results.dependencies` adjacency: `C -> N -> C` two-hop walks, `Task.UpstreamRanCount`, `Task.RootCause`, `Task.ChangeCauseKeys` (truncated at 10 + `…`), Report-level `RootCauseKeys`; head-of-chain filter, Gate walk-through, nearest-ran-ancestor fallthrough. |
 | S6 | Classification against the prior copy: `Task.SignatureChanged`, `PriorValueHex` / `CurrentValueHex`, byte-level diff and `FileInfo`, `new-task`, `Report.FileChanges`; `precedes()` drops a copy another build came between. |

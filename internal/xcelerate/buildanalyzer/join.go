@@ -314,9 +314,10 @@ type commandEntry struct {
 	cmd         buildplan.Command
 }
 
-// deriveDependencies emits one edge per file a Command outputs and another
-// inputs, naming each Command by its Task.Key in taskKeys. A directory-tree
-// input `p/` reads `p` and every output under `p/`.
+// deriveDependencies emits one edge per pair of Commands where one inputs a
+// path the other outputs, naming each by its Task.Key in taskKeys. A
+// directory-tree input `p/` links the producers of `p` and of every output
+// under `p/`.
 func deriveDependencies(entries []commandEntry, taskKeys map[string]string) []Dependency {
 	producers := make(map[string][]string, len(entries))
 	for _, e := range entries {
