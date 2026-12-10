@@ -131,7 +131,9 @@ observed on Xcode 26.x:
   Command rule (manifest-command-keyed), `N` for a Node rule (file /
   virtual node). The classifier looks up a Task's rule as
   `builddb.CommandKey(Task.ManifestKey)`, `"C"` + the key; a Task without
-  one gets no reason.
+  one gets no reason. Attribution tells a Command's rule apart with
+  `builddb.IsCommandKey` and reads its manifest key back with
+  `builddb.ManifestKey`.
 - `rule_results (key_id, value BLOB, signature INTEGER, built_at INTEGER,
   computed_at INTEGER, start REAL, end REAL, dependencies BLOB)`.
   - `built_at` is **an iteration counter, not a timestamp**: the
@@ -258,10 +260,13 @@ JSON in an envelope:
         "manifestKey": "P2:target-Foo-<guid>-SDKROOT:macosx27.2:SDK_VARIANT:macos:Debug:Ld /Foo.app/Foo normal",
         "executionReason": "ran-this-build",
         "iteration": 7,
-        "signature": "9fc2e71583cbe7be"
+        "signature": "9fc2e71583cbe7be",
+        "upstreamChangedCount": 1,
+        "changeCauseKeys": ["SwiftDriver\\ Compilation Foo normal arm64 com.apple.xcode.tools.swift.compiler (in target 'Foo' from project 'Foo')"]
       }
     ],
-    "dependencies": [{ "from": "…", "to": "…" }]
+    "dependencies": [{ "from": "…", "to": "…" }],
+    "rootCauseKeys": ["SwiftDriver\\ Compilation Foo normal arm64 com.apple.xcode.tools.swift.compiler (in target 'Foo' from project 'Foo')"]
   }
 }
 ```
@@ -275,8 +280,10 @@ package's product and target of one name) or the manifest key doesn't end
 in `:` and the description. A ran task
 holding its command's file lists takes its manifest key the same way when
 another row shares its signature, as a target built for two SDKs logs.
-Dependency edges name tasks by these keys. S7 adds `build.derivedDataPath`
-and the prior status before S9 freezes the v1 shape in a golden file.
+Dependency edges and the cause lists name tasks by these keys (the cause
+lists name a Command no task represents by its manifest key). S7 adds
+`build.derivedDataPath` and the prior status before S9 freezes the v1 shape
+in a golden file.
 
 **Redaction.** Before upload, every task's `args` lose: the value of a
 `KEY=VALUE` pair whose key names a secret (`TOKEN`, `SECRET`, `PASS`,
@@ -297,10 +304,13 @@ ran, in log order, followed by one per manifest command no log section
 joined. A ran Task's `key` starts as its section signature, which can
 repeat: a target built for two SDKs runs some of its signatures twice. The
 join gives each Task that represents a manifest command a key no other
-Task has, so each `Dependency`'s `from` and `to` names one Task. A joined
-Task's `manifestKey` names its llbuild command; build.db keys that
-command's rule `C` + the same key (`builddb.CommandKey`, S4). Each stage
-fills its own fields; the tables say which stage sets each.
+Task has, so each `Dependency`'s `from` and `to` names one Task, and each
+of a Task's `changeCauseKeys` and of the Report's `rootCauseKeys` (S5)
+names at most one Task: a cause key that matches no task's `key` is the
+manifest key of a command no task represents. A joined Task's
+`manifestKey` names its llbuild command; build.db keys that command's rule
+`C` + the same key (`builddb.CommandKey`, S4). Each stage fills its own
+fields; the tables say which stage sets each.
 
 ### Report
 
@@ -310,6 +320,7 @@ fills its own fields; the tables say which stage sets each.
 | `tasks` | log read (S2) | One `Task` per command section in the log, in log order; `null`, not `[]`, when the log has none. |
 | `tasks` (appended) | manifest join (S3) | One planned-only `Task` per described manifest command no row joined, in manifest-key order. |
 | `dependencies` | manifest join (S3) | `Dependency` edges between Tasks, sorted by `from`, then `to`. Absent when there are none. |
+| `rootCauseKeys` | attribution (S5) | The `key`s of the tasks whose `rootCause` is set, one per command, sorted; a root cause no task represents, by its manifest key. Set on a report joined in the same process; absent when there are none, and on a build.db's first build. |
 
 ### BuildMeta
 
@@ -339,6 +350,10 @@ fills its own fields; the tables say which stage sets each.
 | `executionReason` | Classify (S4) | Why the task ran or didn't, from its command's build.db rule: `ran-this-build` (`built_at` is `info.iteration` and the log has a section), `ran-unlogged` (`built_at` is `info.iteration`, no section), `skipped-up-to-date` (an older, non-zero `built_at`, no section), `never-built` (no rule: llbuild never finished the command in this DerivedData) or `unclassified` (the rule contradicts the log or the DB). S6 adds `new-task`. Absent without a `manifestKey` or a build.db. A swift sub-event carries its driver's. |
 | `iteration` | Classify (S4) | The rule's `built_at`: the llbuild iteration that last ran the command, a counter, not a time. Absent when no rule matched or its `built_at` is NULL. |
 | `signature` | Classify (S4) | The rule's llbuild signature, its 8 big-endian bytes as 16 lowercase hex chars; llbuild reruns a command whose signature changed. Absent when no rule matched or its `signature` is NULL. |
+| `upstreamChangedCount` | attribution (S5) | How many commands whose value changed this build reach the task's command through inputs that changed this build, transitively, each once. Set, like the three fields below, only on a task whose rule ran this build (`ran-this-build`, `ran-unlogged`), and not on a build.db's first build; absent when zero. |
+| `rootCause` | attribution (S5) | True when `upstreamChangedCount` is zero: the rerun started at the task (an edited source file it reads, a changed command line, a missing output, a task that runs every build). A swift sub-event carries its driver's. |
+| `changeCauseKeys` | attribution (S5) | The nearest of those commands, each by the `key` of the task that represents it, sorted, at most 10. A command no task represents is walked through; one with no changed command upstream (or, when the walk reaches only a cycle of such commands, the nearest) is named by its manifest key. Never empty, on a report joined in the same process, while `upstreamChangedCount` isn't zero. |
+| `changeCauseKeysTruncated` | attribution (S5) | True when `changeCauseKeys` was cut at 10. |
 
 ### Dependency
 
@@ -511,6 +526,76 @@ build:
 }
 ```
 
+### Example: attribution
+
+`Classify` attributes the same Nuke edit build's reruns. The edit to
+`DataCache.swift` reran the arm64 swift driver with no changed command
+upstream, so it is a root cause; the arm64 link read the objects it
+rewrote; the universal binary read both links, so its count of 4 is the two
+links and, through them, the two drivers, while its keys name only the
+nearest two:
+
+```jsonc
+{
+  "tasks": [
+    {
+      "key": "SwiftDriver\\ Compilation Nuke normal arm64 com.apple.xcode.tools.swift.compiler (in target 'Nuke' from project 'Nuke')",
+      "target": "Nuke",
+      "tool": "SwiftDriver",
+      // times and file lists left out
+      "planned": true,
+      "ran": true,
+      "manifestKey": "P0:target-Nuke-3bebe025f6553e4f4763e06c2b1fbff0a44a791fbff50acbc3175a13e3689a81-SDKROOT:macosx27.0:SDK_VARIANT:macos:Debug:SwiftDriver Compilation Nuke normal arm64 com.apple.xcode.tools.swift.compiler",
+      "executionReason": "ran-this-build",
+      "iteration": 2,
+      "signature": "a5afd54da0d6e2bb",
+      "rootCause": true
+    },
+    {
+      "key": "Ld <DerivedData>/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/Objects-normal/arm64/Binary/Nuke normal arm64 (in target 'Nuke' from project 'Nuke')",
+      // the fields of the classification example above, then:
+      "upstreamChangedCount": 1,
+      "changeCauseKeys": [
+        "SwiftDriver\\ Compilation Nuke normal arm64 com.apple.xcode.tools.swift.compiler (in target 'Nuke' from project 'Nuke')"
+      ]
+    },
+    {
+      "key": "CreateUniversalBinary <DerivedData>/Build/Products/Debug/Nuke.framework/Versions/A/Nuke normal arm64\\ x86_64 (in target 'Nuke' from project 'Nuke')",
+      "target": "Nuke",
+      "tool": "CreateUniversalBinary",
+      // times, file lists and args left out
+      "planned": true,
+      "ran": true,
+      "priority": 2,
+      "manifestKey": "P2:target-Nuke-3bebe025f6553e4f4763e06c2b1fbff0a44a791fbff50acbc3175a13e3689a81-SDKROOT:macosx27.0:SDK_VARIANT:macos:Debug:CreateUniversalBinary <DerivedData>/Build/Products/Debug/Nuke.framework/Versions/A/Nuke normal arm64 x86_64",
+      "executionReason": "ran-this-build",
+      "iteration": 2,
+      "signature": "f75089a4a9b909dc",
+      "upstreamChangedCount": 4,
+      "changeCauseKeys": [
+        "Ld <DerivedData>/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/Objects-normal/arm64/Binary/Nuke normal arm64 (in target 'Nuke' from project 'Nuke')",
+        "Ld <DerivedData>/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/Objects-normal/x86_64/Binary/Nuke normal x86_64 (in target 'Nuke' from project 'Nuke')"
+      ]
+    }
+  ],
+  "rootCauseKeys": [
+    "ClangStatCache /Applications/Xcode-27.0.0.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang-stat-cache /Applications/Xcode-27.0.0.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX27.0.sdk <DerivedData>/SDKStatCaches.noindex/macosx27.0-26A425-e829b21a6f8c9b70876ba0858053c04489db99fe7804849a4777d653a8cfc1be.sdkstatcache",
+    "PhaseScriptExecution Lint <DerivedData>/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/Script-0C06C96F22E47FD1000AA0A6.sh (in target 'Nuke' from project 'Nuke')",
+    "ProcessInfoPlistFile <DerivedData>/Build/Products/Debug/Nuke.framework/Versions/A/Resources/Info.plist <DerivedData>/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/empty-Nuke.plist (in target 'Nuke' from project 'Nuke')",
+    "SwiftDriver\\ Compilation Nuke normal arm64 com.apple.xcode.tools.swift.compiler (in target 'Nuke' from project 'Nuke')",
+    "SwiftDriver\\ Compilation Nuke normal x86_64 com.apple.xcode.tools.swift.compiler (in target 'Nuke' from project 'Nuke')",
+    "SwiftDriver\\ Compilation\\ Requirements Nuke normal arm64 com.apple.xcode.tools.swift.compiler (in target 'Nuke' from project 'Nuke')",
+    "SwiftDriver\\ Compilation\\ Requirements Nuke normal x86_64 com.apple.xcode.tools.swift.compiler (in target 'Nuke' from project 'Nuke')"
+  ]
+}
+```
+
+`rootCause` is per task, `rootCauseKeys` per command: the drivers'
+sub-events (their compile, emit-module, job-discovery and planning rows)
+carry their driver's `rootCause`, so 21 of the build's 31 attributed tasks
+are root causes, under 7 keys. The keys are Task keys, so they keep the
+log's `\ ` escapes, as the drivers' and `CreateUniversalBinary`'s do.
+
 ### Source records
 
 What each reader returns, and the Report fields it feeds.
@@ -520,8 +605,8 @@ What each reader returns, and the Report fields it feeds.
 | `activitylog` | `Build` | `build`: `DescriptionHash` → `buildDescriptionHash`, the other fields by name. |
 | `activitylog` | `Command` | One `Task`: `Signature` → `key`, with `target` and `tool` read off it; `StartedAt` → `startedAt`; `Duration` → `duration`; `ran` is true. |
 | `buildplan` | `Command`, keyed by its manifest key in `Manifest.Commands` | The joined Task, or a planned-only one: the key → `manifestKey`, with `priority` and, on a planned-only task, `target` read off it (`buildplan.ParseKey`); `Inputs`, `Outputs`, `Args` by name; `Description` is the join key, and a planned-only task's `key` and `tool`. `Tool` (llbuild's label) feeds no field. Each pair of commands where one inputs a path the other outputs → one `Dependency`, however many paths link them; a directory-tree input `p/` links the producers of `p` and of every output under `p/`. |
-| `builddb` | `Snapshot` | `Iteration` (`info.iteration`) is what each matched rule's `Iteration` is compared with for `executionReason`; `Rules` holds the `RuleResult`s. `Deps` and `ClientVersion` feed no field in S4. |
-| `builddb` | `RuleResult`, keyed by its raw rule key in `Snapshot.Rules` | The Task whose `builddb.CommandKey(manifestKey)` is that key: `Iteration` → `iteration` and, with `ran`, `executionReason`; `Signature` → `signature`, as hex. `ComputedAt`, `BuiltAtStart` and `Value` feed no field in S4. A Task with a `manifestKey` but no rule is `never-built`. |
+| `builddb` | `Snapshot` | `Iteration` (`info.iteration`) is what each matched rule's `Iteration` is compared with for `executionReason`; `Rules` holds the `RuleResult`s. `Deps` is the graph attribution walks (S5); `ClientVersion` feeds no field. |
+| `builddb` | `RuleResult`, keyed by its raw rule key in `Snapshot.Rules` | The Task whose `builddb.CommandKey(manifestKey)` is that key: `Iteration` → `iteration` and, with `ran`, `executionReason`; `Signature` → `signature`, as hex. A `ComputedAt` of `info.iteration` marks the rule changed for attribution, whatever its kind (S5). `BuiltAtStart` and `Value` feed no field in S5. A Task with a `manifestKey` but no rule is `never-built`. |
 
 The `Command` behind the `Ld` task above:
 
@@ -606,18 +691,61 @@ reruns a rule whose signature changed. A signature does NOT change when a
 rule's output flips, so the diff is on Value bytes; render
 `prior=<PriorValueHex> now=<CurrentValueHex>`, not the signature.
 
-**Upstream-dependency attribution (S5):** Classify walks the current
-build.db's adjacency to attribute every ran task to its minimal upstream
-ran causes and surfaces the root-cause set. On its own it answers "which
-other re-ran task fed this one"; "whose signature changed first" needs the
-prior copy.
+**Upstream attribution (S5):** llbuild reruns a rule when an input's
+`computed_at` is past the rule's `built_at`, and `computed_at` moves only
+when the input's value changes. So for each task whose rule ran this build
+(`ran-this-build` or `ran-unlogged`), Classify walks the current build.db's
+dependencies (`builddb.Snapshot.Deps`) through the inputs whose value
+changed this build (`computed_at` == `info.iteration`), of any rule kind
+(file nodes, directory listings, …), and stops at each Command
+(`builddb.IsCommandKey`) it reaches:
+
+- `Task.ChangeCauseKeys`: the Task.Keys of the tasks that represent those
+  nearest changed Commands, sorted; at most 10, with
+  `changeCauseKeysTruncated` set when the list was cut there. A Command no
+  task represents (a description-less Gate, a stale-file removal) is
+  walked through to the nearest changed Commands beyond it; one with no
+  changed Command upstream (or, when the walk reaches only a cycle of such
+  Commands, the nearest) is named by its manifest key. So, on a report
+  joined in the same process, a non-zero `upstreamChangedCount` always
+  comes with a named cause.
+- `Task.UpstreamChangedCount`: every Command whose change reached the task
+  that way, transitively, each once.
+- `Task.RootCause`: there is no such Command, so the rerun started at the
+  task: an edited source file it reads, a changed command line, a missing
+  output, or a task that runs every build.
+- `Report.RootCauseKeys`: the Task.Keys that represent the root causes'
+  Commands, sorted, each once; a swift driver's sub-events share their
+  driver's. A root no task represents is listed by its manifest key once
+  a task's walk names it, even past the cut at 10 that leaves it out of
+  that task's `changeCauseKeys`.
+
+None of these is set on a build.db's first build (`info.iteration` 1): on
+a clean build the causes would only be the graph.
+
+A rerun that kept its value causes nothing downstream: on Nuke's edit
+build the Gates, the stale-file removals and the always-run Lint script
+phase rerun without changing, so none counts as a cause. A task that
+reruns with no changed input is still a root cause, whether or not its
+own value changed: the captured no-op Nuke build's roots are
+`ClangStatCache`, which has no inputs, the Lint phase, and
+`ProcessInfoPlistFile`, whose signature changed. Which input changed, and
+how, needs the prior copy (S6).
+
+`ClangStatCache` never takes the blame for an edit. On a real C edit build
+(a Swift package with a C target, Xcode 27.0) it reruns and its value
+changes on every build, a 2-byte rewrite of the `.sdkstatcache` header even
+on a no-op, but compiles read its virtual `<ClangStatCache …>` node, whose
+`computed_at` stays put, so no walk reaches it: on a `.c` edit `CompileC`'s
+cause is `ScanDependencies` and `Ld`'s is `CompileC`, and `ClangStatCache`
+only appears in `rootCauseKeys`.
 
 **File-change surface (`Report.FileChanges`, S6):** with a prior copy,
 Classify walks each ran Command's direct Node (file) inputs and emits
 `FileChange{NodeKey, DownstreamTaskKey}` for every Node whose Value BLOB
 differs from the prior copy. This answers "which source file changed and
-what consumed it" directly; the Command-level diff alone collapses every
-change into whatever sits atop llbuild's chain (usually `ClangStatCache`).
+what consumed it": attribution names the Commands that changed, not which
+file did.
 
 ### Value-diff coverage — byte-level and FileInfo
 
@@ -712,22 +840,20 @@ Command Values get the byte-level diff only.
   record that the flat walk doesn't read (the nesting-aware walk, ACI-5725,
   will). Their rules carry the Building log's iteration, yet the Testing
   log has a section for each, so they classify `unclassified`.
-- **Head-of-chain rules excluded from `RootCauseKeys` (S5).** `ClangStatCache`
-  (header stat cache, refreshed every build), llbuild's
-  `stale-file-removal` and `build-headers-stale-file-removal` fire on every
-  build regardless of source edits. `isHeadOfChain` filters them from the
-  Report-level `RootCauseKeys` and from `ChangeCauseKeys`; a Task's own
-  `RootCause` still reflects the raw walk. Extend the helper when a new
-  per-build rule turns up.
-- **Gate rules walked through transparently (S5).** llbuild's phony
-  `Gate target-X:all` rules have no work of their own. `ChangeCauseKeys`
-  recurses through each direct-upstream Gate (bounded at 3 hops) to surface
-  its real Command upstream.
-- **`ChangeCauseKeys` falls through to the nearest ran ancestor (S5).**
-  When the one-hop walk yields no ran Command but the transitive walk shows
-  some, Classify surfaces the frontier of ran ancestors, so the field is
-  never empty while `UpstreamRanCount > 0`. Keys may be direct or the
-  nearest transitive ran ancestor.
+- **A build.db's first build is not attributed (S5).** At
+  `info.iteration` 1 llbuild had built no rule, so it ran each one without
+  checking its inputs, and every value is new. A fresh DerivedData on CI is
+  always this case. A task new since the previous build is the same case on
+  its own, but is still attributed: to the changed Commands upstream of it,
+  not to why it ran.
+- **A change from an earlier build is not seen (S5).** A task rerun for an
+  input that changed in a build that did not build it (a cancelled build,
+  another scheme) has no input that changed this build, so it is a root
+  cause.
+- **An edited file beside a changed Command is not a root cause (S5).** A
+  task that read an edited file and also a changed Command's output is
+  attributed to the Command, not counted as a root cause; S6's
+  `FileChanges` names the file.
 
 ## Phasing
 
@@ -736,7 +862,7 @@ Command Values get the byte-level diff only.
 | S2 | xcactivitylog → flat list of tasks with duration. No manifest, no build.db. |
 | S3 | manifest join: `Planned`, Inputs / Outputs / Args and `Priority` / `ManifestKey` from the Command a row's description and target match (`\X` escapes and whitespace runs normalized); swift sub-events (`SwiftCompile`, `SwiftEmitModule`, `SwiftDriverJobDiscovery` and the driver's `SwiftDriver <target>` planning row) attributed to their target's driver for their arch, `SwiftDriver Compilation Requirements` for the emit-module job's rows (the plain driver when the plan has none) and `SwiftDriver Compilation` for the rest, told apart by project among same-arch drivers (none unless exactly one is the row's project's), each driver's file lists on one row; planned-only tasks; Dependency edges between Task.Keys. |
 | S4 | build.db read (`builddb.Read`, `modernc.org/sqlite`, pure Go) → `Task.ExecutionReason` / `Task.Iteration` / `Task.Signature`; `Iteration` is `built_at`, an iteration counter, not a wall-clock timestamp. |
-| S5 | Upstream attribution over the `rule_results.dependencies` adjacency: `C -> N -> C` two-hop walks, `Task.UpstreamRanCount`, `Task.RootCause`, `Task.ChangeCauseKeys` (truncated at 10 + `…`), Report-level `RootCauseKeys`; head-of-chain filter, Gate walk-through, nearest-ran-ancestor fallthrough. |
+| S5 | Upstream attribution over the `rule_results.dependencies` adjacency: from each task whose rule ran this build, through the inputs whose value changed this build (`computed_at` == `info.iteration`) to the nearest changed Commands: `Task.ChangeCauseKeys` (Task.Keys, or the manifest key of a Command no task represents, at most 10) and `ChangeCauseKeysTruncated`, `Task.UpstreamChangedCount`, `Task.RootCause`, `Report.RootCauseKeys`; none on a build.db's first build. |
 | S6 | Classification against the prior copy: `Task.SignatureChanged`, `PriorValueHex` / `CurrentValueHex`, byte-level diff and `FileInfo`, `new-task`, `Report.FileChanges`; `precedes()` drops a copy another build came between. |
 | S7 | `Run`, one entry point: partial reports, `build.derivedDataPath`, the prior status, the build.db stage's budget. |
 | S8 | Pre-build capture: clone (copy fallback up to a cap) bracketed by `whileUnchanged`; the copy kept between builds, one per DerivedData; dead-owner and TTL sweeps. |
@@ -768,10 +894,11 @@ in `buildanalyzer`, which nothing under it imports.
   - `builddb/` — the `modernc.org/sqlite` reader for build.db:
     `builddb.Locate` finds it, `builddb.Read` returns a `Snapshot` of its
     rules, adjacency included, and `builddb.CommandKey` names a manifest
-    command's rule (S4); `Snapshot.WithPrior` and `precedes()` (S6); the
-    `FileInfo` value decode and the node-key kinds (S6b); `builddb.WrittenAt`
-    and `builddb.Unchanged` (S7); `builddb.WhileUnchanged` (S8).
-    `builddbtest/` writes build.db fixtures for tests.
+    command's rule (S4); `builddb.IsCommandKey` and `builddb.ManifestKey`
+    (S5); `Snapshot.WithPrior` and `precedes()` (S6); the `FileInfo` value
+    decode and the node-key kinds (S6b); `builddb.WrittenAt` and
+    `builddb.Unchanged` (S7); `builddb.WhileUnchanged` (S8). `builddbtest/`
+    writes build.db fixtures for tests.
   - `filehash/` — the stat-checked, budgeted hashing of input files (S6b).
   - `internal/ctxio/` — reads a context can cut short, shared by the
     readers (S7).
@@ -788,7 +915,7 @@ in `buildanalyzer`, which nothing under it imports.
     attributes reruns (S5) and sets `valueChanged` and the skip reason
     (S6).
   - `attribution.go` — the walk through changed inputs to the nearest
-    changed Commands (S5).
+    changed Commands, each rule's resolved once per Classify (S5).
   - `priordiff.go` — the per-task diff against the prior copy (S6).
   - `inputfiles.go` — `ListInputFiles`: the plan's input files, their
     classes and the cap (S6b).

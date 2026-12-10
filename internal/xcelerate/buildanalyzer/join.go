@@ -125,6 +125,7 @@ func JoinManifest(report *Report, manifest buildplan.Manifest) {
 	}
 
 	report.Dependencies = deriveDependencies(entries, taskKeys)
+	report.taskKeys = taskKeys
 }
 
 // Private — manifest join

@@ -49,7 +49,7 @@ type Task struct {
 
 	// ExecutionReason is the build.db bucket; empty when no build.db was read or the task has no
 	// ManifestKey. A swift-driver sub-event shares its driver's ManifestKey, so it carries the driver
-	// rule's reason, Iteration and Signature.
+	// rule's reason, Iteration, Signature and attribution.
 	ExecutionReason ExecutionReason `json:"executionReason,omitempty"`
 	// Iteration is the llbuild build-counter the rule row carries: the snapshot's current iteration
 	// when the task ran this build, lower when its result was reused from an earlier build. Zero when
@@ -59,6 +59,20 @@ type Task struct {
 	// a rule whose signature changed. Empty when no build.db row matched or
 	// its signature is NULL.
 	Signature string `json:"signature,omitempty"`
+
+	// UpstreamChangedCount counts the Commands whose changed value reached this task through inputs
+	// that changed this build; set, like RootCause and ChangeCauseKeys, when the task's rule ran this
+	// build and it was not the build.db's first.
+	UpstreamChangedCount int `json:"upstreamChangedCount,omitempty"`
+	// RootCause marks a rerun no changed Command explains: a changed source file or command line, a
+	// missing output, or a task that runs every build.
+	RootCause bool `json:"rootCause,omitempty"`
+	// ChangeCauseKeys are the Task.Keys of the nearest of those Commands, sorted, at most 10;
+	// ChangeCauseKeysTruncated marks a list cut there. A Command no task represents, such as a Gate,
+	// is walked through to the nearest beyond it; one with no changed Command upstream (or, when the
+	// walk reaches only a cycle of such Commands, the nearest) is named by its manifest key.
+	ChangeCauseKeys          []string `json:"changeCauseKeys,omitempty"`
+	ChangeCauseKeysTruncated bool     `json:"changeCauseKeysTruncated,omitempty"`
 }
 
 // BuildMeta is the log's longest build section.
@@ -90,4 +104,11 @@ type Report struct {
 	Build        BuildMeta    `json:"build"`
 	Tasks        []Task       `json:"tasks"`
 	Dependencies []Dependency `json:"dependencies,omitempty"`
+	// RootCauseKeys are the Task.Keys that represent the RootCause tasks' Commands, and the manifest
+	// keys of the roots no task represents that a task's walk named, even past its ChangeCauseKeys
+	// cut, sorted.
+	RootCauseKeys []string `json:"rootCauseKeys,omitempty"`
+
+	// taskKeys maps a joined Command's manifest key to the Task.Key that represents it.
+	taskKeys map[string]string
 }

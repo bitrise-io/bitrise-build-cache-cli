@@ -228,6 +228,19 @@ func TestRead_ListsEachDepOnce(t *testing.T) {
 	assert.Equal(t, []string{"N/a.o", "N/c.o", "N/b.o"}, snap.Deps["CP0:::Ld"], "first plain slot wins the order")
 }
 
+func TestCommandKey_RoundTripsAManifestKey(t *testing.T) {
+	const manifestKey = "P0:target-App-SDKROOT:macosx:Debug:Ld /dd/App normal"
+
+	key := CommandKey(manifestKey)
+
+	assert.Equal(t, "C"+manifestKey, key)
+	assert.True(t, IsCommandKey(key))
+	assert.Equal(t, manifestKey, ManifestKey(key))
+	for _, other := range []string{"N/obj/a.o", "D/obj/", "S\x00/obj/x", "N<gate>", ""} {
+		assert.False(t, IsCommandKey(other), "%q", other)
+	}
+}
+
 func TestLocate_PresentAndAbsent(t *testing.T) {
 	dir := t.TempDir()
 	path, err := Locate(dir)
