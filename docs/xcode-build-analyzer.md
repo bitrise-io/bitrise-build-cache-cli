@@ -170,13 +170,14 @@ Top-level shape:
 
 The manifest is the authoritative "what Xcode planned to do" input.
 
-### 3. `.xcactivitylog` — executed tasks + outcomes
+### 3. `.xcactivitylog` — executed tasks + timing
 
 Path: `~/Library/Developer/Xcode/DerivedData/<Proj>-<hash>/Logs/Build/<UUID>.xcactivitylog`
 
 Gzipped SLF; current logs start `SLF013#` (format version 13). Source of
-"did this plan actually run, and with what outcome". Each executed command
-is an `IDEActivityLogCommandInvocationSection` carrying:
+"did this plan actually run, and for how long"; per-task outcomes wait on
+the nesting-aware walk (see **Failure reason** under Goals). Each executed
+command is an `IDEActivityLogCommandInvocationSection` carrying:
 
 - `signature` — becomes `Task.Key`. It matches the manifest command's
   `description` modulo the `(in target 'X' from project 'Y')` suffix, so
@@ -230,15 +231,17 @@ a re-parse.
 
 A `Report` is one build: `build` (a `BuildMeta`) describes the log's
 primary build section, and `tasks` holds one `Task` per command the log
-ran, in log order. A Task's `key` is its identity within the Report.
-Each stage fills its own fields; the tables say which stage sets each.
+ran, in log order. A Task's `key` is the section signature, which can
+repeat within a Report: a target built for two SDKs runs some of its
+signatures twice. Each stage fills its own fields; the tables say which
+stage sets each.
 
 ### Report
 
 | Field | Set by | Meaning |
 |---|---|---|
 | `build` | log read (S2) | The log's primary build, a `BuildMeta`. |
-| `tasks` | log read (S2) | One `Task` per command section in the log, in log order. |
+| `tasks` | log read (S2) | One `Task` per command section in the log, in log order; `null`, not `[]`, when the log has none. |
 
 ### BuildMeta
 
@@ -255,7 +258,7 @@ Each stage fills its own fields; the tables say which stage sets each.
 |---|---|---|
 | `key` | log read (S2) | The section signature. |
 | `target` | log read (S2) | The name in the signature's `in target 'X'` clause; absent when there is none. |
-| `tool` | log read (S2) | The signature's first word (`Ld`, `SwiftCompile`, …). |
+| `tool` | log read (S2) | The signature's first word as written (`Ld`, `SwiftCompile`, …): a prose signature gives a prose word (`Create` from `Create build request`), and an escaped space keeps its backslash (`SwiftDriver\`). |
 | `startedAt` | log read (S2) | When the section started, UTC. |
 | `duration` | log read (S2) | How long it ran, in nanoseconds. |
 | `ran` | log read (S2) | True: the log has a section for the task. |
@@ -264,7 +267,7 @@ Each stage fills its own fields; the tables say which stage sets each.
 
 `ReadReport` on the CasProbe sample log
 (`internal/xcactivitylog/testdata/sample.xcactivitylog`), three of its 340
-tasks:
+tasks (home and DerivedData paths anonymised):
 
 ```jsonc
 {
@@ -498,9 +501,7 @@ of executed tasks, already better than `xcodebuild -verbose` greps).
     finds a DerivedData's newest log. The tokenizer for the SLF encoding
     is `internal/xcactivitylog/slf`.
   - `report.go` — `ReadReport` turns those Commands into Tasks, target and
-    tool read off the signature; v1's `JoinManifest` annotates them with
-    Planned/Tool/Inputs/Outputs and emits `Dependency` edges from the
-    manifest's input/output file-path join.
+    tool read off the signature.
   - `dot.go` — pure stdlib Graphviz `.dot` renderer (v1); nodes
     color-coded green/grey, with v2's `penwidth` bump for
     `ran-this-build` borders.
