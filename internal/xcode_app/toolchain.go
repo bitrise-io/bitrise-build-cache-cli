@@ -98,7 +98,7 @@ func RenderToolchainInfoPlist(proxySocketPath, pluginPath string) ([]byte, error
 		return nil, errors.New("CAS plugin path is empty")
 	}
 
-	return []byte(marshalToolchainPlist(toolchainOverrideBuildSettings(proxySocketPath, pluginPath))), nil
+	return []byte(marshalToolchainPlist(ToolchainID, ToolchainDisplayName, toolchainOverrideBuildSettings(proxySocketPath, pluginPath))), nil
 }
 
 // InstallToolchain writes a thin toolchain bundle that shadows
@@ -349,8 +349,8 @@ func symlinkDeveloperDir(installPath, defaultToolchainPath, anchorToolchainPath 
 }
 
 // marshalToolchainPlist is hand-written because encoding/xml does not emit the
-// DOCTYPE Xcode's plist parser requires.
-func marshalToolchainPlist(overrideSettings map[string]any) string {
+// DOCTYPE Xcode's plist parser requires. Nil overrideSettings omits the key.
+func marshalToolchainPlist(id, displayName string, overrideSettings map[string]any) string {
 	keys := make([]string, 0, len(overrideSettings))
 	for k := range overrideSettings {
 		keys = append(keys, k)
@@ -364,22 +364,24 @@ func marshalToolchainPlist(overrideSettings map[string]any) string {
 	b.WriteString(`<plist version="1.0">` + "\n")
 	b.WriteString("<dict>\n")
 	writeKey(&b, "Identifier")
-	writeString(&b, ToolchainID)
+	writeString(&b, id)
 	writeKey(&b, "DisplayName")
-	writeString(&b, ToolchainDisplayName)
+	writeString(&b, displayName)
 	writeKey(&b, "CompatibilityVersion")
 	fmt.Fprintf(&b, "\t<integer>%d</integer>\n", ToolchainCompatibilityVersion)
 	writeKey(&b, "CompatibilityVersionDisplayString")
 	writeString(&b, ToolchainCompatibilityVersionDisplay)
-	writeKey(&b, "OverrideBuildSettings")
-	b.WriteString("\t<dict>\n")
-	for _, k := range keys {
-		b.WriteString("\t\t<key>")
-		b.WriteString(xmlEscape(k))
-		b.WriteString("</key>\n")
-		writeOverrideValue(&b, overrideSettings[k])
+	if overrideSettings != nil {
+		writeKey(&b, "OverrideBuildSettings")
+		b.WriteString("\t<dict>\n")
+		for _, k := range keys {
+			b.WriteString("\t\t<key>")
+			b.WriteString(xmlEscape(k))
+			b.WriteString("</key>\n")
+			writeOverrideValue(&b, overrideSettings[k])
+		}
+		b.WriteString("\t</dict>\n")
 	}
-	b.WriteString("\t</dict>\n")
 	b.WriteString("</dict>\n</plist>\n")
 
 	return b.String()

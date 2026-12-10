@@ -1,7 +1,8 @@
 // Package main is the Bitrise Build Cache compiler trampoline. Installed as a
 // copy over io.bitrise.cas.xctoolchain/usr/bin/{swiftc,clang,swift}; probes
 // the proxy socket, auto-starts it when absent, resolves the real toolchain
-// binary and syscall.Execs into it.
+// binary and syscall.Execs into it. As io.bitrise.dsymutil.xctoolchain's
+// usr/bin/dsymutil it wires the build's CAS into dsymutil instead.
 package main
 
 import (
@@ -14,6 +15,15 @@ import (
 
 func main() {
 	name := filepath.Base(os.Args[0])
+
+	if name == trampoline.DsymutilName {
+		if err := trampoline.RunDsymutil(os.Args, os.Environ()); err != nil {
+			fmt.Fprintf(os.Stderr, "bitrise trampoline: dsymutil: %v\n", err)
+			os.Exit(127)
+		}
+
+		return
+	}
 
 	trampoline.EnsureProxy()
 

@@ -42,6 +42,7 @@ import (
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/invocationlog"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/xcodeargs"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/xcresult"
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcode_app"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/pkg/common/childstats"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/proto/llvm/session"
 )
@@ -88,7 +89,7 @@ const (
 
 //go:generate moq -out mocks/runner_mock.go -pkg mocks . XcodeRunner
 type XcodeRunner interface {
-	Run(ctx context.Context, args []string) xcodeargs.RunStats
+	Run(ctx context.Context, args []string, env []string) xcodeargs.RunStats
 }
 
 // rootCmd represents the base command when called without any subcommands
@@ -396,6 +397,8 @@ type XcodebuildRunner struct {
 	xcresultParser xcresult.Parser
 	// resolveCredential re-resolves after the build. If nil, the live resolver is used.
 	resolveCredential func(ctx context.Context) (authpkg.Credential, authpkg.Origin, error)
+	// evalSymlinks resolves developer dirs. If nil, filepath.EvalSymlinks is used.
+	evalSymlinks func(string) (string, error)
 }
 
 // resolveOsProxy returns the configured OsProxy or the production default.
@@ -450,7 +453,7 @@ func (c *XcodebuildRunner) Run(ctx context.Context) xcodeargs.RunStats {
 		}
 	}
 
-	runStats := c.XcodeRunner.Run(ctx, toPass)
+	runStats := c.XcodeRunner.Run(ctx, toPass, dsymutilShimEnv(toPass))
 	if runStats.Error != nil {
 		c.Logger.TErrorf(MsgInvocationFailed, time.Duration(runStats.DurationMS)*time.Millisecond, runStats.Error)
 	} else {
@@ -510,7 +513,7 @@ func (c *XcodebuildRunner) Run(ctx context.Context) xcodeargs.RunStats {
 func (c *XcodebuildRunner) runPassthrough(ctx context.Context, args []string) xcodeargs.RunStats {
 	c.Logger.TDebugf("xcodebuild wrapper passthrough for query invocation")
 
-	runStats := c.XcodeRunner.Run(ctx, args)
+	runStats := c.XcodeRunner.Run(ctx, args, nil)
 	if runStats.Error != nil {
 		c.Logger.TErrorf(MsgInvocationFailed, time.Duration(runStats.DurationMS)*time.Millisecond, runStats.Error)
 	} else {
@@ -871,6 +874,9 @@ func (c *XcodebuildRunner) assembleArgs() []string {
 	maps.Copy(additional, xcodeargs.BuildCacheArgs(c.Config.NoSwiftCache))
 	if p := c.resolvePaths(); p.Home != "" {
 		additional["COMPILATION_CACHE_CAS_PATH"] = p.XcodeManagedCASDir()
+		if c.selectsDsymutilToolchain(p) {
+			additional["TOOLCHAINS"] = dsymutilToolchains
+		}
 	}
 
 	diagnosticRemarks := "NO"
@@ -919,6 +925,65 @@ func (c *XcodebuildRunner) assembleArgs() []string {
 	}
 
 	return c.appendResultBundleArg(append(toPass, extraArgv...))
+}
+
+const dsymutilToolchains = xcode_app.DsymutilToolchainID + " $(inherited)"
+
+func (c *XcodebuildRunner) selectsDsymutilToolchain(p paths.Paths) bool {
+	argv := c.XcodeArgs.Args(nil)
+	if !slices.Contains(argv, "archive") && !slices.Contains(argv, "install") {
+		c.Logger.TDebugf("dsymutil CAS toolchain not selected: neither archive nor install")
+
+		return false
+	}
+	if !xcode_app.DsymutilToolchainInstalled(p.XcodeDsymutilToolchainBundleDir(), p.XcodeDsymutilToolchainsLinkPath()) {
+		c.Logger.TDebugf("dsymutil CAS toolchain not selected: not installed")
+
+		return false
+	}
+	if userSelectsToolchain(argv) || os.Getenv("TOOLCHAINS") != "" {
+		c.Logger.TDebugf("dsymutil CAS toolchain not selected: the invocation sets its own toolchain")
+
+		return false
+	}
+
+	evalSymlinks := c.evalSymlinks
+	if evalSymlinks == nil {
+		evalSymlinks = filepath.EvalSymlinks
+	}
+	if !xcelerate.UsesSelectedXcode(c.Config.OriginalXcodebuildPath, os.Getenv("DEVELOPER_DIR"), evalSymlinks) {
+		c.Logger.TDebugf("dsymutil CAS toolchain not selected: the build does not use the xcode-select Xcode")
+
+		return false
+	}
+
+	return true
+}
+
+func userSelectsToolchain(argv []string) bool {
+	_, set := xcodeargs.LastBuildSetting(argv, "TOOLCHAINS")
+
+	return set || xcodeargs.LastFlagValue(argv, "toolchain") != ""
+}
+
+// dsymutilShimEnv hands the command-line CAS to the dsymutil shim; wrapper builds write no .cas-config.
+func dsymutilShimEnv(argv []string) []string {
+	if toolchains, _ := xcodeargs.LastBuildSetting(argv, "TOOLCHAINS"); toolchains != dsymutilToolchains {
+		return nil
+	}
+	casPath := xcodeargs.LastBuildSettingPath(argv, "COMPILATION_CACHE_CAS_PATH")
+	if casPath == "" {
+		return nil
+	}
+	pluginPath := xcodeargs.LastBuildSettingPath(argv, "COMPILATION_CACHE_PLUGIN_PATH")
+	if pluginPath == "" {
+		pluginPath = paths.XcodeSelectLinkCASPluginPath()
+	}
+
+	return []string{
+		paths.TrampolineDsymutilCASPathEnv + "=" + paths.CASPluginStoreDir(casPath),
+		paths.TrampolineDsymutilCASPluginPathEnv + "=" + pluginPath,
+	}
 }
 
 // Deterministic per InvocationID so argv-inject, parse and cleanup agree without extra state.

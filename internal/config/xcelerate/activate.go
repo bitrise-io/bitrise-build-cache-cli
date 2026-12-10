@@ -95,30 +95,7 @@ func Activate(
 	stopProxyOnConfigDelta(logger, osProxy, previous, config)
 
 	if runtime.GOOS == "darwin" {
-		// Resolve the CAS plugin path once so the toolchain install and the IDE
-		// xcconfig cannot diverge: both consume the same string. developerDir is
-		// best-effort; the env + anchor-rooted fallbacks still produce a valid
-		// plugin path when it cannot be resolved.
-		developerDir, err := resolveDeveloperDir(ctx, commandFunc, config.OriginalXcodebuildPath)
-		if err != nil {
-			logger.Warnf("Could not resolve Xcode developer dir for toolchain install: %s", err)
-		}
-		pluginPath := ResolveCASPluginPath(envs, developerDir, osProxy)
-
-		if developerDir != "" {
-			// Install the toolchain BEFORE writing the override xcconfig: the writer
-			// probes install state and omits `TOOLCHAINS = <id>` when the bundle is
-			// missing, which otherwise would make Xcode fail to resolve the toolchain
-			// for SPM package targets.
-			installXcodeToolchain(ctx, logger, osProxy, config.ProxySocketPath, developerDir, pluginPath)
-		}
-
-		// Failure is non-fatal: the override is only consumed by the IDE flow.
-		if err := xcode_app.WriteOverrideXCConfig(osProxy, envs, config.ProxySocketPath, pluginPath); err != nil {
-			logger.Warnf("Could not write Xcode.app override xcconfig: %s", err)
-		} else {
-			logger.Debugf("Wrote Xcode.app override xcconfig")
-		}
+		installXcodeAppIntegration(ctx, logger, osProxy, commandFunc, envs, config.OriginalXcodebuildPath, config.ProxySocketPath)
 	}
 
 	ensureLogDir(logger, osProxy)
@@ -359,4 +336,36 @@ func addXcelerateCommandToPathWithScriptWrapper(
 	exporter.ExportToShellRC(XcelerateShellRCBlockName, fmt.Sprintf("export PATH=%s:$PATH", binPath))
 
 	return nil
+}
+
+func installXcodeAppIntegration(
+	ctx context.Context,
+	logger log.Logger,
+	osProxy utils.OsProxy,
+	commandFunc utils.CommandFunc,
+	envs map[string]string,
+	originalXcodebuildPath, proxySocketPath string,
+) {
+	// Resolve the CAS plugin path once so the toolchain install and the IDE
+	// xcconfig cannot diverge: both consume the same string. developerDir is
+	// best-effort; the env + anchor-rooted fallbacks still produce a valid
+	// plugin path when it cannot be resolved.
+	developerDir, err := resolveDeveloperDir(ctx, commandFunc, originalXcodebuildPath)
+	if err != nil {
+		logger.Warnf("Could not resolve Xcode developer dir for toolchain install: %s", err)
+	}
+	pluginPath := ResolveCASPluginPath(envs, developerDir, osProxy)
+
+	// Install the toolchain BEFORE writing the override xcconfig: the writer
+	// probes install state and omits `TOOLCHAINS = <id>` when the bundle is
+	// missing, which otherwise would make Xcode fail to resolve the toolchain
+	// for SPM package targets.
+	installXcodeToolchain(ctx, logger, osProxy, proxySocketPath, developerDir, pluginPath, envs[EnvSkipDsymutilShim] != "", xcode_app.DsymutilSupportsCAS)
+
+	// Failure is non-fatal: the override is only consumed by the IDE flow.
+	if err := xcode_app.WriteOverrideXCConfig(osProxy, envs, proxySocketPath, pluginPath); err != nil {
+		logger.Warnf("Could not write Xcode.app override xcconfig: %s", err)
+	} else {
+		logger.Debugf("Wrote Xcode.app override xcconfig")
+	}
 }

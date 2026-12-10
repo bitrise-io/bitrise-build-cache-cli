@@ -1,6 +1,8 @@
 package xcodeargs_test
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -8,6 +10,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
+	"github.com/stretchr/testify/require"
 
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/xcodeargs"
 )
@@ -478,4 +481,28 @@ func Test_BuildCacheArgs(t *testing.T) {
 		assert.Equal(t, "YES", xcodeargs.CacheArgs[xcodeargs.SwiftUseIntegratedDriverKey])
 		assert.Equal(t, "swift c c++ objective-c objective-c++", xcodeargs.CacheArgs[xcodeargs.SupportedLanguagesKey])
 	})
+}
+
+func Test_LastBuildSetting(t *testing.T) {
+	argv := []string{"build", "TOOLCHAINS=a", "OTHER=x", "TOOLCHAINS=b", "TOOLCHAINS_EXTRA=c"}
+
+	v, ok := xcodeargs.LastBuildSetting(argv, "TOOLCHAINS")
+	assert.True(t, ok)
+	assert.Equal(t, "b", v)
+
+	v, ok = xcodeargs.LastBuildSetting([]string{"build", "TOOLCHAINS="}, "TOOLCHAINS")
+	assert.True(t, ok)
+	assert.Empty(t, v)
+
+	_, ok = xcodeargs.LastBuildSetting([]string{"build", "-TOOLCHAINS", "x"}, "TOOLCHAINS")
+	assert.False(t, ok)
+}
+
+func Test_LastBuildSettingPath(t *testing.T) {
+	cwd, err := os.Getwd()
+	require.NoError(t, err)
+
+	assert.Equal(t, "/abs/cas", xcodeargs.LastBuildSettingPath([]string{"CAS=/abs/cas"}, "CAS"))
+	assert.Equal(t, filepath.Join(cwd, "rel/cas"), xcodeargs.LastBuildSettingPath([]string{"CAS=rel/cas"}, "CAS"))
+	assert.Empty(t, xcodeargs.LastBuildSettingPath([]string{"build"}, "CAS"))
 }

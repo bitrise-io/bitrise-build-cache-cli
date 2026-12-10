@@ -329,10 +329,12 @@ func (p *fakeXcresultParser) Parse(_ context.Context, _ string) xcresult.Summary
 type recordingXcodeRunner struct {
 	stats    xcodeargs.RunStats
 	lastArgs []string
+	lastEnv  []string
 }
 
-func (r *recordingXcodeRunner) Run(_ context.Context, args []string) xcodeargs.RunStats {
+func (r *recordingXcodeRunner) Run(_ context.Context, args []string, env []string) xcodeargs.RunStats {
 	r.lastArgs = append([]string(nil), args...)
+	r.lastEnv = append([]string(nil), env...)
 
 	return r.stats
 }
