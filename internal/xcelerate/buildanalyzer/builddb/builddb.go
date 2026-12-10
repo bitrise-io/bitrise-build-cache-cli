@@ -131,7 +131,7 @@ func readBuildDB(ctx context.Context, path string) (Snapshot, error) {
 // whileUnchanged makes up for the missing lock.
 func openBuildDB(path string) (*sql.DB, error) {
 	query := "mode=ro&immutable=1"
-	if info, err := os.Stat(path + "-wal"); err == nil && info.Size() > 0 {
+	if info, err := os.Stat(path + paths.XcodeBuildDBWALSuffix); err == nil && info.Size() > 0 {
 		query = "mode=ro"
 	}
 

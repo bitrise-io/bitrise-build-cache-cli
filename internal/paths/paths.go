@@ -177,6 +177,9 @@ const (
 	// XcodeBuildDBFileName is llbuild's database, shared by every build request, directly under XcodeBuildDataDir.
 	XcodeBuildDBFileName = "build.db"
 
+	// XcodeBuildDBWALSuffix ends the write-ahead log SQLite keeps beside XcodeBuildDBFileName.
+	XcodeBuildDBWALSuffix = "-wal"
+
 	// xcodeBuildLogsRelative is the DerivedData-relative dir holding build .xcactivitylogs.
 	xcodeBuildLogsRelative = "Logs/Build"
 )
