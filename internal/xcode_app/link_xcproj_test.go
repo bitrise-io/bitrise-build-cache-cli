@@ -497,7 +497,6 @@ func TestXcprojPrepare_reparseFailureIsAPrepareError(t *testing.T) {
 	require.ErrorContains(t, err, "no longer parses")
 }
 
-// failingXcprojWrites fails every write of a project.xcproj.
 type failingXcprojWrites struct {
 	utils.DefaultOsProxy
 }

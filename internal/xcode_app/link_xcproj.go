@@ -286,7 +286,7 @@ func (u *xcprojUnlinker) unlink() {
 	if !removedEntry {
 		return
 	}
-	// No configuration may reference the sibling any more, but its file still goes with its entry.
+	// Unwire the sibling along with its entry, even when no configuration references it any more.
 	if info, err := u.osProxy.Stat(u.doc.siblingPath); err == nil && !info.IsDir() {
 		u.xcconfigs = appendUnique(u.xcconfigs, u.doc.siblingPath)
 	}
