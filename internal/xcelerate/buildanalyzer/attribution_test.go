@@ -5,6 +5,7 @@ package buildanalyzer
 import (
 	"fmt"
 	"maps"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -290,6 +291,33 @@ func TestClassify_FlagsATruncatedChangeCauseKeys(t *testing.T) {
 			assert.Equal(t, n, leaf.UpstreamChangedCount)
 		})
 	}
+}
+
+func TestClassify_ListsARootNoTaskRepresentsPastTheCauseCut(t *testing.T) {
+	deps := make([]string, keyListLimit)
+	for i := range deps {
+		deps[i] = fmt.Sprintf("dep%02d", i)
+	}
+	report := ranTasks(append([]string{"leaf"}, deps...)...)
+	snap := builddb.Snapshot{
+		Iteration: 2,
+		Rules:     rules(2, 2, "Cleaf", "CzzGate", "N<gate>"),
+		Deps:      map[string][]string{"N<gate>": {"CzzGate"}, "Cleaf": {"N<gate>"}},
+	}
+	for _, command := range deps {
+		node := "N/obj/" + command + ".o"
+		maps.Copy(snap.Rules, rules(2, 2, builddb.CommandKey(command), node))
+		snap.Deps[node] = []string{builddb.CommandKey(command)}
+		snap.Deps["Cleaf"] = append(snap.Deps["Cleaf"], node)
+	}
+
+	require.NoError(t, Classify(t.Context(), report, snap))
+
+	leaf := report.Tasks[0]
+	assert.Equal(t, deps, leaf.ChangeCauseKeys, "zzGate sorts last and is cut")
+	assert.True(t, leaf.ChangeCauseKeysTruncated)
+	assert.Equal(t, keyListLimit+1, leaf.UpstreamChangedCount)
+	assert.Equal(t, append(slices.Clone(deps), "zzGate"), report.RootCauseKeys)
 }
 
 func TestClassify_AttributesOnlyRulesThatRanThisBuild(t *testing.T) {
