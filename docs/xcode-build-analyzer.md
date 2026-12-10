@@ -22,7 +22,8 @@ has merged.
 | S3 | manifest join |
 | S4 | build.db read and execution-reason classification |
 | S5 | upstream attribution |
-| S6 | classification against a prior build.db: signature and value diff, `new-task`, `FileChanges` |
+| S6 | `valueChanged` from llbuild's `computed_at`, and `skipped-failed-input` and `skipped-not-started` from its value's kind; against the prior build.db, behind the `precedes()` guard: the value hashes, `signatureChanged`, `new-task` |
+| S6b | per-build input file table (path, size, mtime, mode, sha256 of project files) for server-side build compare |
 | S7 | `Run`: one entry point, partial reports, prior status, `build.derivedDataPath` |
 | S8 | pre-build capture primitive and the between-builds copy |
 | S9 | details upload client and redaction (ACI-5714) |
@@ -41,9 +42,10 @@ has merged.
 - **Dependencies**: direct input/output file edges between described
   tasks; not the full build ordering, which also runs through
   description-less Gate nodes.
-- **Execution reason**: when a task re-ran, which signature or value
-  changed vs the build.db copied right before this build, or the copy kept
-  from the previous build, when one exists.
+- **Execution reason**: when a task re-ran, which changed tasks led to it
+  and whether its own value changed; against the build.db copied right
+  before this build, or the copy kept from the previous build, when one
+  exists, also whether its signature changed or it is new.
 - **Failure reason**: the `error:` lines each task emitted, which need the
   nesting-aware walk (ACI-5725) to land on the right task.
 
@@ -66,8 +68,9 @@ question needs a copy taken before the build started (S8, wired by S13).
 - **The between-builds copy.** After each analysis, one clone of build.db
   per DerivedData is kept (replacing the previous one) until the next
   build. A wrapperless build with no Start-time capture uses it as its
-  prior, guarded by `precedes()`: if another build ran in between, the copy
-  is discarded and the prior status is `not-preceding`.
+  prior, guarded by `precedes()` (see [The prior diff](#the-prior-diff-s6)):
+  if another build ran in between, the copy is not diffed and the prior
+  status is `not-preceding`.
 - **Cost.** A clone costs metadata only on APFS. A plain copy is bounded by
   the size cap. Disk use is one transient copy per running build plus one
   kept copy per DerivedData.
@@ -148,8 +151,20 @@ observed on Xcode 26.x:
   - `start` / `end` are seconds on a clock that is not CoreFoundation
     absolute time, so they order rules within one build but can't be
     compared with the activity log's wall-clock.
-  - `signature` is an 8-byte INTEGER (int64 / uint64 bit pattern);
+  - `signature` is an 8-byte INTEGER (int64 / uint64 bit pattern) hashing
+    the task as swift-build planned it: a Command's command line, inputs
+    and outputs, and for an in-process task its action's state too, which
+    a regenerated plan can change while the manifest stays byte-identical.
+    llbuild reruns a rule whose signature changed (`BuildEngine.cpp`).
     `Task.Signature` is its big-endian bytes as 16 lowercase hex chars.
+  - `value` is the rule's llbuild `BuildValue`: a kind byte, then for an
+    input file (`ExistingInput`) or a Command (`SuccessfulCommand`) a
+    uint32 count and that many file stats (`FileInfo.h`). The analyzer
+    hashes values and reads only the kind byte: 12,
+    `PropagatedFailureCommand` (`builddb.IsPropagatedFailure`), marks a
+    command llbuild skipped for a failed or missing input, and 14,
+    `SkippedCommand` (`builddb.IsSkippedCommand`), one swift-build
+    declined to start (`BuildValue.h`).
   - `dependencies` packs the adjacency (there is no `rule_dependencies`
     table since llbuild's schema v7): little-endian uint64 slots of
     `key_id<<2 | singleUse<<1 | orderOnly` (llbuild's `SQLiteBuildDB.cpp`).
@@ -163,8 +178,10 @@ observed on Xcode 26.x:
   `client_version` is llbuild's key and value encoding version (9 on every
   DB seen), recorded but not checked.
 
-Telling `new-task` from a changed signature needs the build.db as it was
-before the build: the pre-build capture above.
+`new-task`, `signatureChanged` and the value hashes need the build.db as
+it was before the build: the pre-build capture above. `valueChanged`,
+`skipped-failed-input` and `skipped-not-started` do not: `computed_at` and
+the value's kind are llbuild's own records.
 
 ### 2. `manifest.json` — static planned task graph
 
@@ -262,7 +279,10 @@ JSON in an envelope:
         "iteration": 7,
         "signature": "9fc2e71583cbe7be",
         "upstreamChangedCount": 1,
-        "changeCauseKeys": ["SwiftDriver\\ Compilation Foo normal arm64 com.apple.xcode.tools.swift.compiler (in target 'Foo' from project 'Foo')"]
+        "changeCauseKeys": ["SwiftDriver\\ Compilation Foo normal arm64 com.apple.xcode.tools.swift.compiler (in target 'Foo' from project 'Foo')"],
+        "valueChanged": true,
+        "priorValueHash": "a7e894ad9c40fbfb",
+        "currentValueHash": "656a6475a7fabfe4"
       }
     ],
     "dependencies": [{ "from": "…", "to": "…" }],
@@ -347,13 +367,20 @@ fields; the tables say which stage sets each.
 | `args` | manifest join (S3) | The command's argv; only `shell` commands carry one. |
 | `priority` | manifest join (S3) | The manifest key's `P<N>:`, swift-build's task priority: a higher one is scheduled first among ready tasks. |
 | `manifestKey` | manifest join (S3) | The command's full llbuild key, `P<N>:` prefix included. |
-| `executionReason` | Classify (S4) | Why the task ran or didn't, from its command's build.db rule: `ran-this-build` (`built_at` is `info.iteration` and the log has a section), `ran-unlogged` (`built_at` is `info.iteration`, no section), `skipped-up-to-date` (an older, non-zero `built_at`, no section), `never-built` (no rule: llbuild never finished the command in this DerivedData) or `unclassified` (the rule contradicts the log or the DB). S6 adds `new-task`. Absent without a `manifestKey` or a build.db. A swift sub-event carries its driver's. |
+| `executionReason` | Classify (S4) | Why the task ran or didn't, from its command's build.db rule: `ran-this-build` (`built_at` is `info.iteration` and the log has a section), `ran-unlogged` (`built_at` is `info.iteration`, no section), `skipped-up-to-date` (an older, non-zero `built_at`, no section), `never-built` (no rule: llbuild never finished the command in this DerivedData) or `unclassified` (the rule contradicts the log or the DB). Absent without a `manifestKey` or a build.db. A swift sub-event carries its driver's. |
 | `iteration` | Classify (S4) | The rule's `built_at`: the llbuild iteration that last ran the command, a counter, not a time. Absent when no rule matched or its `built_at` is NULL. |
 | `signature` | Classify (S4) | The rule's llbuild signature, its 8 big-endian bytes as 16 lowercase hex chars; llbuild reruns a command whose signature changed. Absent when no rule matched or its `signature` is NULL. |
 | `upstreamChangedCount` | attribution (S5) | How many commands whose value changed this build reach the task's command through inputs that changed this build, transitively, each once. Set, like the three fields below, only on a task whose rule ran this build (`ran-this-build`, `ran-unlogged`), and not on a build.db's first build; absent when zero. |
 | `rootCause` | attribution (S5) | True when `upstreamChangedCount` is zero: the rerun started at the task (an edited source file it reads, a changed command line, a missing output, a task that runs every build). A swift sub-event carries its driver's. |
 | `changeCauseKeys` | attribution (S5) | The nearest of those commands, each by the `key` of the task that represents it, sorted, at most 10. A command no task represents is walked through; one with no changed command upstream (or, when the walk reaches only a cycle of such commands, the nearest) is named by its manifest key. Never empty, on a report joined in the same process, while `upstreamChangedCount` isn't zero. |
 | `changeCauseKeysTruncated` | attribution (S5) | True when `changeCauseKeys` was cut at 10. |
+| `executionReason` | Classify (S6) | Also `skipped-failed-input` (`built_at` is `info.iteration`, but the value's kind is `PropagatedFailureCommand`: llbuild skipped the command for a failed or missing input) or `skipped-not-started` (the value's kind is `SkippedCommand`: swift-build declined to start it), whether or not the log has a section. Neither has `valueChanged`, `rootCause` or causes. |
+| `executionReason` | prior diff (S6) | `new-task`: a `ran-this-build` task whose rule the prior build.db has no row for, so llbuild ran it because it had never built it. |
+| `rootCause` | prior diff (S6) | Also true on a `new-task` or `ran-unlogged` task whose rule the prior has no row for, with no `upstreamChangedCount` or `changeCauseKeys`: its inputs did not make it run. |
+| `valueChanged` | Classify (S6) | True when the rule ran this build and its value changed: its `computed_at` is `info.iteration`. Needs no prior. Absent on a build.db's first build, on a `skipped-failed-input` or `skipped-not-started` task, and with a NULL `computed_at`, which reads as 0. A swift sub-event carries its driver's, as it does the prior diff's fields. |
+| `priorValueHash`, `currentValueHash` | prior diff (S6) | On a `valueChanged` task whose rule the prior has a row for, the first 8 bytes of the SHA-256 of the prior's and of the current value, hex. Like the two fields below, absent without a prior and on a build.db's first build. |
+| `signatureChanged` | prior diff (S6) | True when the rule's signature differs from the prior row's: swift-build planned the task differently, which llbuild reruns a rule for. It doesn't change `executionReason`. |
+| `priorSignature` | prior diff (S6) | The prior row's signature, hex like `signature`, on a `signatureChanged` task. |
 
 ### Dependency
 
@@ -596,6 +623,48 @@ carry their driver's `rootCause`, so 21 of the build's 31 attributed tasks
 are root causes, under 7 keys. The keys are Task keys, so they keep the
 log's `\ ` escapes, as the drivers' and `CreateUniversalBinary`'s do.
 
+### Example: the prior diff
+
+`Classify` on the same Nuke edit build with its prior attached: the
+build.db as the build found it (`info.iteration` 1), which
+`builddb.Snapshot.WithPrior` takes, as it precedes the build. Of the 31
+tasks that ran, 27 (13 rules) have `valueChanged`, each with its value
+hashes; the Lint phase, `ProcessInfoPlistFile`, `GenerateTAPI` and
+`CodeSign` reran and reproduced their values. One task has
+`signatureChanged`, and none is `new-task`. The arm64 link rewrote its
+binary, so its value, the binary's stats, changed; `ProcessInfoPlistFile`
+reran because the build's new plan changed its signature, with no changed
+input, so it is also a root cause:
+
+```jsonc
+{
+  "tasks": [
+    {
+      "key": "Ld <DerivedData>/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/Objects-normal/arm64/Binary/Nuke normal arm64 (in target 'Nuke' from project 'Nuke')",
+      // the fields of the attribution example above, then:
+      "valueChanged": true,
+      "priorValueHash": "db5d4247e3032217",
+      "currentValueHash": "ec4dd8006ec466e8"
+    },
+    {
+      "key": "ProcessInfoPlistFile <DerivedData>/Build/Products/Debug/Nuke.framework/Versions/A/Resources/Info.plist <DerivedData>/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/empty-Nuke.plist (in target 'Nuke' from project 'Nuke')",
+      "target": "Nuke",
+      "tool": "ProcessInfoPlistFile",
+      // times and file lists left out
+      "planned": true,
+      "ran": true,
+      "manifestKey": "P0:target-Nuke-3bebe025f6553e4f4763e06c2b1fbff0a44a791fbff50acbc3175a13e3689a81-SDKROOT:macosx27.0:SDK_VARIANT:macos:Debug:ProcessInfoPlistFile <DerivedData>/Build/Products/Debug/Nuke.framework/Versions/A/Resources/Info.plist <DerivedData>/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/empty-Nuke.plist",
+      "executionReason": "ran-this-build",
+      "iteration": 2,
+      "signature": "881e5f4587baebd4",
+      "rootCause": true,
+      "signatureChanged": true,
+      "priorSignature": "707992f324817bce"
+    }
+  ]
+}
+```
+
 ### Source records
 
 What each reader returns, and the Report fields it feeds.
@@ -605,8 +674,8 @@ What each reader returns, and the Report fields it feeds.
 | `activitylog` | `Build` | `build`: `DescriptionHash` → `buildDescriptionHash`, the other fields by name. |
 | `activitylog` | `Command` | One `Task`: `Signature` → `key`, with `target` and `tool` read off it; `StartedAt` → `startedAt`; `Duration` → `duration`; `ran` is true. |
 | `buildplan` | `Command`, keyed by its manifest key in `Manifest.Commands` | The joined Task, or a planned-only one: the key → `manifestKey`, with `priority` and, on a planned-only task, `target` read off it (`buildplan.ParseKey`); `Inputs`, `Outputs`, `Args` by name; `Description` is the join key, and a planned-only task's `key` and `tool`. `Tool` (llbuild's label) feeds no field. Each pair of commands where one inputs a path the other outputs → one `Dependency`, however many paths link them; a directory-tree input `p/` links the producers of `p` and of every output under `p/`. |
-| `builddb` | `Snapshot` | `Iteration` (`info.iteration`) is what each matched rule's `Iteration` is compared with for `executionReason`; `Rules` holds the `RuleResult`s. `Deps` is the graph attribution walks (S5); `ClientVersion` feeds no field. |
-| `builddb` | `RuleResult`, keyed by its raw rule key in `Snapshot.Rules` | The Task whose `builddb.CommandKey(manifestKey)` is that key: `Iteration` → `iteration` and, with `ran`, `executionReason`; `Signature` → `signature`, as hex. A `ComputedAt` of `info.iteration` marks the rule changed for attribution, whatever its kind (S5). `BuiltAtStart` and `Value` feed no field in S5. A Task with a `manifestKey` but no rule is `never-built`. |
+| `builddb` | `Snapshot` | `Iteration` (`info.iteration`) is what each matched rule's `Iteration` is compared with for `executionReason`; `Rules` holds the `RuleResult`s. `Deps` is the graph attribution walks (S5); `ClientVersion` feeds no field. `Prior` returns the prior's `Rules` once `WithPrior` attached them; a ran rule missing there → `new-task` (S6). |
+| `builddb` | `RuleResult`, keyed by its raw rule key in `Snapshot.Rules` | The Task whose `builddb.CommandKey(manifestKey)` is that key: `Iteration` → `iteration` and, with `ran`, `executionReason`; `Signature` → `signature`, as hex. A `ComputedAt` of `info.iteration` marks the rule changed for attribution, whatever its kind (S5), and sets `valueChanged` (S6). `Value`'s kind byte → `skipped-failed-input` or `skipped-not-started` (`builddb.IsPropagatedFailure`, `builddb.IsSkippedCommand`); against the prior's row for the key, `Value` → `priorValueHash` / `currentValueHash` and `Signature` → `signatureChanged` / `priorSignature` (S6). `BuiltAtStart` feeds no field. A Task with a `manifestKey` but no rule is `never-built`. |
 
 The `Command` behind the `Ld` task above:
 
@@ -659,6 +728,22 @@ builddb.RuleResult{
 }
 ```
 
+The prior's row for the key has the same signature and a value of the same
+kind (`0x0a`, `SuccessfulCommand`) and length, built and changed at
+iteration 1; `valueChanged` comes from `ComputedAt`, the hashes from the two
+`Value`s. The `ProcessInfoPlistFile` rows, `key_names` id 496, in the prior
+and in the build.db the build left:
+
+| build.db | built_at | computed_at | signature | value |
+|---|---|---|---|---|
+| prior (`info.iteration` 1) | 1 | 1 | 8104670577417092046 | 85 bytes |
+| the build's (`info.iteration` 2) | 2 | 1 | -8638362283015476268 | 85 bytes |
+
+llbuild reran it (`built_at` 2) and its value came out the same
+(`computed_at` stays 1), so no `valueChanged`; the signatures differ, so
+`signatureChanged`, with `priorSignature` the prior's 8 big-endian bytes,
+`707992f324817bce`.
+
 ## Execution reasons — how we classify
 
 S4 classifies each task with a `ManifestKey` from its Command rule in the
@@ -669,27 +754,59 @@ build.db the log's own build left, read before a later build changes it:
 | No `rule_results` row for the task's `C`-prefixed manifest key: llbuild never finished the command in this DerivedData | `never-built` |
 | Rule's `built_at` == `info.iteration` AND the activity log has a section (`Ran == true`) | `ran-this-build` |
 | Rule's `built_at` == `info.iteration` AND no log section joined the task | `ran-unlogged` |
-| Rule's `built_at` == `info.iteration` AND the activity log has a section AND a prior copy has no rule for this key; overrides `ran-this-build` (S6) | `new-task` |
+| Rule's `built_at` == `info.iteration` AND the activity log has a section AND the joined prior build.db has no row for the key; overrides `ran-this-build` (S6) | `new-task` |
+| Rule's `built_at` == `info.iteration` AND its value's kind is `PropagatedFailureCommand`; overrides the three above (S6) | `skipped-failed-input` |
+| Rule's `built_at` == `info.iteration` AND its value's kind is `SkippedCommand`; overrides the same three (S6) | `skipped-not-started` |
 | 0 < Rule's `built_at` < `info.iteration` AND no log section | `skipped-up-to-date` |
 | Anything else: `info.iteration` or `built_at` zero, `built_at` > `info.iteration`, or older with a section | `unclassified` |
 
 `ran-unlogged` is a task llbuild ran this build that no activity-log
 section joined: Xcode logs no section for some tasks
-(`CompileAssetCatalogVariant unthinned`, `LinkAssetCatalogSignature` on
-Kickstarter), or the join missed. llbuild persists no re-evaluation, so a
-row at the current iteration always means the task ran.
+(`LinkAssetCatalogSignature` on Kickstarter), or the join missed. llbuild
+persists no re-evaluation, so a row at the current iteration means the
+task ran, unless its value's kind says llbuild did not run the command:
+`skipped-failed-input` and `skipped-not-started` below.
 
 A matched row under `info.iteration` 0 is `unclassified`: llbuild commits
 a build's rows with its iteration, which starts at 1.
 
-**Signature-change detection (S6):** orthogonal to the bucket. With a
-prior copy, a matched task whose prior rule carries a different Value BLOB
-gets `Task.SignatureChanged = true`, with `Task.PriorValueHex` /
-`Task.CurrentValueHex` holding short sha256 fingerprints of the two blobs.
-The raw `signature` column hashes the command's definition: llbuild
-reruns a rule whose signature changed. A signature does NOT change when a
-rule's output flips, so the diff is on Value bytes; render
-`prior=<PriorValueHex> now=<CurrentValueHex>`, not the signature.
+`new-task` is llbuild's own "never built" rerun reason: a rule with no row
+runs without its inputs being checked. It needs a log section, so a rule
+new since the prior that llbuild ran unlogged stays `ran-unlogged`; either
+way it is a root cause with no causes (below).
+
+`skipped-failed-input` is a task llbuild did not run because an input
+failed or is missing: it skipped the command without starting it, yet
+wrote its row at the build's iteration with the value
+`PropagatedFailureCommand` (`ExternalCommand.cpp`). The log has a section
+for it only when an input is missing: swift-build logs the missing-input
+error as the task's (`BuildOperation.swift`). It has no `valueChanged`,
+is no root cause and is not attributed. Nothing that ran names it as a
+cause: llbuild skips every command that reads such a command's output.
+On a Nuke build that continued past a Swift error, llbuild skipped 17
+Commands, 8 with a task (the `Ld`s, `CreateUniversalBinary`,
+`GenerateTAPI`, …), and none of the 22 that ran reached one through
+changed inputs. A failed build that stops at its first error mostly
+writes no such row (Known limitations).
+
+`skipped-not-started` is a task swift-build declined to start: llbuild
+asks it before starting each command (`shouldCommandStart`), and on a no
+completes the command unrun with the value `SkippedCommand`
+(`BuildSystem.cpp`), for which swift-build logs no section
+(`BuildOperation.swift`). It declines, among others, an asset catalog's
+unthinned variant outside XOJIT previews (`AssetCatalogCompiler.swift`), a
+target a `skipDependencies` build leaves out, and a macro or plugin target
+the user has not approved. llbuild reruns a rule whose value is no success, so its
+row carries every build's iteration. Like `skipped-failed-input`, it has
+no `valueChanged`, is no root cause and is not attributed. Kickstarter's
+build.db has 8, its `CompileAssetCatalogVariant unthinned` Commands.
+Unlike a failed input, a skipped one does not stop its readers: llbuild
+ran each `LinkAssetCatalog` that reads a skipped variant
+(`ExternalCommand.cpp`). Its readers can still name it as a cause: when
+its value turns into the skip (the first ⌘B after a preview ran the
+variant, or a variant new this build), its output nodes change with it,
+llbuild reruns each `LinkAssetCatalog`, and S5 attributes that rerun to
+the variant, which itself has no `valueChanged`.
 
 **Upstream attribution (S5):** llbuild reruns a rule when an input's
 `computed_at` is past the rule's `built_at`, and `computed_at` moves only
@@ -713,7 +830,12 @@ changed this build (`computed_at` == `info.iteration`), of any rule kind
   that way, transitively, each once.
 - `Task.RootCause`: there is no such Command, so the rerun started at the
   task: an edited source file it reads, a changed command line, a missing
-  output, or a task that runs every build.
+  output, or a task that runs every build. With a prior (S6), a rule the
+  prior has no row for that llbuild ran, `new-task` or `ran-unlogged`, is
+  a root cause with no `changeCauseKeys` or `upstreamChangedCount`
+  instead, as llbuild ran it because it had never built it; its downstream
+  tasks still name it as a cause. Without a prior it can't be told from a
+  rerun and is attributed.
 - `Report.RootCauseKeys`: the Task.Keys that represent the root causes'
   Commands, sorted, each once; a swift driver's sub-events share their
   driver's. A root no task represents is listed by its manifest key once
@@ -729,8 +851,8 @@ phase rerun without changing, so none counts as a cause. A task that
 reruns with no changed input is still a root cause, whether or not its
 own value changed: the captured no-op Nuke build's roots are
 `ClangStatCache`, which has no inputs, the Lint phase, and
-`ProcessInfoPlistFile`, whose signature changed. Which input changed, and
-how, needs the prior copy (S6).
+`ProcessInfoPlistFile`, whose signature changed. Which source file
+changed, and how, is for S6b's per-build file table, compared server-side.
 
 `ClangStatCache` never takes the blame for an edit. On a real C edit build
 (a Swift package with a C target, Xcode 27.0) it reruns and its value
@@ -740,56 +862,106 @@ on a no-op, but compiles read its virtual `<ClangStatCache …>` node, whose
 cause is `ScanDependencies` and `Ld`'s is `CompileC`, and `ClangStatCache`
 only appears in `rootCauseKeys`.
 
-**File-change surface (`Report.FileChanges`, S6):** with a prior copy,
-Classify walks each ran Command's direct Node (file) inputs and emits
-`FileChange{NodeKey, DownstreamTaskKey}` for every Node whose Value BLOB
-differs from the prior copy. This answers "which source file changed and
-what consumed it": attribution names the Commands that changed, not which
-file did.
+### `valueChanged` (S6)
 
-### Value-diff coverage — byte-level and FileInfo
+`Task.valueChanged` marks a task whose rule ran this build and changed its
+value, a successful Command's outputs' stats: the rule's `computed_at` ==
+`info.iteration`. llbuild moves `computed_at` only when the value it
+computed differs from the one it had (`BuildEngine.cpp`), so this is its
+own record of the change S5 attributes through (except a skipped
+command's, below), and needs no prior. It
+does not change the execution reason. A failed or cancelled Command has it
+too when its last value was a success; its value then records the
+failure, not its outputs.
 
-Each sig-changed Task and each `FileChange` also carries four byte-level
-fields (`PriorValueBytesHex`, `CurrentValueBytesHex`, `ValueDiffOffset`,
-`ValueDiffNote`). Byte hex is capped at the first 128 bytes with a trailing
-`…` when truncated. The offset / note pair answers "where does the BLOB
-start to differ":
+- It is not set on a build.db's first build (`info.iteration` 1), as S5
+  attributes nothing there: every rule gets its first value, so it would
+  mark every task that ran.
+- A rule new since the previous build has it: its first value differs
+  from the empty one llbuild had. With a prior it is also a root cause
+  with no causes (below), and has no value hashes.
+- llbuild moves `computed_at` with the value unchanged only through
+  `forceChange`, which it uses only for a command missing from the
+  manifest; no task represents one.
+- A `skipped-failed-input` or `skipped-not-started` task never has it:
+  its value only records the skip. A `skipped-not-started` command's
+  outputs still change when it turns into the skip, so its readers can
+  name it as a cause.
 
-```
-byte 29: 0x6b52 → 0x8152
-byte 37: 0xa892 → 0x0094 (size: 85 → 85 bytes)
-sizes differ (171 → 149 bytes); common prefix matches entirely
-```
+On the Nuke pairs below it equals the value diff against the prior: 0
+mismatches on the 147 rules rerun with a prior row, and the 44 new rules
+(custom-task rules no task represents) all had `computed_at` at the build's
+iteration.
 
-This works for any rule kind (Command Values, phony Gate rules, file
-Nodes). A `FileChange` also decodes the Node Value BLOB into a semantic
-`FileInfo` when both sides parse. The layout was reverse-engineered from
-paired Nuke build.db copies (+22 bytes to `ImageTask.swift`) and
-cross-checked against sibling `.swift` files:
+### The prior diff (S6)
 
-| Offset | Field | Confidence |
-|--------|-------|------------|
-| 0 | `Kind` (always 0x02 on file Nodes) | High — Command Values don't start with 0x02, used as decode gate |
-| 1 | `Exists` flag | High |
-| 2–20 | opaque reserved (`OpaqueHeadHex`) | Low — zero on every observed sample; shape unverified |
-| 21–22 | `Mode` (little-endian uint16) | High — 0x81A4 == 0o100644, matches three sampled files |
-| 23–28 | padding (zero on observed samples) | Medium |
-| 29–36 | `Size` in bytes (little-endian uint64) | High — +22 matched a known file append |
-| 37–44 | `ModTimeSec` (little-endian uint64 unix timestamp) | Medium-High — decoded to realistic wall-clock time for the build run |
-| 45–52 | `ModTimeNsec` (little-endian uint64) | Medium — <1e9 on every sample, consistent with `tv_nsec` |
-| 53–end | opaque trailer (`OpaqueTailHex`) | Low — zero on observed samples |
+The prior is the build.db as the build found it: the pre-build capture,
+or the copy kept from the previous build. The caller reads it with
+`builddb.Read` and attaches it with `builddb.Snapshot.WithPrior`, which
+checks `precedes()`:
 
-The opaque regions are kept as hex, left out of the JSON when all-zero, so
-a non-zero future sample reaches the reader without a decoder rewrite.
-Command Values get the byte-level diff only.
+- the prior's `info.iteration` is the build's minus one: llbuild commits
+  one iteration per build, a cancelled one included;
+- every row the build did not rerun (`built_at` < `info.iteration`) is in
+  the prior with the same `built_at`, `computed_at`, signature and value:
+  llbuild leaves those rows alone.
+
+The row check matters only once the iterations line up: it rejects another
+build.db at that iteration, such as a sibling build's (two builds that each
+continued the same build.db), when this build kept a row either one's last
+build wrote; a sibling whose differing rows this build all reran passes.
+A build that kept no row fails it, as any build.db at that iteration
+would pass. After Clean Build Folder the iteration restarts, so the
+iteration check rejects the old prior.
+
+When either fails, `WithPrior` returns the snapshot without a prior and a
+`builddb.ErrNotPreceding` naming the failed check: the two iterations, or
+how many kept rows differ. Classify, which reads the prior back with
+`Snapshot.Prior`, then diffs nothing, and the report's prior status is
+`not-preceding` (S7). A build that never reached llbuild reports it too:
+its prior has the build.db's own iteration and identical rows, as no build
+ran, which S7 can tell from the iterations.
+
+On Nuke: a prior one build back is taken; two builds back fails the
+iteration check; a sibling build's fails the row check, on 97 of 1,444
+kept rows.
+
+With a prior, Classify compares each task's Command rule with the prior's
+row (`priordiff.go`), except on a build.db's first build:
+
+- `priorValueHash` / `currentValueHash`: on a `valueChanged` task whose
+  rule the prior has a row for, the first 8 bytes of each value's SHA-256,
+  hex.
+- `signatureChanged`: the signature differs, so swift-build planned the
+  task differently, which llbuild reruns a rule for whatever its inputs
+  did; it does not change the execution reason. `priorSignature` is the
+  prior's, hex; `signature` holds the current one. On Nuke's no-op build
+  the plan was regenerated with a byte-identical manifest and
+  `ProcessInfoPlistFile`'s signature changed: an in-process task's
+  signature covers its action's state.
+- a rule the prior has no row for is new since it: `new-task` when the
+  log has its section, and a root cause with no causes either way, unless
+  it is `skipped-failed-input` or `skipped-not-started`.
+
+| Nuke builds | `valueChanged` | `signatureChanged` | `new-task` |
+|---|---|---|---|
+| `touch LinkedList.swift` | 8 rules: `ClangStatCache`, both `SwiftDriver Compilation Requirements`, 4 module copies, `ExtractAppIntentsMetadata` | none | none |
+| no-op, the plan regenerated | `ClangStatCache` | `ProcessInfoPlistFile` | none |
+| `OTHER_SWIFT_FLAGS=-DFOO` | 11 rules | 8: the 6 swift driver Commands, `ProcessInfoPlistFile`, the Lint script phase | none |
+
+`valueChanged` is the same without the prior, and against a prior that
+fails `precedes()`.
 
 ## Known limitations / carve-outs
 
 - **CI with a fresh DerivedData has no prior.** No build.db exists before
-  the build, so there is no `new-task`, signature diff or `FileChanges`
-  there; "why" on CI via compilation-cache keys is a follow-up.
+  the build, which is the build.db's first, so there is no `valueChanged`,
+  attribution, `new-task` or signature diff there; a later build in that
+  DerivedData gets `valueChanged` and attribution even without a prior.
+  "Why" on CI via compilation-cache keys is a follow-up.
 - **The enricher has no prior.** It analyzes IDE builds after the fact and
-  never captures, so its reports carry the current build.db only.
+  never captures, so its reports carry `valueChanged` and attribution but
+  no value hashes, `signatureChanged` or `new-task`.
 - **IDE archive builds get no capture**: the wrapperless Start hook skips
   them.
 - **A warm wrapperless ⌘B that reuses a plan** fires no Start event, so only
@@ -842,18 +1014,37 @@ Command Values get the byte-level diff only.
   log has a section for each, so they classify `unclassified`.
 - **A build.db's first build is not attributed (S5).** At
   `info.iteration` 1 llbuild had built no rule, so it ran each one without
-  checking its inputs, and every value is new. A fresh DerivedData on CI is
-  always this case. A task new since the previous build is the same case on
-  its own, but is still attributed: to the changed Commands upstream of it,
-  not to why it ran.
+  checking its inputs, and every value is new, so no `valueChanged` either.
+  A fresh DerivedData on CI is always this case. A rule new since the
+  previous build is the same case on its own: without a prior it is
+  attributed to the changed Commands upstream of it, not to why it ran;
+  with a prior it is a root cause with no causes, as a `new-task` or a
+  `ran-unlogged` task.
 - **A change from an earlier build is not seen (S5).** A task rerun for an
   input that changed in a build that did not build it (a cancelled build,
   another scheme) has no input that changed this build, so it is a root
   cause.
 - **An edited file beside a changed Command is not a root cause (S5).** A
   task that read an edited file and also a changed Command's output is
-  attributed to the Command, not counted as a root cause; S6's
-  `FileChanges` names the file.
+  attributed to the Command, not counted as a root cause; S6b's file table
+  names the file.
+- **A sibling build.db can pass as the prior.** `precedes()` sees only the
+  rows this build kept, so a sibling whose differing rows this build all
+  reran passes, and the diff runs against the wrong lineage:
+  `signatureChanged`, `new-task`, the value hashes and which new rules are
+  root causes can be wrong either way.
+- **A build that stops early records none of its unfinished commands.** A
+  cancelled build, or a failed one that does not continue after errors
+  (the default; `-IDEBuildingContinueBuildingAfterErrors=YES` turns it on
+  for xcodebuild), commits no row for a command still running or not yet
+  started: llbuild drops their results (`BuildEngine.cpp`). A running
+  one's log sections sit on its older row and are `unclassified`, the
+  failing compile's included, and one not yet started reads
+  `skipped-up-to-date`. So mostly only a build that continues after
+  errors has `skipped-failed-input` tasks: a command skipped for a missing
+  input likely keeps its row, as llbuild records the skip right after
+  reporting the failure, and swift-build stops the build asynchronously
+  (`ExternalCommand.cpp`, `BuildOperation.swift`).
 
 ## Phasing
 
@@ -863,7 +1054,8 @@ Command Values get the byte-level diff only.
 | S3 | manifest join: `Planned`, Inputs / Outputs / Args and `Priority` / `ManifestKey` from the Command a row's description and target match (`\X` escapes and whitespace runs normalized); swift sub-events (`SwiftCompile`, `SwiftEmitModule`, `SwiftDriverJobDiscovery` and the driver's `SwiftDriver <target>` planning row) attributed to their target's driver for their arch, `SwiftDriver Compilation Requirements` for the emit-module job's rows (the plain driver when the plan has none) and `SwiftDriver Compilation` for the rest, told apart by project among same-arch drivers (none unless exactly one is the row's project's), each driver's file lists on one row; planned-only tasks; Dependency edges between Task.Keys. |
 | S4 | build.db read (`builddb.Read`, `modernc.org/sqlite`, pure Go) → `Task.ExecutionReason` / `Task.Iteration` / `Task.Signature`; `Iteration` is `built_at`, an iteration counter, not a wall-clock timestamp. |
 | S5 | Upstream attribution over the `rule_results.dependencies` adjacency: from each task whose rule ran this build, through the inputs whose value changed this build (`computed_at` == `info.iteration`) to the nearest changed Commands: `Task.ChangeCauseKeys` (Task.Keys, or the manifest key of a Command no task represents, at most 10) and `ChangeCauseKeysTruncated`, `Task.UpstreamChangedCount`, `Task.RootCause`, `Report.RootCauseKeys`; none on a build.db's first build. |
-| S6 | Classification against the prior copy: `Task.SignatureChanged`, `PriorValueHex` / `CurrentValueHex`, byte-level diff and `FileInfo`, `new-task`, `Report.FileChanges`; `precedes()` drops a copy another build came between. |
+| S6 | `Task.ValueChanged` from `computed_at` == `info.iteration`, none on a build.db's first build; `skipped-failed-input` and `skipped-not-started` from the value's kind (`builddb.IsPropagatedFailure`, `builddb.IsSkippedCommand`), with no `ValueChanged`, root cause or attribution of their own. Against the prior build.db, attached by `builddb.Snapshot.WithPrior` behind `precedes()` (`builddb.ErrNotPreceding`, naming the failed check): `PriorValueHash` / `CurrentValueHash`, `Task.SignatureChanged` / `PriorSignature`, `new-task`, and a rule new since the prior as a root cause with no causes. |
+| S6b | Per-build input file table (path, size, mtime, mode, sha256 of project files) for server-side build compare. |
 | S7 | `Run`, one entry point: partial reports, `build.derivedDataPath`, the prior status, the build.db stage's budget. |
 | S8 | Pre-build capture: clone (copy fallback up to a cap) bracketed by `whileUnchanged`; the copy kept between builds, one per DerivedData; dead-owner and TTL sweeps. |
 | S9 (ACI-5714) | Upload: `analytics.PutInvocationDetails` (`{schemaVersion, report}` envelope), redaction, uploader with a deadline, golden v1 body. |
@@ -895,10 +1087,13 @@ in `buildanalyzer`, which nothing under it imports.
     `builddb.Locate` finds it, `builddb.Read` returns a `Snapshot` of its
     rules, adjacency included, and `builddb.CommandKey` names a manifest
     command's rule (S4); `builddb.IsCommandKey` and `builddb.ManifestKey`
-    (S5); `Snapshot.WithPrior` and `precedes()` (S6); the `FileInfo` value
-    decode and the node-key kinds (S6b); `builddb.WrittenAt` and
-    `builddb.Unchanged` (S7); `builddb.WhileUnchanged` (S8). `builddbtest/`
-    writes build.db fixtures for tests.
+    (S5); `builddb.Snapshot.WithPrior`, its `precedes()` check and
+    `builddb.ErrNotPreceding`, `Snapshot.Prior`, and the value kinds
+    `builddb.IsPropagatedFailure` and `builddb.IsSkippedCommand` (S6); the
+    `FileInfo` value decode and the node-key kinds (S6b);
+    `builddb.WrittenAt` and `builddb.Unchanged` (S7);
+    `builddb.WhileUnchanged` (S8). `builddbtest/` writes build.db fixtures
+    for tests.
   - `filehash/` — the stat-checked, budgeted hashing of input files (S6b).
   - `internal/ctxio/` — reads a context can cut short, shared by the
     readers (S7).

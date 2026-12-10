@@ -49,7 +49,7 @@ type Task struct {
 
 	// ExecutionReason is the build.db bucket; empty when no build.db was read or the task has no
 	// ManifestKey. A swift-driver sub-event shares its driver's ManifestKey, so it carries the driver
-	// rule's reason, Iteration, Signature and attribution.
+	// rule's reason, Iteration, Signature, attribution, ValueChanged and prior diff.
 	ExecutionReason ExecutionReason `json:"executionReason,omitempty"`
 	// Iteration is the llbuild build-counter the rule row carries: the snapshot's current iteration
 	// when the task ran this build, lower when its result was reused from an earlier build. Zero when
@@ -65,7 +65,8 @@ type Task struct {
 	// build and it was not the build.db's first.
 	UpstreamChangedCount int `json:"upstreamChangedCount,omitempty"`
 	// RootCause marks a rerun no changed Command explains: a changed source file or command line, a
-	// missing output, or a task that runs every build.
+	// missing output, a task that runs every build, or, with a prior, a rule new since it that llbuild
+	// ran, which has no cause list.
 	RootCause bool `json:"rootCause,omitempty"`
 	// ChangeCauseKeys are the Task.Keys of the nearest of those Commands, sorted, at most 10;
 	// ChangeCauseKeysTruncated marks a list cut there. A Command no task represents, such as a Gate,
@@ -73,6 +74,22 @@ type Task struct {
 	// walk reaches only a cycle of such Commands, the nearest) is named by its manifest key.
 	ChangeCauseKeys          []string `json:"changeCauseKeys,omitempty"`
 	ChangeCauseKeysTruncated bool     `json:"changeCauseKeysTruncated,omitempty"`
+
+	// ValueChanged marks a rule that ran this build and changed its value, a successful Command's
+	// outputs' stats: its computed_at is the build's iteration. A rule new this build has it, as its
+	// first value is new; no rule has it on the build.db's first build, nor a skipped-failed-input or
+	// skipped-not-started one. A failed or cancelled Command has it too when its last value was a
+	// success; its value then records the failure, not its outputs.
+	ValueChanged bool `json:"valueChanged,omitempty"`
+	// PriorValueHash and CurrentValueHash are the first 8 bytes of each value's SHA-256, hex, on a
+	// ValueChanged rule the prior has a row for. They and the fields after them need a prior.
+	PriorValueHash   string `json:"priorValueHash,omitempty"`
+	CurrentValueHash string `json:"currentValueHash,omitempty"`
+	// SignatureChanged marks a rule whose signature differs from the prior build.db's: swift-build
+	// planned the task differently, an in-process task's action state included, which llbuild reruns
+	// a rule for. PriorSignature is the prior's, hex.
+	SignatureChanged bool   `json:"signatureChanged,omitempty"`
+	PriorSignature   string `json:"priorSignature,omitempty"`
 }
 
 // BuildMeta is the log's longest build section.
