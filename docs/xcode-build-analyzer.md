@@ -23,7 +23,7 @@ has merged.
 | S4 | build.db read and execution-reason classification |
 | S5 | upstream attribution |
 | S6 | `valueChanged` from llbuild's `computed_at`, and `skipped-failed-input` and `skipped-not-started` from its value's kind; against the prior build.db, behind the `precedes()` guard: the value hashes, `signatureChanged`, `new-task` |
-| S6b | per-build input file table (path, size, mtime, mode, sha256 of project files) for server-side build compare |
+| S6b | the input files the build's plan read (path, llbuild's stat, sha256 of project files, readers) for server-side build compare; every path in the report rewritten under virtual roots |
 | S7 | `Run`: one entry point, partial reports, prior status, `build.derivedDataPath` |
 | S8 | pre-build capture primitive and the between-builds copy |
 | S9 | details upload client and redaction (ACI-5714) |
@@ -48,6 +48,8 @@ has merged.
   exists, also whether its signature changed or it is new.
 - **Failure reason**: the `error:` lines each task emitted, which need the
   nesting-aware walk (ACI-5725) to land on the right task.
+- **Input files**: the files the plan read, with llbuild's stat of each
+  and the project files' hashes, to compare two builds server-side.
 
 Non-goals (v1): semantic diff of signatures ("this .swift file's
 interface changed"), real-time streaming, anything that requires
@@ -132,7 +134,8 @@ observed on Xcode 26.x:
 - `key_names (id INTEGER PRIMARY KEY, key STRING UNIQUE)` — interned string
   pool for rule keys. Keys carry a one-byte rule-kind prefix: `C` for a
   Command rule (manifest-command-keyed), `N` for a Node rule (file /
-  virtual node). The classifier looks up a Task's rule as
+  virtual node), `S` for a directory tree's signature and `D` for a
+  directory's listing. The classifier looks up a Task's rule as
   `builddb.CommandKey(Task.ManifestKey)`, `"C"` + the key; a Task without
   one gets no reason. Attribution tells a Command's rule apart with
   `builddb.IsCommandKey` and reads its manifest key back with
@@ -160,11 +163,12 @@ observed on Xcode 26.x:
   - `value` is the rule's llbuild `BuildValue`: a kind byte, then for an
     input file (`ExistingInput`) or a Command (`SuccessfulCommand`) a
     uint32 count and that many file stats (`FileInfo.h`). The analyzer
-    hashes values and reads only the kind byte: 12,
+    hashes a Command's value and reads its kind byte: 12,
     `PropagatedFailureCommand` (`builddb.IsPropagatedFailure`), marks a
     command llbuild skipped for a failed or missing input, and 14,
     `SkippedCommand` (`builddb.IsSkippedCommand`), one swift-build
-    declined to start (`BuildValue.h`).
+    declined to start (`BuildValue.h`). `builddb.DecodeFileInfo` decodes
+    an input file's value (see [`FileInfo`](#fileinfo)).
   - `dependencies` packs the adjacency (there is no `rule_dependencies`
     table since llbuild's schema v7): little-endian uint64 slots of
     `key_id<<2 | singleUse<<1 | orderOnly` (llbuild's `SQLiteBuildDB.cpp`).
@@ -264,17 +268,18 @@ JSON in an envelope:
     },
     "tasks": [
       {
-        "key": "Ld /Foo.app/Foo normal (in target 'Foo' from project 'Foo')",
+        "key": "Ld /^dd/Build/Products/Debug/Foo.app/Foo normal (in target 'Foo' from project 'Foo')",
         "target": "Foo",
         "tool": "Ld",
         "startedAt": "2026-11-23T10:17:21Z",
         "duration": 420000000,
         "planned": true,
         "ran": true,
-        "inputs":  ["path/a.o", "path/b.o"],
-        "outputs": ["Foo.app/Foo"],
+        "inputs":  ["/^dd/Build/Intermediates.noindex/Foo.build/Debug/Foo.build/Objects-normal/arm64/a.o", "<target-Foo-<guid>--begin-linking>"],
+        "outputs": ["/^dd/Build/Products/Debug/Foo.app/Foo"],
+        "args": ["/^xcode/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang", "-isysroot", "/^xcode/Platforms/MacOSX.platform/Developer/SDKs/MacOSX27.2.sdk", "…"],
         "priority": 2,
-        "manifestKey": "P2:target-Foo-<guid>-SDKROOT:macosx27.2:SDK_VARIANT:macos:Debug:Ld /Foo.app/Foo normal",
+        "manifestKey": "P2:target-Foo-<guid>-SDKROOT:macosx27.2:SDK_VARIANT:macos:Debug:Ld /^dd/Build/Products/Debug/Foo.app/Foo normal",
         "executionReason": "ran-this-build",
         "iteration": 7,
         "signature": "9fc2e71583cbe7be",
@@ -286,10 +291,21 @@ JSON in an envelope:
       }
     ],
     "dependencies": [{ "from": "…", "to": "…" }],
-    "rootCauseKeys": ["SwiftDriver\\ Compilation Foo normal arm64 com.apple.xcode.tools.swift.compiler (in target 'Foo' from project 'Foo')"]
+    "rootCauseKeys": ["SwiftDriver\\ Compilation Foo normal arm64 com.apple.xcode.tools.swift.compiler (in target 'Foo' from project 'Foo')"],
+    "inputFiles": [
+      { "path": "/^dd/SourcePackages/checkouts/Pkg/Sources/Pkg/Pkg.swift", "size": 512, "modTime": "2026-11-20T08:01:12.5Z", "mode": 33188, "readers": 2 },
+      { "path": "/^src/Foo.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved", "size": 1024, "modTime": "2026-11-18T09:30:00Z", "mode": 33188, "sha256": "134481f82136…", "readers": 0 },
+      { "path": "/^src/Foo/Assets.xcassets", "size": 128, "modTime": "2026-11-20T08:00:03Z", "mode": 16877, "readers": 1 },
+      { "path": "/^src/Foo/Foo.swift", "size": 3362, "modTime": "2026-11-23T10:14:58.169683Z", "mode": 33188, "sha256": "e5c42d056ef4…", "readers": 3 },
+      { "path": "/^src/Foo/Gone.h", "readers": 1, "missing": true }
+    ]
   }
 }
 ```
+
+A path under one of the build's roots reads under the root's virtual name
+(see [Paths](#paths-s6b)); the input files are described in
+[Input files](#input-files-s6b).
 
 A planned-only task (`planned` without `ran`) has no `startedAt` or
 `duration`; tell one by `ran`, never by those fields. Its key is its
@@ -329,8 +345,11 @@ of a Task's `changeCauseKeys` and of the Report's `rootCauseKeys` (S5)
 names at most one Task: a cause key that matches no task's `key` is the
 manifest key of a command no task represents. A joined Task's
 `manifestKey` names its llbuild command; build.db keys that command's rule
-`C` + the same key (`builddb.CommandKey`, S4). Each stage fills its own
-fields; the tables say which stage sets each.
+`C` + the same key (`builddb.CommandKey`, S4). `inputFiles` holds one
+`InputFile` per file the plan read, keyed by its `path`, which names no
+task (S6b). Each stage fills its own fields; the tables say which stage
+sets each. `NormalizePaths` runs last and rewrites every path in place,
+the keys included, so the keys still match each other after it.
 
 ### Report
 
@@ -341,6 +360,10 @@ fields; the tables say which stage sets each.
 | `tasks` (appended) | manifest join (S3) | One planned-only `Task` per described manifest command no row joined, in manifest-key order. |
 | `dependencies` | manifest join (S3) | `Dependency` edges between Tasks, sorted by `from`, then `to`. Absent when there are none. |
 | `rootCauseKeys` | attribution (S5) | The `key`s of the tasks whose `rootCause` is set, one per command, sorted; a root cause no task represents, by its manifest key. Set on a report joined in the same process; absent when there are none, and on a build.db's first build. |
+| `inputFiles` | ListInputFiles (S6b) | One `InputFile` per input file node the plan's commands read in build.db, directly or through a directory tree, Xcode and toolchain files left out, and the container's `Package.resolved` when it is a project file; sorted by `path`, at most 20,000. Absent when there are none, and without a build.db. |
+| `inputFilesTruncated` | ListInputFiles (S6b) | True when `inputFiles` was cut at 20,000: the `Package.resolved` row stays, then project, derived and other files, each by path. |
+| `inputFileHashesIncomplete` | ListInputFiles (S6b) | True when the hashing ran out of its budget (`HashBudget`, 5 s by default) before every project regular file was hashed; those rows stay, without `sha256`. |
+| `dependencies`, `rootCauseKeys` | NormalizePaths (S6b) | Renamed with the task keys they name, sorted again, an edge both of whose ends now read the same as another's merged into it. |
 
 ### BuildMeta
 
@@ -350,6 +373,7 @@ fields; the tables say which stage sets each.
 | `startedAt`, `finishedAt` | log read (S2) | That section's start and stop, UTC. |
 | `duration` | log read (S2) | `finishedAt` − `startedAt`, in nanoseconds. |
 | `buildDescriptionHash` | log read (S2) | The last plan a `CreateBuildDescription` section names inside the build's window: `XCBuildData/<hash>.xcbuilddata`. Absent when none does. |
+| `title` | NormalizePaths (S6b) | Its paths' roots by their virtual names. |
 
 ### Task
 
@@ -381,6 +405,10 @@ fields; the tables say which stage sets each.
 | `priorValueHash`, `currentValueHash` | prior diff (S6) | On a `valueChanged` task whose rule the prior has a row for, the first 8 bytes of the SHA-256 of the prior's and of the current value, hex. Like the two fields below, absent without a prior and on a build.db's first build. |
 | `signatureChanged` | prior diff (S6) | True when the rule's signature differs from the prior row's: swift-build planned the task differently, which llbuild reruns a rule for. It doesn't change `executionReason`. |
 | `priorSignature` | prior diff (S6) | The prior row's signature, hex like `signature`, on a `signatureChanged` task. |
+| `key` | NormalizePaths (S6b) | Its paths' roots by their virtual names. A key that named one task still names one: where two would read the same, each takes its normalized manifest key, then a ` #<n>` suffix. |
+| `inputs`, `outputs` | NormalizePaths (S6b) | Each path's root by its virtual name, a virtual node's paths too. |
+| `args`, `manifestKey` | NormalizePaths (S6b) | Each path's root by its virtual name, so the `manifestKey` may no longer name its build.db rule. |
+| `changeCauseKeys` | NormalizePaths (S6b) | Renamed with the keys they name and sorted again; in the process that classified the report, cut to 10 again from all of them, `changeCauseKeysTruncated` with it. |
 
 ### Dependency
 
@@ -396,6 +424,38 @@ A virtual node one described command outputs and another inputs, such as
 edges in the Nuke example below). One edge stands for each pair of
 commands, however many paths link them, and a task never depends on
 itself.
+
+### InputFile
+
+| Field | Set by | Meaning |
+|---|---|---|
+| `path` | ListInputFiles (S6b) | The file's absolute path, its build.db node key without the `N`. |
+| `size`, `modTime`, `mode` | ListInputFiles (S6b) | llbuild's stat of the file as the build read it: bytes, mtime (UTC, to the nanosecond) and `st_mode`, file type bits included (33188 is a regular `0644` file, 16877 a `0755` directory). On the `Package.resolved` row, `os.Stat`'s at the analysis. Absent on a `missing` row. |
+| `sha256` | ListInputFiles (S6b) | The file's SHA-256, hex, on a project regular file up to 128 MB read while it still had that size and mtime. Absent when unknown: any other class, a changed or unreadable file, the budget run out, or a `Package.resolved` written after the build's `finishedAt` or with no `finishedAt`. |
+| `readers` | ListInputFiles (S6b) | How many of the plan's commands read the file, directly or through a directory tree, each once; always present, 0 only on the `Package.resolved` row, which no command reads. |
+| `missing` | ListInputFiles (S6b) | True when the build looked for the file and did not find it (llbuild's `MissingInput`); the row has no stat. |
+| `path` | NormalizePaths (S6b) | Its root by its virtual name; two rows that then name one file merge into the first by path, their `readers` summed. |
+
+### Paths
+
+After `NormalizePaths`, a path under one of the build's roots starts with
+the root's virtual name instead (see [Paths](#paths-s6b) for where each
+root comes from):
+
+| Virtual name | Root |
+|---|---|
+| `/^src` | the project: the git root holding the project dir |
+| `/^dd` | the DerivedData |
+| `/^obj` | `PROJECT_TEMP_DIR`, when it sits outside the DerivedData |
+| `/^home` | the user's home |
+| `/^xcode` | an Xcode developer dir, `<name>.app/Contents/Developer` |
+
+The narrowest root wins: a project inside home reads `/^src`, and a
+DerivedData inside the project `/^dd`. It rewrites `build.title`, every
+task's `key`, `inputs`, `outputs`, `args`, `manifestKey` and
+`changeCauseKeys`, the `dependencies`, `rootCauseKeys` and the
+`inputFiles` paths; a path elsewhere, such as `/bin/sh` or
+`/usr/include`, is kept.
 
 ### Example
 
@@ -665,6 +725,59 @@ input, so it is also a root cause:
 }
 ```
 
+### Example: input files and normalized paths
+
+`PlanRoots`, `ListInputFiles` and `NormalizePaths` on the same Nuke edit
+build. The host gave home, `/Users/<user>`, and the DerivedData,
+`/Users/<user>/dd/nuke`; `PlanRoots` took the project, `/Users/<user>/Nuke`,
+from the plan's `build-request.json` (`containerPath`
+`/Users/<user>/Nuke/Nuke.xcodeproj`). The table has 106 rows, all project
+files: 96 regular files and the 10 directories of the `Nuke.docc`
+catalog, which `CodeSign` reads as a tree. None is missing, and Nuke's
+project pins no packages, so there is no `Package.resolved` row. The
+normalized report keeps no `/Users/` path: 1,122 of its paths are under
+`/^dd`, 517 under `/^src` and 44 under `/^xcode`. The `Lint` task of the
+manifest-join example, its root cause keys, and two of the 106 rows:
+
+```jsonc
+{
+  "tasks": [
+    {
+      "key": "PhaseScriptExecution Lint /^dd/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/Script-0C06C96F22E47FD1000AA0A6.sh (in target 'Nuke' from project 'Nuke')",
+      // target, tool, times, planned, ran, outputs and the classification left out
+      "inputs": [
+        "/^dd/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/Script-0C06C96F22E47FD1000AA0A6.sh"
+        // two virtual nodes
+      ],
+      "args": ["/bin/sh", "-c", "/^dd/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/Script-0C06C96F22E47FD1000AA0A6.sh"],
+      "manifestKey": "P2:target-Nuke-3bebe025f6553e4f4763e06c2b1fbff0a44a791fbff50acbc3175a13e3689a81-SDKROOT:macosx27.0:SDK_VARIANT:macos:Debug:PhaseScriptExecution Lint /^dd/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/Script-0C06C96F22E47FD1000AA0A6.sh"
+    }
+  ],
+  "rootCauseKeys": [
+    "ClangStatCache /^xcode/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang-stat-cache /^xcode/Platforms/MacOSX.platform/Developer/SDKs/MacOSX27.0.sdk /^dd/SDKStatCaches.noindex/macosx27.0-26A425-e829b21a6f8c9b70876ba0858053c04489db99fe7804849a4777d653a8cfc1be.sdkstatcache",
+    "PhaseScriptExecution Lint /^dd/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/Script-0C06C96F22E47FD1000AA0A6.sh (in target 'Nuke' from project 'Nuke')"
+    // five more, as in the attribution example
+  ],
+  "inputFiles": [
+    { "path": "/^src/Documentation/Nuke.docc", "size": 256, "modTime": "2026-12-09T12:58:41.915426806Z", "mode": 16877, "readers": 1 },
+    // …
+    { "path": "/^src/Sources/Nuke/Caching/DataCache.swift", "size": 31810, "modTime": "2026-12-09T13:01:45.969717276Z", "mode": 33188, "readers": 6 }
+    // …
+  ]
+}
+```
+
+No row has a `sha256` here: the analysis ran on a copy of the build's
+DerivedData away from the build machine, where the checkout is not, so
+there was no project file to read. On the build machine, `DataCache.swift`,
+still at this size and mtime, would carry its hash. Its `readers` are the
+five commands that declare it (both arches' `SwiftDriver Compilation` and
+`SwiftDriver Compilation Requirements`, and `ExtractAppIntentsMetadata`)
+and `CodeSign`, which reads each source as a tree (`DataCache.swift/`). In
+the prior build.db the file's row had the same size and the checkout's
+mtime, `12:58:41.926752392`: the edit swapped `1800` for `3600`, so only
+the mtime, and the hash, tell the two builds' files apart.
+
 ### Source records
 
 What each reader returns, and the Report fields it feeds.
@@ -676,6 +789,9 @@ What each reader returns, and the Report fields it feeds.
 | `buildplan` | `Command`, keyed by its manifest key in `Manifest.Commands` | The joined Task, or a planned-only one: the key → `manifestKey`, with `priority` and, on a planned-only task, `target` read off it (`buildplan.ParseKey`); `Inputs`, `Outputs`, `Args` by name; `Description` is the join key, and a planned-only task's `key` and `tool`. `Tool` (llbuild's label) feeds no field. Each pair of commands where one inputs a path the other outputs → one `Dependency`, however many paths link them; a directory-tree input `p/` links the producers of `p` and of every output under `p/`. |
 | `builddb` | `Snapshot` | `Iteration` (`info.iteration`) is what each matched rule's `Iteration` is compared with for `executionReason`; `Rules` holds the `RuleResult`s. `Deps` is the graph attribution walks (S5); `ClientVersion` feeds no field. `Prior` returns the prior's `Rules` once `WithPrior` attached them; a ran rule missing there → `new-task` (S6). |
 | `builddb` | `RuleResult`, keyed by its raw rule key in `Snapshot.Rules` | The Task whose `builddb.CommandKey(manifestKey)` is that key: `Iteration` → `iteration` and, with `ran`, `executionReason`; `Signature` → `signature`, as hex. A `ComputedAt` of `info.iteration` marks the rule changed for attribution, whatever its kind (S5), and sets `valueChanged` (S6). `Value`'s kind byte → `skipped-failed-input` or `skipped-not-started` (`builddb.IsPropagatedFailure`, `builddb.IsSkippedCommand`); against the prior's row for the key, `Value` → `priorValueHash` / `currentValueHash` and `Signature` → `signatureChanged` / `priorSignature` (S6). `BuiltAtStart` feeds no field. A Task with a `manifestKey` but no rule is `never-built`. |
+| `builddb` | `FileInfo`, decoded (`builddb.DecodeFileInfo`) from the `Value` of an input file node's `RuleResult` | One `InputFile`: the node key (`builddb.NodePath`) → `path`; `Mode`, `Size`, `ModTime` by name. A `MissingInput` value (`builddb.IsMissingInput`) → a `missing` row instead. `readers` counts the plan's commands whose `Snapshot.Deps` reach the node, directly or through a tree (S6b). |
+| `buildplan` | `Container`, the `containerPath` of the plan's `build-request.json` | The project root `PlanRoots` takes when the host gives none, and the `Package.resolved` row's `path` (S6b). |
+| `filehash` | `HashAll`'s sums, one per `Want` (a project row's `path`, `size`, `modTime`) | `sha256`; an empty sum leaves it out (S6b). |
 
 The `Command` behind the `Ld` task above:
 
@@ -743,6 +859,23 @@ llbuild reran it (`built_at` 2) and its value came out the same
 (`computed_at` stays 1), so no `valueChanged`; the signatures differ, so
 `signatureChanged`, with `priorSignature` the prior's 8 big-endian bytes,
 `707992f324817bce`.
+
+The build.db row behind the Nuke `DataCache.swift` input file, `key_names`
+id 71 (the key is `N` + the file's path):
+
+| key_id | built_at | computed_at | value | dependencies |
+|---|---|---|---|---|
+| 71 | 2 | 2 | 85 bytes | none |
+
+`builddb.DecodeFileInfo` reads its value as:
+
+```go
+builddb.FileInfo{
+	Mode:    0o100644,
+	Size:    31810,
+	ModTime: time.Date(2026, 12, 9, 13, 1, 45, 969717276, time.UTC),
+}
+```
 
 ## Execution reasons — how we classify
 
@@ -952,6 +1085,167 @@ row (`priordiff.go`), except on a build.db's first build:
 `valueChanged` is the same without the prior, and against a prior that
 fails `precedes()`.
 
+## Input files (S6b)
+
+`ListInputFiles` sets `Report.inputFiles`: the files the build's plan read,
+sorted by path, for a server to compare two builds file by file. It reads
+them off build.db:
+
+- **The plan's Commands.** build.db is shared by every plan in the
+  DerivedData, so only the rules of the manifest's commands (`"C"` + the
+  command key) count.
+- **Their input files.** A Command's dependencies (the ones the reader
+  keeps) that are `N` nodes (`builddb.IsFileNodeKey`) with no dependencies
+  of their own; a node with dependencies is another Command's output.
+  Virtual `<…>` nodes are skipped.
+- **Directory trees.** A `<path>/` node (`builddb.IsTreeNodeKey`, a
+  `DirectoryTreeSignature` value, kind 5) stands for a tree. The walk
+  follows its `S` rule to each member `N` and each subdirectory's `S`, and
+  its `D` rule to the path's own stat (`builddb.IsDirectoryKey`), each
+  once; the `<path>/` node itself is not listed. On Nuke, `CpResource`
+  reads `PrivacyInfo.xcprivacy/`, a file, and no Command reads the file's
+  own node.
+- **Rows.** An `ExistingInput` value (`builddb.DecodeFileInfo`) gives
+  `size`, `modTime` and `mode` (`st_mode`, file type bits included); a
+  `MissingInput` value (`builddb.IsMissingInput`) a `missing` row with no
+  stat. `readers` counts the plan's Commands that read the file, directly
+  or through a tree, each once.
+- **`Package.resolved`.** It pins the build's Swift packages, but no
+  Command reads it, so build.db has no row for it (none on Kickstarter,
+  Nuke or a minimal app). `ListInputFiles` adds the container's own from
+  `InputFileOptions.Container`, the `containerPath` in the
+  `build-request.json` beside the manifest (`buildplan.Container`):
+  `<name>.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/`,
+  `<name>.xcworkspace/xcshareddata/swiftpm/` or a package dir's own, when
+  it is a project file. It is a row with `readers` 0, which no other row
+  has, its stat from `os.Stat`, and it is hashed like the others, so a
+  change while it is read drops its hash. A local package's own
+  `Package.resolved` is not listed: SwiftPM pins from the root's alone.
+
+Each file takes the class of the narrowest root it is under:
+
+| Class | Paths | Listed | Hashed |
+|---|---|---|---|
+| derived | under the DerivedData, `SourcePackages` included, or `PROJECT_TEMP_DIR`, even inside the project | yes | no |
+| Xcode | under an Xcode developer dir, `<name>.app/Contents/Developer` | no | — |
+| toolchain | under any `*.xctoolchain` dir, the CLI's `io.bitrise.cas.xctoolchain` included | no | — |
+| project | under the project: the git root holding the project dir, else the project dir | yes | regular files |
+| other | anywhere else | yes | no |
+
+The build's Xcode version stands for the Xcode files. Toolchain files are
+left out with Xcode's; a change inside a toolchain is not seen.
+
+**Hashing.** `sha256` is the hex SHA-256 of a project regular file
+(`filehash.Hashable`), read by `filehash.HashAll` only while the file has
+llbuild's size and mtime, to the nanosecond: by `os.Stat` before the open,
+and on the open file before and after the read. The open does not block,
+so a FIFO moved to the path is never read. Empty means unknown: the file
+changed since the build read it, could not be read, is larger than 128 MB,
+or was not reached in the budget; the `Package.resolved` row has none
+either when its mtime is after the build's `finishedAt` or the build has
+no `finishedAt`. Up to min(8, `GOMAXPROCS`) files hash at once, within
+`HashBudget` (5 s by default); past it the remaining rows stay, unhashed,
+and `inputFileHashesIncomplete` is set. A ctx cancel returns its error and
+leaves the report as it was.
+
+**Cap.** Past 20,000 rows, before hashing, the table keeps the
+`Package.resolved` row, then project files, then derived, then other, each
+by path, and sets `inputFilesTruncated`.
+
+| Build | Rows | project | derived | other | hashed | left out: Xcode, toolchain | `inputFiles` gzipped |
+|---|---|---|---|---|---|---|---|
+| Nuke, first build, the log's plan | 106 | 106 (10 directories) | 0 | 0 | 95 | 177, 79 | 5.8 KB |
+| Kickstarter, every Command in build.db | 9,079 | 2,711 (216 missing, 1 `Package.resolved`) | 6,321 | 47 | 2,070 (63 MB) in 43–61 ms | 214, 493 | 218 KB |
+
+The one Nuke regular file left unhashed is `LinkedList.swift`, touched
+after the build; each of the 95 hashes equals `shasum -a 256` of its file.
+Nuke's project pins no packages, so it has no `Package.resolved` row.
+Kickstarter's time is the whole listing, over three runs with a warm page
+cache and 8 hashing workers, and each of its 2,070 hashes, the
+`Package.resolved` row's included, equals `shasum -a 256` of its file. Its
+build.db names 67 of the derived files both through `/tmp` and
+`/private/tmp`, which `NormalizePaths` merges: the counts and the gzipped
+size are of the normalized table, 9,146 rows before the merge.
+
+### `FileInfo`
+
+An input file's value is llbuild's `BuildValue` of kind `ExistingInput`
+(`BuildValue.h`, `FileInfo.h`), 85 bytes, little-endian, which
+`builddb.DecodeFileInfo` decodes into a `builddb.FileInfo`:
+
+| Offset | Field |
+|---|---|
+| 0 | kind, 2 |
+| 1–4 | count of file stats (uint32), 1 |
+| 5–12 | device |
+| 13–20 | inode |
+| 21–28 | `mode` |
+| 29–36 | `size` |
+| 37–44 | mtime seconds (`modTime`) |
+| 45–52 | mtime nanoseconds (`modTime`) |
+| 53–84 | checksum |
+
+Xcode leaves device, inode and checksum zero: on all 69,755 stats of a
+Nuke and a Kickstarter build.db. A `SuccessfulCommand` value (kind 10)
+holds one such stat per output after the same 5-byte header. Any value
+other than a one-stat `ExistingInput` decodes to no `FileInfo`. A
+`MissingInput` value (kind 3) is the kind byte alone
+(`builddb.IsMissingInput`).
+
+## Paths (S6b)
+
+A report names files where they were on the machine that built.
+`Report.NormalizePaths(roots)` replaces each root by a virtual name, so
+reports from two machines compare. It is the last pass: `Classify` and
+`ListInputFiles` read absolute paths, and a normalized manifest key may no
+longer name its build.db rule. `internal/xcelerate/prefixmap` holds the roots
+and their names, which the xcodebuild wrapper's `-fdepscan-prefix-map`
+`OTHER_CFLAGS` are built from too (`Roots.ClangRules`). The report's `/^src`
+is the git root, so it can be wider than the compilation-cache keys'
+`/^src`, the dir holding `-project` or `-workspace`, or the working dir when
+neither is passed (`xcodeargs.ProjectDir`).
+
+| Root | Virtual name | Taken from |
+|---|---|---|
+| `PROJECT_TEMP_DIR` | `/^obj` | the host |
+| the DerivedData | `/^dd` | the host |
+| the project | `/^src` | the host's project dir, else, from the `containerPath` in the `build-request.json` beside the plan's manifest (`buildplan.Container`), the dir holding a project or workspace, or a Swift package's own dir; then the git root holding it. A container dir or git root that holds home is not taken |
+| home | `/^home` | the host, else the OS |
+| an Xcode developer dir, `<name>.app/Contents/Developer` | `/^xcode` | the path |
+
+`PlanRoots(manifestPath, host)` fills in the project dir and home; the
+host supplies the DerivedData, and `PROJECT_TEMP_DIR` when it sits outside
+the DerivedData.
+
+- **Narrowest first, whole components.** The narrowest root a path is under
+  wins, and `/a/app2` is not under `/a/app`. A root's spelling through
+  macOS's `/tmp` and `/var` links into `/private` matches too
+  (Kickstarter's build.db names its DerivedData both ways), and so does a
+  root as log signatures spell it, a `\` before each space, tab, newline,
+  `"`, `'` and `\`.
+- **What it rewrites.** Task keys, manifest keys, inputs, outputs and args,
+  the dependency edges, cause lists and `rootCauseKeys`, the build title,
+  and the input file paths. In free text (keys, args, `<…>` node names) a
+  path starts at a `/` outside another path and runs to whitespace or one
+  of ``'"`:;,=()[]{}<>|``; only its root changes. So an Xcode developer dir
+  whose app name has a space, such as `Xcode 16.2.app`, reads as `/^xcode`
+  only in inputs and outputs (such files are still left out of
+  `inputFiles`).
+- **One key space.** A task key that named one task still does. Where two
+  would read the same, such as one file's `/tmp` and `/private/tmp`
+  spellings, each takes its normalized manifest key, then, where that is
+  shared too, a ` #<n>` suffix in the order of their keys before. The
+  edges, cause lists and `rootCauseKeys` follow the renamed keys. A cause
+  list is cut to 10 again from the renamed keys, so, in the process that
+  classified it, which 10 a truncated one keeps does not depend on where
+  the build ran.
+- **Input files.** Rows that name one file by two spellings under one root
+  merge into the first by path, their readers summed.
+
+On Nuke's first build and its `OTHER_SWIFT_FLAGS=-DFOO` rebuild, the
+normalized report holds no `/Users/` path, and every edge end and cause
+key names one task.
+
 ## Known limitations / carve-outs
 
 - **CI with a fresh DerivedData has no prior.** No build.db exists before
@@ -1045,6 +1339,29 @@ fails `precedes()`.
   input likely keeps its row, as llbuild records the skip right after
   reporting the failure, and swift-build stops the build asynchronously
   (`ExternalCommand.cpp`, `BuildOperation.swift`).
+- **An input file names no task (S6b).** A row counts its `readers` but
+  does not name them, and a file a Command discovered while running, such
+  as a header a compile read, is in no task's `inputs`, so nothing in the
+  report ties it to the task that read it.
+- **Swift package checkouts are not hashed (S6b).** Under the DerivedData's
+  `SourcePackages` they are derived files; a dependency bump shows as the
+  hash of the container's `Package.resolved` row. Checkouts a
+  `-clonedSourcePackagesDirPath` puts inside the project are project
+  files.
+- **A changed stat means an unknown hash (S6b).** A file changed after the
+  build read it and before the analysis has no `sha256`; its row keeps the
+  build's stat. The `Package.resolved` row has the analysis's stat, and no
+  `sha256` when its mtime is after the build's `finishedAt`, or when the
+  build has no `finishedAt`.
+- **Xcode and toolchain files are left out (S6b).** The build's Xcode
+  version stands for Xcode's files; toolchain files are left out with
+  them, and a change inside an Xcode or a toolchain is not seen.
+- **No project dir, no project files (S6b).** With no host project dir and
+  no usable `build-request.json`, nothing is project: nothing is hashed,
+  nothing maps to `/^src`, and there is no `Package.resolved` row. Nor is
+  there one for a container outside the project, such as one directly in
+  home, whose dir `PlanRoots` does not take, or one outside the host's
+  project dir and its git root.
 
 ## Phasing
 
@@ -1055,7 +1372,7 @@ fails `precedes()`.
 | S4 | build.db read (`builddb.Read`, `modernc.org/sqlite`, pure Go) → `Task.ExecutionReason` / `Task.Iteration` / `Task.Signature`; `Iteration` is `built_at`, an iteration counter, not a wall-clock timestamp. |
 | S5 | Upstream attribution over the `rule_results.dependencies` adjacency: from each task whose rule ran this build, through the inputs whose value changed this build (`computed_at` == `info.iteration`) to the nearest changed Commands: `Task.ChangeCauseKeys` (Task.Keys, or the manifest key of a Command no task represents, at most 10) and `ChangeCauseKeysTruncated`, `Task.UpstreamChangedCount`, `Task.RootCause`, `Report.RootCauseKeys`; none on a build.db's first build. |
 | S6 | `Task.ValueChanged` from `computed_at` == `info.iteration`, none on a build.db's first build; `skipped-failed-input` and `skipped-not-started` from the value's kind (`builddb.IsPropagatedFailure`, `builddb.IsSkippedCommand`), with no `ValueChanged`, root cause or attribution of their own. Against the prior build.db, attached by `builddb.Snapshot.WithPrior` behind `precedes()` (`builddb.ErrNotPreceding`, naming the failed check): `PriorValueHash` / `CurrentValueHash`, `Task.SignatureChanged` / `PriorSignature`, `new-task`, and a rule new since the prior as a root cause with no causes. |
-| S6b | Per-build input file table (path, size, mtime, mode, sha256 of project files) for server-side build compare. |
+| S6b | `Report.InputFiles` from build.db: the plan's Commands' input file nodes, directory trees expanded through their `S` and `D` rules, Xcode and toolchain files left out, and the container's `Package.resolved`, which no Command reads, capped at 20,000 by class; project regular files hashed (`filehash.HashAll`) while their stat matches llbuild's, within `HashBudget`; `InputFilesTruncated`, `InputFileHashesIncomplete`. `PlanRoots`, and `Report.NormalizePaths` over every path in the report, one key space kept, through the new `prefixmap` package the wrapper's prefix maps also use. |
 | S7 | `Run`, one entry point: partial reports, `build.derivedDataPath`, the prior status, the build.db stage's budget. |
 | S8 | Pre-build capture: clone (copy fallback up to a cap) bracketed by `whileUnchanged`; the copy kept between builds, one per DerivedData; dead-owner and TTL sweeps. |
 | S9 (ACI-5714) | Upload: `analytics.PutInvocationDetails` (`{schemaVersion, report}` envelope), redaction, uploader with a deadline, golden v1 body. |
@@ -1089,12 +1406,16 @@ in `buildanalyzer`, which nothing under it imports.
     command's rule (S4); `builddb.IsCommandKey` and `builddb.ManifestKey`
     (S5); `builddb.Snapshot.WithPrior`, its `precedes()` check and
     `builddb.ErrNotPreceding`, `Snapshot.Prior`, and the value kinds
-    `builddb.IsPropagatedFailure` and `builddb.IsSkippedCommand` (S6); the
-    `FileInfo` value decode and the node-key kinds (S6b);
-    `builddb.WrittenAt` and `builddb.Unchanged` (S7);
-    `builddb.WhileUnchanged` (S8). `builddbtest/` writes build.db fixtures
-    for tests.
-  - `filehash/` — the stat-checked, budgeted hashing of input files (S6b).
+    `builddb.IsPropagatedFailure` and `builddb.IsSkippedCommand` (S6);
+    `builddb.DecodeFileInfo` into a `builddb.FileInfo`,
+    `builddb.IsMissingInput`, and the node keys `builddb.IsFileNodeKey`,
+    `builddb.IsTreeNodeKey`, `builddb.IsDirectoryKey` and
+    `builddb.NodePath` (S6b); `builddb.WrittenAt` and `builddb.Unchanged`
+    (S7); `builddb.WhileUnchanged` (S8). `builddbtest/` writes build.db
+    fixtures for tests.
+  - `filehash/` — `filehash.HashAll`, the stat-checked hashing of input
+    files up to a deadline, over a `filehash.FileSystem` (`filehash.OS` on
+    the host); `filehash.Hashable` picks the files it reads (S6b).
   - `internal/ctxio/` — reads a context can cut short, shared by the
     readers (S7).
   - `priorcopy/` — `priorcopy.Copies`: the pre-build capture, the kept copy
@@ -1113,7 +1434,7 @@ in `buildanalyzer`, which nothing under it imports.
     changed Commands, each rule's resolved once per Classify (S5).
   - `priordiff.go` — the per-task diff against the prior copy (S6).
   - `inputfiles.go` — `ListInputFiles`: the plan's input files, their
-    classes and the cap (S6b).
+    classes, the cap and which rows `filehash` hashes (S6b).
   - `roots.go` — `PlanRoots` (S6b).
   - `normalize.go` — `Report.NormalizePaths` (S6b).
   - `run.go` — `Run`: the stages, their budgets and which plan and build.db

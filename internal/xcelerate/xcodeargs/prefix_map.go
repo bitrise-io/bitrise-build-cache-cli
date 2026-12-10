@@ -5,20 +5,14 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/prefixmap"
 )
 
 // inherited is the Xcode/clang build-setting marker that pulls in the previous
 // value from the setting cascade (target/project/xcconfig). Without it we would
 // silently drop whatever OTHER_CFLAGS the user's project already had.
 const inheritedMarker = "$(inherited)"
-
-// bitriseVirtualPathPrefix marks a prefix-map rule as wrapper-injected. Any
-// -fdepscan-prefix-map=<abs>=<virtual> token whose <virtual> starts with this
-// prefix is one we (or a parent xcodebuild wrapper invocation) added, and
-// must be dropped before splicing the fresh suffix — otherwise nested /
-// recursive xcodebuild invocations accumulate stale rules with ambiguous
-// precedence.
-const bitriseVirtualPathPrefix = "/^"
 
 const prefixMapFlag = "-fdepscan-prefix-map="
 
@@ -37,33 +31,16 @@ const (
 // PrefixMapPaths is the set of absolute paths whose values will be rewritten
 // to stable virtual names in clang's CAS cache keys via -fdepscan-prefix-map.
 // Empty fields produce no rule.
-type PrefixMapPaths struct {
-	Home            string
-	ProjectDir      string
-	DerivedDataPath string
-	ProjectTempDir  string
-}
+type PrefixMapPaths = prefixmap.Roots
 
 // BuildOtherCFlagsValue returns the suffix to append after "$(inherited) " in
-// OTHER_CFLAGS. Rule ordering is narrowest-first: when one mapped path sits
-// inside another (e.g. DerivedDataPath under $HOME), the narrower rule must
-// fire first so its virtual name wins regardless of whether clang interprets
-// -fdepscan-prefix-map as first-match-wins or longest-match-wins.
+// OTHER_CFLAGS.
 func BuildOtherCFlagsValue(p PrefixMapPaths) string {
-	type rule struct{ abs, virtual string }
-	rules := []rule{
-		{p.ProjectTempDir, "/^obj"},
-		{p.DerivedDataPath, "/^dd"},
-		{p.ProjectDir, "/^src"},
-		{p.Home, "/^home"},
-	}
+	rules := p.ClangRules()
 
 	parts := make([]string, 0, len(rules))
 	for _, r := range rules {
-		if r.abs == "" {
-			continue
-		}
-		parts = append(parts, fmt.Sprintf("-fdepscan-prefix-map=%s=%s", r.abs, r.virtual))
+		parts = append(parts, fmt.Sprintf("%s%s=%s", prefixMapFlag, r.Abs, r.Virtual))
 	}
 
 	return strings.Join(parts, " ")
@@ -112,8 +89,11 @@ func stripInheritedAndBitriseInjected(tokens []string) []string {
 
 // isBitrisePrefixMapRule reports whether an OTHER_CFLAGS token is a
 // wrapper-injected prefix-map rule. Matches -fdepscan-prefix-map=<abs>=<virt>
-// where <virt> begins with bitriseVirtualPathPrefix ("/^"). User-authored
-// prefix-map rules with different virtual namespaces are preserved.
+// where <virt> begins with prefixmap.VirtualPrefix ("/^"): such a rule is one we
+// (or a parent xcodebuild wrapper invocation) added, and must be dropped before
+// splicing the fresh suffix, or nested xcodebuild invocations accumulate stale
+// rules with ambiguous precedence. User-authored prefix-map rules with different
+// virtual namespaces are preserved.
 func isBitrisePrefixMapRule(token string) bool {
 	rest, ok := strings.CutPrefix(token, prefixMapFlag)
 	if !ok {
@@ -124,7 +104,7 @@ func isBitrisePrefixMapRule(token string) bool {
 		return false
 	}
 
-	return strings.HasPrefix(virtual, bitriseVirtualPathPrefix)
+	return strings.HasPrefix(virtual, prefixmap.VirtualPrefix)
 }
 
 // DerivedDataPath returns the last -derivedDataPath value from OriginalArgs,

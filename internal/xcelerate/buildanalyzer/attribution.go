@@ -11,9 +11,9 @@ import (
 const keyListLimit = 10
 
 type attribution struct {
-	upstream  int
-	causes    []string
-	truncated bool
+	upstream int
+	// causes is every cause key, sorted.
+	causes []string
 }
 
 // causeIndex attributes ran Commands over int ids, resolving each rule's nearest changed Commands once.
@@ -53,8 +53,7 @@ func (x *causeIndex) attribute(ruleKey string) attribution {
 	}
 
 	id := x.id(ruleKey)
-	a := attribution{upstream: x.upstreamCount(id)}
-	a.causes, a.truncated = x.causeKeys(id)
+	a := attribution{upstream: x.upstreamCount(id), causes: x.causeKeys(id)}
 	x.byRule[ruleKey] = a
 
 	return a
@@ -142,15 +141,15 @@ func (x *causeIndex) upstreamCount(start int32) int {
 }
 
 // causeKeys names id's causes: a Task.Key for a Command a task represents, else its manifest key.
-func (x *causeIndex) causeKeys(id int32) ([]string, bool) {
+func (x *causeIndex) causeKeys(id int32) []string {
 	// A report not joined in this process can't tell represented Commands apart.
 	if x.taskKeys == nil {
-		return nil, false
+		return nil
 	}
 
 	named := x.namedCauses(id)
 	if len(named) == 0 {
-		return nil, false
+		return nil
 	}
 
 	keys := make([]string, 0, len(named))
@@ -169,6 +168,12 @@ func (x *causeIndex) causeKeys(id int32) ([]string, bool) {
 	}
 
 	sort.Strings(keys)
+
+	return keys
+}
+
+// limitKeys returns the first keyListLimit of sorted keys and whether it cut any.
+func limitKeys(keys []string) ([]string, bool) {
 	if len(keys) <= keyListLimit {
 		return keys, false
 	}
