@@ -53,10 +53,11 @@ type Task struct {
 	ExecutionReason ExecutionReason `json:"executionReason,omitempty"`
 	// Iteration is the llbuild build-counter the rule row carries: the snapshot's current iteration
 	// when the task ran this build, lower when its result was reused from an earlier build. Zero when
-	// no row was matched.
+	// no row was matched or its `built_at` is NULL.
 	Iteration int64 `json:"iteration,omitempty"`
 	// Signature is the rule's llbuild signature, hex-encoded; llbuild reruns
-	// a rule whose signature changed. Empty when no build.db row matched.
+	// a rule whose signature changed. Empty when no build.db row matched or
+	// its signature is NULL.
 	Signature string `json:"signature,omitempty"`
 }
 
