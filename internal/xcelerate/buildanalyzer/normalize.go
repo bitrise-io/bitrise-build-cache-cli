@@ -13,6 +13,7 @@ import (
 // roots.Mapper(). It is the last pass: a manifest key may no longer name its build.db rule. A task
 // key that named one task still names one, the cause lists are cut again from the renamed keys, and
 // InputFiles rows naming one file by two spellings under one root merge, their readers summed.
+// Build.DerivedDataPath is mapped by the other roots.
 func (r *Report) NormalizePaths(roots prefixmap.Roots) {
 	mapper := roots.Mapper()
 	renamed := renameTaskKeys(r.Tasks, mapper)
@@ -24,7 +25,12 @@ func (r *Report) NormalizePaths(roots prefixmap.Roots) {
 		return mapper.NormalizeText(key)
 	}
 
+	outside := roots
+	outside.DerivedDataPath = ""
+	r.Build.DerivedDataPath = outside.Mapper().Normalize(r.Build.DerivedDataPath)
 	r.Build.Title = mapper.NormalizeText(r.Build.Title)
+	r.Build.Command = mapper.NormalizeText(r.Build.Command)
+	r.Prior.Detail = mapper.NormalizeText(r.Prior.Detail)
 	for i := range r.Tasks {
 		normalizeTask(&r.Tasks[i], mapper, rename)
 	}

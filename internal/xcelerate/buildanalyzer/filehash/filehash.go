@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/hash"
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/buildanalyzer/internal/ctxio"
 )
 
 //go:generate moq -stub -out filehash_mock_test.go . FileSystem File
@@ -150,13 +151,7 @@ func hashInputFile(ctx context.Context, files FileSystem, want Want) (string, er
 		return "", errInputFileChanged
 	}
 
-	sum, err := hash.Checksum(readerFunc(func(p []byte) (int, error) {
-		if err := ctx.Err(); err != nil {
-			return 0, fmt.Errorf("read input file: %w", err)
-		}
-
-		return f.Read(p) //nolint:wrapcheck // io.Reader passes its error through
-	}))
+	sum, err := hash.Checksum(ctxio.Reader(ctx, f))
 	if err != nil {
 		return "", fmt.Errorf("hash input file: %w", err)
 	}
@@ -172,7 +167,3 @@ func matchesStat(info fs.FileInfo, want Want) bool {
 	return info.Mode().IsRegular() && info.Size() >= 0 && uint64(info.Size()) == want.Size && //nolint:gosec // checked non-negative
 		info.ModTime().Equal(want.ModTime)
 }
-
-type readerFunc func(p []byte) (int, error)
-
-func (f readerFunc) Read(p []byte) (int, error) { return f(p) }

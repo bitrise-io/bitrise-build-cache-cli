@@ -47,7 +47,7 @@ func TestReadManifest_DecodesCommands(t *testing.T) {
 	path := filepath.Join(dir, "manifest.json")
 	require.NoError(t, os.WriteFile(path, []byte(synthManifest), 0o600))
 
-	m, err := buildplan.ReadManifest(path)
+	m, err := buildplan.ReadManifest(t.Context(), path)
 	require.NoError(t, err)
 	require.Len(t, m.Commands, 3)
 
@@ -64,7 +64,7 @@ func TestReadManifest_DecodesCommands(t *testing.T) {
 }
 
 func TestReadManifest_MissingFile(t *testing.T) {
-	_, err := buildplan.ReadManifest(filepath.Join(t.TempDir(), "nope.json"))
+	_, err := buildplan.ReadManifest(t.Context(), filepath.Join(t.TempDir(), "nope.json"))
 	require.ErrorIs(t, err, fs.ErrNotExist)
 }
 
@@ -73,7 +73,7 @@ func TestReadManifest_BadJSON(t *testing.T) {
 	path := filepath.Join(dir, "manifest.json")
 	require.NoError(t, os.WriteFile(path, []byte("{not json"), 0o600))
 
-	_, err := buildplan.ReadManifest(path)
+	_, err := buildplan.ReadManifest(t.Context(), path)
 	require.Error(t, err)
 }
 
@@ -223,6 +223,27 @@ func TestLocate_EmptyXCBuildDataDir(t *testing.T) {
 	path, err := buildplan.Locate(dir)
 	require.NoError(t, err)
 	assert.Empty(t, path)
+}
+
+func TestManifestFor_NamesOnlyAPlanWithAManifest(t *testing.T) {
+	dir := t.TempDir()
+	want := writeBuildDataManifest(t, dir, planHash(1), time.Now())
+	require.NoError(t, os.MkdirAll(filepath.Join(paths.XcodeBuildDataDir(dir), planHash(2)+paths.XcodeBuildDataDirSuffix, paths.XcodeBuildManifestFileName), 0o755))
+
+	path, err := buildplan.ManifestFor(dir, planHash(1))
+	require.NoError(t, err)
+	assert.Equal(t, want, path)
+
+	for _, hash := range []string{planHash(2), planHash(3)} {
+		path, err = buildplan.ManifestFor(dir, hash)
+		require.NoError(t, err)
+		assert.Empty(t, path, "a manifest that is no file, or none")
+	}
+
+	// A plan path running through a file fails its stat for another reason than its absence.
+	require.NoError(t, os.WriteFile(filepath.Join(paths.XcodeBuildDataDir(dir), planHash(4)+paths.XcodeBuildDataDirSuffix), nil, 0o600))
+	_, err = buildplan.ManifestFor(dir, planHash(4))
+	require.Error(t, err)
 }
 
 // requestDir writes a plan dir whose build-request.json holds body; it returns its manifest's path.

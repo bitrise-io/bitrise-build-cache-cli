@@ -41,7 +41,7 @@ type InputFileOptions struct {
 	// Container is the plan's buildplan.Container; its Package.resolved is listed when a project
 	// file, though no Command reads it.
 	Container string
-	// HashBudget bounds the hashing; zero or less is 5 s.
+	// HashBudget bounds the hashing, counted from the ListInputFiles call; zero or less is 5 s.
 	HashBudget time.Duration
 
 	files fileSystem
@@ -57,6 +57,8 @@ func ListInputFiles(ctx context.Context, report *Report, snap builddb.Snapshot, 
 		return nil
 	}
 
+	started := time.Now()
+
 	readers, err := planInputs(ctx, snap, manifest)
 	if err != nil {
 		return err
@@ -67,7 +69,7 @@ func ListInputFiles(ctx context.Context, report *Report, snap builddb.Snapshot, 
 	rows, kept := packageResolved(rows, mapper, report.Build.FinishedAt, opts)
 	rows, truncated := capInputRows(rows, kept)
 
-	incomplete, err := hashProjectFiles(ctx, rows, opts)
+	incomplete, err := hashProjectFiles(ctx, rows, opts, started)
 	if err != nil {
 		return err
 	}
@@ -267,9 +269,9 @@ func packageResolved(rows []inputRow, mapper prefixmap.Mapper, finishedAt time.T
 	}}
 }
 
-// hashProjectFiles sets the SHA256 of each project row it can, reporting whether the budget ran
-// out first; a ctx error is returned.
-func hashProjectFiles(ctx context.Context, rows []inputRow, opts InputFileOptions) (bool, error) {
+// hashProjectFiles sets the SHA256 of each project row it can, reporting whether the budget, counted
+// from started, ran out first; a ctx error is returned.
+func hashProjectFiles(ctx context.Context, rows []inputRow, opts InputFileOptions, started time.Time) (bool, error) {
 	var (
 		hashed []int
 		want   []filehash.Want
@@ -287,7 +289,7 @@ func hashProjectFiles(ctx context.Context, rows []inputRow, opts InputFileOption
 		budget = defaultHashBudget
 	}
 
-	sums, incomplete, err := filehash.HashAll(ctx, opts.fileSystem(), want, time.Now().Add(budget))
+	sums, incomplete, err := filehash.HashAll(ctx, opts.fileSystem(), want, started.Add(budget))
 	if err != nil {
 		return false, fmt.Errorf("list input files: %w", err)
 	}
