@@ -223,7 +223,9 @@ func prepareXcprojUnlink(osProxy utils.OsProxy, projectPath string) (*xcprojUnli
 
 func newXcprojUnlinker(osProxy utils.OsProxy, doc *xcprojDoc) (*xcprojUnlinker, error) {
 	u := &xcprojUnlinker{osProxy: osProxy, doc: doc}
-	u.unlink()
+	if err := u.unlink(); err != nil {
+		return nil, fmt.Errorf("%s: %w", doc.filePath, err)
+	}
 
 	packed, err := doc.pack()
 	if err != nil {
@@ -234,12 +236,11 @@ func newXcprojUnlinker(osProxy utils.OsProxy, doc *xcprojDoc) (*xcprojUnlinker, 
 	return u, nil
 }
 
-// apply writes the project before deleting the sibling, so a failed write never leaves references to a missing file.
-func (u *xcprojUnlinker) apply(osProxy utils.OsProxy, result *UnlinkResult) error {
-	if err := u.doc.write(osProxy, u.packed); err != nil {
-		return err
-	}
+func (u *xcprojUnlinker) writeProject(osProxy utils.OsProxy) error {
+	return u.doc.write(osProxy, u.packed)
+}
 
+func (u *xcprojUnlinker) unwire(osProxy utils.OsProxy, result *UnlinkResult) error {
 	visited := map[string]struct{}{}
 	for _, xcconfigPath := range u.xcconfigs {
 		if err := unwireXCConfig(osProxy, xcconfigPath, u.doc.siblingPath, visited, result); err != nil {
@@ -253,7 +254,7 @@ func (u *xcprojUnlinker) apply(osProxy utils.OsProxy, result *UnlinkResult) erro
 	return nil
 }
 
-func (u *xcprojUnlinker) unlink() {
+func (u *xcprojUnlinker) unlink() error {
 	root := u.doc.rootObj
 	projectConfigs := readConfigs(memberValue(root, "configurations"))
 	for _, cfg := range projectConfigs {
@@ -283,13 +284,18 @@ func (u *xcprojUnlinker) unlink() {
 		}
 	}
 
-	if !removedEntry {
-		return
-	}
 	// Unwire the sibling along with its entry, even when no configuration references it any more.
-	if info, err := u.osProxy.Stat(u.doc.siblingPath); err == nil && !info.IsDir() {
+	if removedEntry {
 		u.xcconfigs = appendUnique(u.xcconfigs, u.doc.siblingPath)
 	}
+	if !slices.Contains(u.xcconfigs, u.doc.siblingPath) {
+		return nil
+	}
+	if err := checkXCConfigPath(u.osProxy, u.doc.siblingPath); err != nil {
+		return fmt.Errorf("%w: remove it and re-run unlink", err)
+	}
+
+	return nil
 }
 
 func (u *xcprojUnlinker) unlinkTarget(target *hujson.Object, projectConfigs []xcprojConfig) {
@@ -323,7 +329,7 @@ func (u *xcprojUnlinker) pointsAtSibling(cfg xcprojConfig, reportUnresolved bool
 		return false
 	}
 	xcconfigPath, _, err := u.doc.resolveConfigFile(file.Value)
-	// A directory at the sibling path fails during apply instead: unresolved, it would dangle once its files entry goes.
+	// The sibling is checked in unlink, which fails instead: unresolved, it would dangle once its files entry goes.
 	if err == nil && xcconfigPath != u.doc.siblingPath {
 		err = checkXCConfigPath(u.osProxy, xcconfigPath)
 	}

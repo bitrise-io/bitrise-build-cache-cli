@@ -107,10 +107,19 @@ func Unlink(osProxy utils.OsProxy, p LinkParams) (UnlinkResult, error) {
 		xcprojUnlinkers[proj] = unlinker
 	}
 
+	// Every project is written before any sibling goes, as bundles in one directory share it.
+	for _, proj := range projects {
+		if unlinker, ok := xcprojUnlinkers[proj]; ok {
+			if err := unlinker.writeProject(osProxy); err != nil {
+				return UnlinkResult{}, err
+			}
+		}
+	}
+
 	var result UnlinkResult
 	for _, proj := range projects {
 		if unlinker, ok := xcprojUnlinkers[proj]; ok {
-			err = unlinker.apply(osProxy, &result)
+			err = unlinker.unwire(osProxy, &result)
 		} else {
 			err = unlinkPbxproj(osProxy, proj, &result)
 		}

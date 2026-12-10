@@ -863,19 +863,94 @@ func TestUnlinkXcproj_unreferencedSiblingEntry(t *testing.T) {
 		assert.NotContains(t, readXcproj(t, projPath), paths.XcodeAppSiblingXCConfigFileName)
 	})
 
-	t.Run("a directory at the sibling path is left alone", func(t *testing.T) {
+	t.Run("a directory at the sibling path fails before any write", func(t *testing.T) {
 		tmp := t.TempDir()
 		siblingPath := filepath.Join(tmp, paths.XcodeAppSiblingXCConfigFileName)
 		withEntry := strings.Replace(content, `{ "path": "Other.swift" },`, `{ "path": "Other.swift" },`+"\n    "+`{ "path": ".bitrise-build-cache.xcconfig" },`, 1)
 		projPath := writeXcprojProject(t, tmp, "App.xcodeproj", withEntry, nil)
 		require.NoError(t, os.Mkdir(siblingPath, 0o755))
 
-		result, err := Unlink(utils.DefaultOsProxy{}, LinkParams{ProjectPath: projPath})
-		require.NoError(t, err)
-		assert.Empty(t, result.RemovedSiblings)
+		_, err := Unlink(utils.DefaultOsProxy{}, LinkParams{ProjectPath: projPath})
+		require.ErrorContains(t, err, siblingPath+" is a directory, not an xcconfig: remove it and re-run unlink")
 		assert.DirExists(t, siblingPath)
-		assert.Equal(t, content, readXcproj(t, projPath))
+		assert.Equal(t, withEntry, readXcproj(t, projPath))
 	})
+}
+
+func TestUnlinkXcproj_referencedSiblingDirectoryWritesNothing(t *testing.T) {
+	const bad = `{
+  "configurations": [
+    { "name": "Debug", "file": ".bitrise-build-cache.xcconfig" },
+  ],
+  "files": [
+    { "path": ".bitrise-build-cache.xcconfig" },
+  ],
+}
+`
+	tmp := t.TempDir()
+	healthy := writeXcprojProject(t, tmp, "Healthy.xcodeproj", readXcprojFixture(t, "bullseye.xcproj"), map[string]string{
+		"Target.xcconfig": "T = 1\n",
+	})
+	_, err := Link(utils.DefaultOsProxy{}, LinkParams{ProjectPath: healthy, OverrideXCConfigPath: writeOverride(t, tmp)})
+	require.NoError(t, err)
+	linkedHealthy := readXcproj(t, healthy)
+	linkedSibling := readFile(t, filepath.Join(tmp, paths.XcodeAppSiblingXCConfigFileName))
+	linkedTarget := readFile(t, filepath.Join(tmp, "Target.xcconfig"))
+
+	sub := filepath.Join(tmp, "Sub")
+	badProj := writeXcprojProject(t, sub, "Bad.xcodeproj", bad, nil)
+	badSibling := filepath.Join(sub, paths.XcodeAppSiblingXCConfigFileName)
+	require.NoError(t, os.Mkdir(badSibling, 0o755))
+	ws := writeWorkspace(t, tmp, "group:Healthy.xcodeproj", "group:Sub/Bad.xcodeproj")
+
+	_, err = Unlink(utils.DefaultOsProxy{}, LinkParams{ProjectPath: ws})
+	require.ErrorContains(t, err, badSibling+" is a directory, not an xcconfig: remove it and re-run unlink")
+	assert.Equal(t, linkedHealthy, readXcproj(t, healthy))
+	assert.Equal(t, linkedSibling, readFile(t, filepath.Join(tmp, paths.XcodeAppSiblingXCConfigFileName)))
+	assert.Equal(t, linkedTarget, readFile(t, filepath.Join(tmp, "Target.xcconfig")))
+	assert.Equal(t, bad, readXcproj(t, badProj))
+	assert.DirExists(t, badSibling)
+}
+
+type failingXcprojWriteAt struct {
+	utils.DefaultOsProxy
+	projPath string
+}
+
+func (f failingXcprojWriteAt) WriteFile(name string, data []byte, mode os.FileMode) error {
+	if name == filepath.Join(f.projPath, paths.XcodeProjectXcprojFileName) {
+		return os.ErrPermission
+	}
+
+	return f.DefaultOsProxy.WriteFile(name, data, mode)
+}
+
+func TestUnlinkXcproj_sharedSiblingOutlivesAFailedProjectWrite(t *testing.T) {
+	tmp := t.TempDir()
+	first := writeXcprojProject(t, tmp, "First.xcodeproj", readXcprojFixture(t, "bullseye.xcproj"), map[string]string{
+		"Target.xcconfig": "T = 1\n",
+	})
+	second := writeXcprojProject(t, tmp, "Second.xcodeproj", readXcprojFixture(t, "bullseye.xcproj"), nil)
+	ws := writeWorkspace(t, tmp, "group:First.xcodeproj", "group:Second.xcodeproj")
+	siblingPath := filepath.Join(tmp, paths.XcodeAppSiblingXCConfigFileName)
+
+	_, err := Link(utils.DefaultOsProxy{}, LinkParams{ProjectPath: ws, OverrideXCConfigPath: writeOverride(t, tmp)})
+	require.NoError(t, err)
+	require.Contains(t, readXcproj(t, second), paths.XcodeAppSiblingXCConfigFileName)
+
+	_, err = Unlink(failingXcprojWriteAt{projPath: second}, LinkParams{ProjectPath: ws})
+	require.ErrorIs(t, err, os.ErrPermission)
+	assert.Equal(t, readXcprojFixture(t, "bullseye.xcproj"), readXcproj(t, first))
+	require.FileExists(t, siblingPath)
+
+	// Re-preparing proves the second project still parses and every reference it keeps resolves to an existing file.
+	unlinker, err := prepareXcprojUnlink(utils.DefaultOsProxy{}, second)
+	require.NoError(t, err)
+	assert.Empty(t, unlinker.unresolved)
+	assert.Contains(t, unlinker.xcconfigs, siblingPath)
+	for _, xcconfigPath := range unlinker.xcconfigs {
+		assert.FileExists(t, xcconfigPath)
+	}
 }
 
 func TestUnlinkXcproj_danglingSiblingReference(t *testing.T) {
