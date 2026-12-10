@@ -129,6 +129,24 @@ func TestRead_KeepsARowWithANullIterationAsZero(t *testing.T) {
 	assert.Equal(t, int64(0), snap.Rules["CC"].ComputedAt)
 }
 
+func TestRead_SkipsARowWhoseKeyIsNull(t *testing.T) {
+	path := builddbtest.TempDB(t, 2, []builddbtest.Row{
+		{Key: "CA", BuiltAt: 2, Signature: 1, Deps: []string{"N/c"}},
+		{Key: "CB", BuiltAt: 2, Signature: 2},
+		{Key: "N/c", BuiltAt: 1, Signature: 3},
+	})
+	builddbtest.Exec(t, path, "UPDATE key_names SET key = NULL WHERE id = 2")
+
+	snap, err := Read(t.Context(), path)
+
+	require.NoError(t, err)
+	assert.Equal(t, map[string]RuleResult{
+		"CA":  {Key: "CA", Iteration: 2, ComputedAt: 2, Signature: []byte{0, 0, 0, 0, 0, 0, 0, 1}, Value: []byte{10}},
+		"N/c": {Key: "N/c", Iteration: 1, ComputedAt: 1, Signature: []byte{0, 0, 0, 0, 0, 0, 0, 3}, Value: []byte{10}},
+	}, snap.Rules)
+	assert.Equal(t, map[string][]string{"CA": {"N/c"}}, snap.Deps)
+}
+
 func TestRead_RefusesAnEmptyFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "build.db")
 	require.NoError(t, os.WriteFile(path, nil, 0o600))

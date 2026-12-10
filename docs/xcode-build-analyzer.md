@@ -142,7 +142,7 @@ observed on Xcode 26.x:
     `built_at`.
   - A NULL `built_at` or `computed_at` reads as 0, which keeps the row in
     the snapshot; a task over a NULL `built_at` is `unclassified` and has
-    no `iteration`.
+    no `iteration`. A row whose `key_names` key is NULL is left out.
   - `start` / `end` are seconds on a clock that is not CoreFoundation
     absolute time, so they order rules within one build but can't be
     compared with the activity log's wall-clock.
