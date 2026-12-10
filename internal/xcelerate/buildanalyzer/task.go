@@ -10,7 +10,8 @@ type Task struct {
 	// Key is the section signature, e.g.
 	// `Ld /path/Foo.app/Foo normal (in target 'Foo' from project 'Foo')`;
 	// on a planned-only Task, its Command's description, followed by
-	// ` (in target 'Foo')` when it has one. A Task holding its Command's file
+	// ` (in target 'Foo')` when it has one, or the manifest key when that
+	// doesn't end in `:` and the description. A Task holding its Command's file
 	// lists takes the full manifest key where another row has that key too.
 	Key string `json:"key"`
 	// Target is the name in the signature's `in target 'X'` clause, or in the
@@ -58,10 +59,12 @@ type BuildMeta struct {
 }
 
 // Dependency is a directed edge in the task graph, derived from the
-// manifest commands' input/output file paths: when Command A lists file F as
-// an output and Command B lists F as an input, B depends on A and the join
-// emits `Dependency{From, To}` holding the Task.Keys that represent A and B.
-// Ordering that runs through description-less Gate nodes is not in the graph.
+// manifest commands' input/output paths: when Command B inputs a path Command
+// A outputs, B depends on A and the join emits one `Dependency{From, To}` for
+// the pair, however many paths link them, holding the Task.Keys that
+// represent A and B. A directory-tree input `p/` links the producers of `p`
+// and of every output under `p/`. Ordering that runs through a Command with
+// no description, such as a Gate, is not in the graph.
 type Dependency struct {
 	From string `json:"from"`
 	To   string `json:"to"`
