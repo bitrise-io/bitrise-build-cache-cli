@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/paths"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/buildanalyzer/builddb/builddbtest"
 )
 
@@ -299,7 +300,7 @@ func TestRead_RefusesABuildInProgress(t *testing.T) {
 		_, err := conn.ExecContext(t.Context(), stmt)
 		require.NoError(t, err, stmt)
 	}
-	require.FileExists(t, path+"-journal")
+	require.FileExists(t, path+paths.XcodeBuildDBJournalSuffix)
 
 	_, err = Read(t.Context(), path)
 

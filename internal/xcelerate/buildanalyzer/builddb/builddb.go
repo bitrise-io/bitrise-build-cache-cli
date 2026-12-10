@@ -160,7 +160,7 @@ func statBuildDB(path string) (buildDBState, error) {
 		return buildDBState{}, fmt.Errorf("stat %s: %w", path, err)
 	}
 
-	journal, err := os.Stat(path + "-journal")
+	journal, err := os.Stat(path + paths.XcodeBuildDBJournalSuffix)
 
 	return buildDBState{modTime: info.ModTime(), size: info.Size(), midWrite: err == nil && journal.Size() > 0}, nil
 }
