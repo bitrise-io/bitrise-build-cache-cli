@@ -562,7 +562,7 @@ func TestWhileUnchanged_RejectsAWriteDuringTheRead(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			path := builddbtest.TempDB(t, 1, []builddbtest.Row{{Key: "CA", BuiltAt: 1}})
 
-			_, err := whileUnchanged(path, func() (int, error) {
+			_, err := WhileUnchanged(path, func() (int, error) {
 				later := time.Now().Add(time.Hour)
 
 				return 0, errors.Join(readErr, os.Chtimes(path, later, later))
@@ -578,7 +578,7 @@ func TestWhileUnchanged_ReportsAStoppedReadAsStopped(t *testing.T) {
 
 	for _, ctxErr := range []error{context.Canceled, context.DeadlineExceeded} {
 		t.Run(ctxErr.Error(), func(t *testing.T) {
-			_, err := whileUnchanged(path, func() (int, error) {
+			_, err := WhileUnchanged(path, func() (int, error) {
 				later := time.Now().Add(time.Hour)
 
 				return 0, errors.Join(fmt.Errorf("scan: %w", ctxErr), os.Chtimes(path, later, later))
