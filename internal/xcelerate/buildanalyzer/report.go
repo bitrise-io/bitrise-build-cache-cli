@@ -13,7 +13,7 @@ import (
 func ReadReport(path string) (Report, error) {
 	activity, err := activitylog.Read(path)
 	if err != nil {
-		return Report{}, fmt.Errorf("activity log: %w", err)
+		return Report{}, fmt.Errorf("read report: %w", err)
 	}
 
 	report := Report{Build: BuildMeta{

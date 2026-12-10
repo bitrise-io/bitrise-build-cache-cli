@@ -54,7 +54,7 @@ func Read(path string) (Log, error) {
 
 	gz, err := gzip.NewReader(f)
 	if err != nil {
-		return Log{}, fmt.Errorf("gzip reader: %w", err)
+		return Log{}, fmt.Errorf("decompress xcactivitylog: %w", err)
 	}
 	defer gz.Close()
 
