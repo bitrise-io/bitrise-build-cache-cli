@@ -31,12 +31,12 @@ const (
 
 // Classify sets ExecutionReason, Iteration and Signature on every Task with a ManifestKey, from its
 // Command rule; tasks without one (compilation-cache queries, build-service setup, …) keep an empty
-// ExecutionReason. A task whose rule ran this build is attributed to the changed Commands upstream
-// of it, named by the Task.Keys JoinManifest gave report or, for a Command no task represents, its
-// manifest key, except on the build.db's first build; a report JoinManifest did not fill in this
-// process, such as one decoded from JSON, gets UpstreamChangedCount and RootCause but empty key
-// lists. snap must be read from the build.db the report's own build left, before any later build.
-// A ctx error leaves report untouched.
+// ExecutionReason. Except on a build.db's first build, a task whose rule ran this build is
+// attributed to the changed Commands upstream of it, each named by its Task.Key or, with no task,
+// its manifest key; a report JoinManifest did not fill in this process, such as one decoded from
+// JSON, gets UpstreamChangedCount and RootCause but empty key lists. snap must be read from the
+// build.db the report's own build left, before any later build. A ctx error leaves report
+// untouched.
 func Classify(ctx context.Context, report *Report, snap builddb.Snapshot) error {
 	if report == nil {
 		return nil

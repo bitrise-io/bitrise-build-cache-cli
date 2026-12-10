@@ -69,8 +69,8 @@ type Task struct {
 	RootCause bool `json:"rootCause,omitempty"`
 	// ChangeCauseKeys are the Task.Keys of the nearest of those Commands, sorted, at most 10;
 	// ChangeCauseKeysTruncated marks a list cut there. A Command no task represents, such as a Gate,
-	// is walked through to the nearest beyond it; one with no changed Command upstream is named by
-	// its manifest key.
+	// is walked through to the nearest beyond it; one with no changed Command upstream (or, on a
+	// cycle, the nearest) is named by its manifest key.
 	ChangeCauseKeys          []string `json:"changeCauseKeys,omitempty"`
 	ChangeCauseKeysTruncated bool     `json:"changeCauseKeysTruncated,omitempty"`
 }

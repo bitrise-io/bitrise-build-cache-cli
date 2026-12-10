@@ -306,10 +306,11 @@ repeat: a target built for two SDKs runs some of its signatures twice. The
 join gives each Task that represents a manifest command a key no other
 Task has, so each `Dependency`'s `from` and `to` names one Task, and so
 does each of a Task's `changeCauseKeys` and of the Report's
-`rootCauseKeys`, except the manifest key that names a command no task
-represents (S5). A joined Task's `manifestKey` names its llbuild command;
-build.db keys that command's rule `C` + the same key (`builddb.CommandKey`,
-S4). Each stage fills its own fields; the tables say which stage sets each.
+`rootCauseKeys` (S5): a cause key that matches no task's `key` is the
+manifest key of a command no task represents. A joined Task's
+`manifestKey` names its llbuild command; build.db keys that command's rule
+`C` + the same key (`builddb.CommandKey`, S4). Each stage fills its own
+fields; the tables say which stage sets each.
 
 ### Report
 
@@ -319,7 +320,7 @@ S4). Each stage fills its own fields; the tables say which stage sets each.
 | `tasks` | log read (S2) | One `Task` per command section in the log, in log order; `null`, not `[]`, when the log has none. |
 | `tasks` (appended) | manifest join (S3) | One planned-only `Task` per described manifest command no row joined, in manifest-key order. |
 | `dependencies` | manifest join (S3) | `Dependency` edges between Tasks, sorted by `from`, then `to`. Absent when there are none. |
-| `rootCauseKeys` | attribution (S5) | The `key`s of the tasks whose `rootCause` is set, one per command, sorted; a root cause no task represents, by its manifest key. Absent when there are none, and on a build.db's first build. |
+| `rootCauseKeys` | attribution (S5) | The `key`s of the tasks whose `rootCause` is set, one per command, sorted; a root cause no task represents, by its manifest key. Set on a report joined in the same process; absent when there are none, and on a build.db's first build. |
 
 ### BuildMeta
 
@@ -351,7 +352,7 @@ S4). Each stage fills its own fields; the tables say which stage sets each.
 | `signature` | Classify (S4) | The rule's llbuild signature, its 8 big-endian bytes as 16 lowercase hex chars; llbuild reruns a command whose signature changed. Absent when no rule matched or its `signature` is NULL. |
 | `upstreamChangedCount` | attribution (S5) | How many commands whose value changed this build reach the task's command through inputs that changed this build, transitively, each once. Set, like the three fields below, only on a task whose rule ran this build (`ran-this-build`, `ran-unlogged`), and not on a build.db's first build; absent when zero. |
 | `rootCause` | attribution (S5) | True when `upstreamChangedCount` is zero: the rerun started at the task (an edited source file it reads, a changed command line, a missing output, a task that runs every build). A swift sub-event carries its driver's. |
-| `changeCauseKeys` | attribution (S5) | The nearest of those commands, each by the `key` of the task that represents it, sorted, at most 10. A command no task represents is walked through; one with no changed command upstream is named by its manifest key. Never empty while `upstreamChangedCount` isn't zero. |
+| `changeCauseKeys` | attribution (S5) | The nearest of those commands, each by the `key` of the task that represents it, sorted, at most 10. A command no task represents is walked through; one with no changed command upstream (or, on a cycle, the nearest) is named by its manifest key. Never empty, on a report joined in the same process, while `upstreamChangedCount` isn't zero. |
 | `changeCauseKeysTruncated` | attribution (S5) | True when `changeCauseKeys` was cut at 10. |
 
 ### Dependency
@@ -704,7 +705,8 @@ changed this build (`computed_at` == `info.iteration`), of any rule kind
   `changeCauseKeysTruncated` set when the list was cut there. A Command no
   task represents (a description-less Gate, a stale-file removal) is
   walked through to the nearest changed Commands beyond it; one with no
-  changed Command upstream is named by its manifest key. So a non-zero
+  changed Command upstream (or, on a cycle, the nearest) is named by its
+  manifest key. So, on a report joined in the same process, a non-zero
   `upstreamChangedCount` always comes with a named cause.
 - `Task.UpstreamChangedCount`: every Command whose change reached the task
   that way, transitively, each once.
@@ -859,7 +861,7 @@ Command Values get the byte-level diff only.
 | S2 | xcactivitylog → flat list of tasks with duration. No manifest, no build.db. |
 | S3 | manifest join: `Planned`, Inputs / Outputs / Args and `Priority` / `ManifestKey` from the Command a row's description and target match (`\X` escapes and whitespace runs normalized); swift sub-events (`SwiftCompile`, `SwiftEmitModule`, `SwiftDriverJobDiscovery` and the driver's `SwiftDriver <target>` planning row) attributed to their target's driver for their arch, `SwiftDriver Compilation Requirements` for the emit-module job's rows (the plain driver when the plan has none) and `SwiftDriver Compilation` for the rest, told apart by project among same-arch drivers (none unless exactly one is the row's project's), each driver's file lists on one row; planned-only tasks; Dependency edges between Task.Keys. |
 | S4 | build.db read (`builddb.Read`, `modernc.org/sqlite`, pure Go) → `Task.ExecutionReason` / `Task.Iteration` / `Task.Signature`; `Iteration` is `built_at`, an iteration counter, not a wall-clock timestamp. |
-| S5 | Upstream attribution over the `rule_results.dependencies` adjacency: from each task whose rule ran this build, through the inputs whose value changed this build (`computed_at` == `info.iteration`) to the nearest changed Commands: `Task.ChangeCauseKeys` (Task.Keys, at most 10) and `ChangeCauseKeysTruncated`, `Task.UpstreamChangedCount`, `Task.RootCause`, `Report.RootCauseKeys`; none on a build.db's first build. |
+| S5 | Upstream attribution over the `rule_results.dependencies` adjacency: from each task whose rule ran this build, through the inputs whose value changed this build (`computed_at` == `info.iteration`) to the nearest changed Commands: `Task.ChangeCauseKeys` (Task.Keys, or the manifest key of a Command no task represents, at most 10) and `ChangeCauseKeysTruncated`, `Task.UpstreamChangedCount`, `Task.RootCause`, `Report.RootCauseKeys`; none on a build.db's first build. |
 | S6 | Classification against the prior copy: `Task.SignatureChanged`, `PriorValueHex` / `CurrentValueHex`, byte-level diff and `FileInfo`, `new-task`, `Report.FileChanges`; `precedes()` drops a copy another build came between. |
 | S7 | `Run`, one entry point: partial reports, `build.derivedDataPath`, the prior status, the build.db stage's budget. |
 | S8 | Pre-build capture: clone (copy fallback up to a cap) bracketed by `whileUnchanged`; the copy kept between builds, one per DerivedData; dead-owner and TTL sweeps. |
