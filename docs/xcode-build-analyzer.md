@@ -141,7 +141,8 @@ observed on Xcode 26.x:
     reruns a rule when an input's `computed_at` is past the rule's
     `built_at`.
   - A NULL `built_at` or `computed_at` reads as 0, which keeps the row in
-    the snapshot; a task over a NULL `built_at` is `unclassified`.
+    the snapshot; a task over a NULL `built_at` is `unclassified` and has
+    no `iteration`.
   - `start` / `end` are seconds on a clock that is not CoreFoundation
     absolute time, so they order rules within one build but can't be
     compared with the activity log's wall-clock.
@@ -156,9 +157,9 @@ observed on Xcode 26.x:
   id 0. `iteration` drives the classifier; llbuild commits it, from 1, in
   the same transaction as the build's rows. The reader refuses any
   `version` but 17, the dependency-slot layout it decodes, and a DB with
-  no info table or row, or a NULL in it (`builddb.ErrUnsupportedSchema`). `client_version`
-  is llbuild's key and value encoding version (9 on every DB seen),
-  recorded but not checked.
+  no info table or row, or a NULL in it (`builddb.ErrUnsupportedSchema`).
+  `client_version` is llbuild's key and value encoding version (9 on every
+  DB seen), recorded but not checked.
 
 Telling `new-task` from a changed signature needs the build.db as it was
 before the build: the pre-build capture above.
@@ -335,9 +336,9 @@ fills its own fields; the tables say which stage sets each.
 | `args` | manifest join (S3) | The command's argv; only `shell` commands carry one. |
 | `priority` | manifest join (S3) | The manifest key's `P<N>:`, swift-build's task priority: a higher one is scheduled first among ready tasks. |
 | `manifestKey` | manifest join (S3) | The command's full llbuild key, `P<N>:` prefix included. |
-| `executionReason` | Classify (S4) | Why the task ran or didn't, from its command's build.db rule: `ran-this-build` (`built_at` is `info.iteration` and the log has a section), `ran-unlogged` (`built_at` is `info.iteration`, no section), `skipped-up-to-date` (an older `built_at`, no section), `never-built` (no rule: llbuild never finished the command in this DerivedData) or `unclassified` (the rule contradicts the log or the DB). S6 adds `new-task`. Absent without a `manifestKey` or a build.db. A swift sub-event carries its driver's. |
-| `iteration` | Classify (S4) | The rule's `built_at`: the llbuild iteration that last ran the command, a counter, not a time. Absent when no rule matched. |
-| `signature` | Classify (S4) | The rule's llbuild signature, its 8 big-endian bytes as 16 lowercase hex chars; llbuild reruns a command whose signature changed. Absent when no rule matched. |
+| `executionReason` | Classify (S4) | Why the task ran or didn't, from its command's build.db rule: `ran-this-build` (`built_at` is `info.iteration` and the log has a section), `ran-unlogged` (`built_at` is `info.iteration`, no section), `skipped-up-to-date` (an older, non-zero `built_at`, no section), `never-built` (no rule: llbuild never finished the command in this DerivedData) or `unclassified` (the rule contradicts the log or the DB). S6 adds `new-task`. Absent without a `manifestKey` or a build.db. A swift sub-event carries its driver's. |
+| `iteration` | Classify (S4) | The rule's `built_at`: the llbuild iteration that last ran the command, a counter, not a time. Absent when no rule matched or its `built_at` is NULL. |
+| `signature` | Classify (S4) | The rule's llbuild signature, its 8 big-endian bytes as 16 lowercase hex chars; llbuild reruns a command whose signature changed. Absent when no rule matched or its `signature` is NULL. |
 
 ### Dependency
 
@@ -767,10 +768,10 @@ in `buildanalyzer`, which nothing under it imports.
   - `builddb/` — the `modernc.org/sqlite` reader for build.db:
     `builddb.Locate` finds it, `builddb.Read` returns a `Snapshot` of its
     rules, adjacency included, and `builddb.CommandKey` names a manifest
-    command's rule (S4); `Snapshot.WithPrior` and `precedes()` (S6); the `FileInfo` value
-    decode and the node-key kinds (S6b); `builddb.WrittenAt` and
-    `builddb.Unchanged` (S7); `builddb.WhileUnchanged` (S8). `builddbtest/`
-    writes build.db fixtures for tests.
+    command's rule (S4); `Snapshot.WithPrior` and `precedes()` (S6); the
+    `FileInfo` value decode and the node-key kinds (S6b); `builddb.WrittenAt`
+    and `builddb.Unchanged` (S7); `builddb.WhileUnchanged` (S8).
+    `builddbtest/` writes build.db fixtures for tests.
   - `filehash/` — the stat-checked, budgeted hashing of input files (S6b).
   - `internal/ctxio/` — reads a context can cut short, shared by the
     readers (S7).

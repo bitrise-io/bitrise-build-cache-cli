@@ -21,10 +21,11 @@ const (
 	// ReasonRanUnlogged — llbuild ran the task this build, but no activity-log section joined it: Xcode
 	// logs none for some tasks (e.g. `LinkAssetCatalogSignature`), or the join missed.
 	ReasonRanUnlogged ExecutionReason = "ran-unlogged"
-	// ReasonSkippedUpToDate — the task's rule row carries an older iteration: llbuild reused the prior result.
+	// ReasonSkippedUpToDate — the task's rule row carries an older, non-zero iteration: llbuild reused the prior result.
 	ReasonSkippedUpToDate ExecutionReason = "skipped-up-to-date"
-	// ReasonUnclassified — the row contradicts the snapshot or the log: either iteration is zero, the row's is
-	// newer than the snapshot's, or older although the log shows the task ran.
+	// ReasonUnclassified — the row contradicts the snapshot or the log: either the snapshot's or the row's iteration
+	// is zero (a NULL `built_at` reads as 0), the row's is newer than the snapshot's, or older although the log shows
+	// the task ran.
 	ReasonUnclassified ExecutionReason = "unclassified"
 )
 
