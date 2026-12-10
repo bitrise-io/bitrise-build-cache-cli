@@ -226,7 +226,8 @@ func (s *parseState) sectionStart() time.Time {
 // buildDescriptionFor is the last plan named inside build's window; package preparation writes its plan before the main build's.
 func (s *parseState) buildDescriptionFor(build Build) string {
 	for _, d := range slices.Backward(s.buildDescriptions) {
-		if !d.at.Before(build.StartedAt) && !d.at.After(build.FinishedAt) {
+		// The window stops short of the finish, where a following build may start.
+		if !d.at.Before(build.StartedAt) && d.at.Before(build.FinishedAt) {
 			return d.hash
 		}
 	}

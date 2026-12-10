@@ -158,6 +158,16 @@ func TestRead_MultipleSections_PicksLongest(t *testing.T) {
 			wantHash:     longPlan,
 		},
 		{
+			name: "next section starts as the longest finishes",
+			sections: []slftest.Build{
+				{Title: "Build Nuke", Started: base, Stopped: base + 5, Hash: longPlan},
+				{Title: "Prepare packages", Started: base + 5, Stopped: base + 5.0002, Hash: shortPlan},
+			},
+			wantTitle:    "Build Nuke",
+			wantDuration: 5 * time.Second,
+			wantHash:     longPlan,
+		},
+		{
 			name: "later section starts inside the earlier one and outlasts it",
 			sections: []slftest.Build{
 				{Title: "Prepare packages", Started: base, Stopped: base + 0.000113, Hash: shortPlan},
