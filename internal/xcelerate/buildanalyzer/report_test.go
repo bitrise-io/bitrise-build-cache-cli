@@ -3,6 +3,7 @@
 package buildanalyzer_test
 
 import (
+	"io/fs"
 	"path/filepath"
 	"testing"
 	"time"
@@ -68,6 +69,21 @@ func TestReadReport_Synthesized(t *testing.T) {
 			},
 		},
 	}, report)
+}
+
+func TestReadReport_NoCommands(t *testing.T) {
+	path := slftest.WriteLog(t, "empty.xcactivitylog", slftest.BuildLog(t, "Build Empty", 812533954, 812533955, nil))
+
+	report, err := buildanalyzer.ReadReport(path)
+	require.NoError(t, err)
+
+	assert.Equal(t, "Build Empty", report.Build.Title)
+	assert.Nil(t, report.Tasks)
+}
+
+func TestReadReport_MissingFile(t *testing.T) {
+	_, err := buildanalyzer.ReadReport(filepath.Join(t.TempDir(), "nope.xcactivitylog"))
+	require.ErrorIs(t, err, fs.ErrNotExist)
 }
 
 // TestReadReport_RealSample reads the xcactivitylog package's CasProbe fixture
