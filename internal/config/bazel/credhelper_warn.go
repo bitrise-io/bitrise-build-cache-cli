@@ -7,7 +7,7 @@ import (
 
 	"github.com/bitrise-io/go-utils/v2/log"
 
-	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/clibin"
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/paths"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/utils"
 )
 
@@ -16,9 +16,9 @@ import (
 // $GITHUB_PATH so later steps see it. `/tmp/bin` and similar transient dirs
 // disable the credential-helper branch in `activate` (see clibin.IsTransientPath),
 // so the destination directory matters.
-const installerSnippet = `mkdir -p "$HOME/` + clibin.LocalBinRelative + `"
-    curl -sfL https://raw.githubusercontent.com/bitrise-io/bitrise-build-cache-cli/main/install/installer.sh | sh -s -- -b "$HOME/` + clibin.LocalBinRelative + `"
-    echo "$HOME/` + clibin.LocalBinRelative + `" >> "$GITHUB_PATH"`
+const installerSnippet = `mkdir -p "$HOME/` + paths.LocalBinRelative + `"
+    curl -sfL https://raw.githubusercontent.com/bitrise-io/bitrise-build-cache-cli/main/install/installer.sh | sh -s -- -b "$HOME/` + paths.LocalBinRelative + `"
+    echo "$HOME/` + paths.LocalBinRelative + `" >> "$GITHUB_PATH"`
 
 // WarnIfHelperPinnedInRepo scans the repo-level bazelrc files Bazel would load
 // and emits an actionable warning when one commits the Bitrise CLI as a

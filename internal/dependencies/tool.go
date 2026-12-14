@@ -10,9 +10,8 @@ import (
 	"github.com/bitrise-io/go-utils/v2/log"
 
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/clibin"
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/paths"
 )
-
-const preferredInstallDir = "/usr/local/bin"
 
 // Tool describes an external binary that needs to be available on PATH.
 type Tool struct {
@@ -32,7 +31,7 @@ func (t Tool) IsInstalled() bool {
 // that dir, or "" when every tool was already installed.
 func EnsureAll(ctx context.Context, tools []Tool, logger log.Logger) (string, error) {
 	return ensureAll(ctx, tools, logger, func() (string, error) {
-		return chooseInstallDir(preferredInstallDir, clibin.UserLocalBinDir, logger)
+		return chooseInstallDir(paths.SystemLocalBinDir, clibin.UserLocalBinDir, logger)
 	})
 }
 
