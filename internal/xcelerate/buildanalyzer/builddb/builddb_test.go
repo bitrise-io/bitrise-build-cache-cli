@@ -323,6 +323,32 @@ func TestIsMissingInput_OnlyTheBareKindByte(t *testing.T) {
 	}
 }
 
+func TestWrittenAt_DatesANonEmptyWALApart(t *testing.T) {
+	db := filepath.Join(t.TempDir(), "build.db")
+	at := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
+	require.NoError(t, os.WriteFile(db, []byte("db"), 0o600))
+	require.NoError(t, os.Chtimes(db, at, at))
+
+	written, wal, err := WrittenAt(db)
+	require.NoError(t, err)
+	assert.Equal(t, at, written.UTC())
+	assert.True(t, wal.IsZero(), "no -wal")
+
+	require.NoError(t, os.WriteFile(db+paths.XcodeBuildDBWALSuffix, nil, 0o600))
+	require.NoError(t, os.Chtimes(db+paths.XcodeBuildDBWALSuffix, at.Add(time.Hour), at.Add(time.Hour)))
+	written, wal, err = WrittenAt(db)
+	require.NoError(t, err)
+	assert.Equal(t, at, written.UTC())
+	assert.True(t, wal.IsZero(), "an empty -wal holds no write")
+
+	require.NoError(t, os.WriteFile(db+paths.XcodeBuildDBWALSuffix, []byte("frames"), 0o600))
+	require.NoError(t, os.Chtimes(db+paths.XcodeBuildDBWALSuffix, at.Add(time.Hour), at.Add(time.Hour)))
+	written, wal, err = WrittenAt(db)
+	require.NoError(t, err)
+	assert.Equal(t, at, written.UTC(), "the -wal does not date build.db itself")
+	assert.Equal(t, at.Add(time.Hour), wal.UTC())
+}
+
 func TestLocate_PresentAndAbsent(t *testing.T) {
 	dir := t.TempDir()
 	path, err := Locate(dir)

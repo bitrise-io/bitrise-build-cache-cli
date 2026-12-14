@@ -4,6 +4,7 @@ package activitylog
 import (
 	"cmp"
 	"compress/gzip"
+	"context"
 	"encoding/hex"
 	"fmt"
 	"io"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/paths"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcactivitylog/slf"
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/buildanalyzer/internal/ctxio"
 )
 
 // Log is what an .xcactivitylog records: its primary build and the commands it ran, in log order.
@@ -44,15 +46,16 @@ type Command struct {
 }
 
 // Read decompresses a .xcactivitylog and returns its primary build and one
-// Command per IDEActivityLogCommandInvocationSection found in the log.
-func Read(path string) (Log, error) {
+// Command per IDEActivityLogCommandInvocationSection found in the log. It stops
+// reading when ctx ends; the parse that follows is not stopped.
+func Read(ctx context.Context, path string) (Log, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return Log{}, fmt.Errorf("open xcactivitylog: %w", err)
 	}
 	defer f.Close()
 
-	gz, err := gzip.NewReader(f)
+	gz, err := gzip.NewReader(ctxio.Reader(ctx, f))
 	if err != nil {
 		return Log{}, fmt.Errorf("decompress xcactivitylog: %w", err)
 	}

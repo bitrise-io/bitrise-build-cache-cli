@@ -93,12 +93,23 @@ type Task struct {
 
 // BuildMeta is the log's longest build section.
 type BuildMeta struct {
-	Title      string        `json:"title,omitempty"`
-	StartedAt  time.Time     `json:"startedAt"`
-	FinishedAt time.Time     `json:"finishedAt"`
+	Title string `json:"title,omitempty"`
+	// Scheme and Command are the host's, from RunOptions.
+	Scheme     string        `json:"scheme,omitempty"`
+	Command    string        `json:"command,omitempty"`
+	StartedAt  time.Time     `json:"startedAt,omitzero"`
+	FinishedAt time.Time     `json:"finishedAt,omitzero"`
 	Duration   time.Duration `json:"duration"`
 	// BuildDescriptionHash names the `XCBuildData/<hash>.xcbuilddata` the log's build ran with.
 	BuildDescriptionHash string `json:"buildDescriptionHash,omitempty"`
+	// PlanHash names the plan Run joined: BuildDescriptionHash, or the newest plan standing in for an
+	// unnamed one; empty when Run joined none.
+	PlanHash string `json:"planHash,omitempty"`
+	// DerivedDataPath is the DerivedData Run read; in a normalized report it reads under the roots
+	// that hold it, never as /^dd, so it still tells two DerivedDatas apart.
+	DerivedDataPath string `json:"derivedDataPath,omitempty"`
+	// Iteration is the paired build.db's info.iteration, a counter per DerivedData that a fresh build.db starts at 1.
+	Iteration int64 `json:"iteration,omitempty"`
 }
 
 // Dependency is a directed edge in the task graph, derived from the
@@ -117,6 +128,11 @@ type Dependency struct {
 // Tasks in place with Planned/Ran/Inputs/Outputs, appends planned-only Tasks
 // (Ran=false), and populates Dependencies.
 type Report struct {
+	// Partial is why Run left build data out, the first stage's that degraded; empty on a full report.
+	Partial PartialReason `json:"partial,omitempty"`
+	// Unjoined names the build data Run left out: manifest, build.db, inputFiles.
+	Unjoined []string `json:"unjoined,omitempty"`
+
 	Build        BuildMeta    `json:"build"`
 	Tasks        []Task       `json:"tasks"`
 	Dependencies []Dependency `json:"dependencies,omitempty"`

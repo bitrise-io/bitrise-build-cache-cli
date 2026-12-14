@@ -190,6 +190,21 @@ func Read(ctx context.Context, path string) (Snapshot, error) {
 	return whileUnchanged(path, func() (Snapshot, error) { return readBuildDB(ctx, path) })
 }
 
+// WrittenAt returns when the build.db at path and its non-empty -wal were last written; wal is zero without one.
+func WrittenAt(path string) (time.Time, time.Time, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return time.Time{}, time.Time{}, fmt.Errorf("stat %s: %w", path, err)
+	}
+
+	var wal time.Time
+	if w, err := os.Stat(path + paths.XcodeBuildDBWALSuffix); err == nil && w.Size() > 0 {
+		wal = w.ModTime()
+	}
+
+	return info.ModTime(), wal, nil
+}
+
 func readBuildDB(ctx context.Context, path string) (Snapshot, error) {
 	db, err := openBuildDB(path)
 	if err != nil {
