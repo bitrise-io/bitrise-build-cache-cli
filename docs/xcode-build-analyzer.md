@@ -24,7 +24,7 @@ has merged.
 | S5 | upstream attribution |
 | S6 | `valueChanged` from llbuild's `computed_at`, `skipped-failed-input`/`skipped-not-started` from its value's kind, and a value hash on every task with a rule, for server-side build compare |
 | S6b | the input files the build's plan read (path, llbuild's stat, sha256 of project files, readers) for server-side build compare; every path in the report rewritten under virtual roots |
-| S7 | `Run`: one entry point with a budget per stage, partial reports, the build.db pairing check, the prior status, `build.planHash`, `build.derivedDataPath`, `scheme`, `command` |
+| S7 | `Run`: one entry point with a budget per stage, partial reports, the build.db pairing check, `build.planHash`, `build.derivedDataPath`, `scheme`, `command` |
 | S9 | details upload client and redaction (ACI-5714) |
 | S10 | producer: analyze, then upload, off the build's path |
 | S11 | the details-upload switch and the wrapper host (the first user-visible slice, opt-in) |
@@ -59,11 +59,10 @@ turns one build's log into a full report, or a partial one.
 
 ```go
 type RunOptions struct {
-	Roots        prefixmap.Roots // the host's; Roots.DerivedDataPath is the DerivedData read
-	PriorBuildDB string          // the build.db copy taken before the build; "" for none
-	HashBudget   time.Duration   // input file hashing, within half the input files stage; 0 is 5 s
-	Scheme       string          // copied onto build.scheme
-	Command      string          // copied onto build.command
+	Roots      prefixmap.Roots // the host's; Roots.DerivedDataPath is the DerivedData read
+	HashBudget time.Duration   // input file hashing, within half the input files stage; 0 is 5 s
+	Scheme     string          // copied onto build.scheme
+	Command    string          // copied onto build.command
 }
 ```
 
@@ -78,9 +77,7 @@ It runs five stages in order, each needing the ones before it:
    [Pairing](#pairing-builddb-and-the-plan-with-the-log)); then
    `JoinManifest`, and `build.planHash` names the plan joined.
 3. **build.db.** `builddb.Locate` and `builddb.Read`, the pairing check
-   below (`builddb.WrittenAt`), the prior (`builddb.Read`,
-   `builddb.Unchanged`, then `builddb.Snapshot.WithPrior`), then
-   `Classify`.
+   below (`builddb.WrittenAt`), then `Classify`.
 4. **Input files.** `ListInputFiles` with the roots `PlanRoots` completes,
    the container `buildplan.Container` reads beside the plan, and the hash
    budget.
@@ -89,17 +86,16 @@ It runs five stages in order, each needing the ones before it:
 Run returns an error only when ctx has ended (cancelled or past its
 deadline) before `NormalizePaths`: the caller then has no use for a
 report. `NormalizePaths`, last, can finish past the deadline, and the
-report is still returned. Every other failure leaves a partial report, or
-a prior status that says so (`not-preceding`, `unreadable`, `timeout`),
-and a warning saying why, for the host's log, its paths not normalized:
+report is still returned. Every other failure leaves a partial report and
+a warning saying why, for the host's log, its paths not normalized:
 the error, or what a check compared (build.db's or the plan's mtime
 against the log's build times, the plan or the dir it looked in).
 
 ### Budgets
 
 With a ctx deadline, Run keeps 10 % of the time it had at its start in
-reserve and splits the rest: log 20 %, plan 10 %, build.db 40 % (the
-prior's read and `Classify` included), input files 30 %. A stage's share
+reserve and splits the rest: log 20 %, plan 10 %, build.db 40 %
+(`Classify` included), input files 30 %. A stage's share
 counts from when it starts, and no stage runs past the end of the 90 %: a
 stage that overran shortens the ones after it, which run out sooner and
 leave the report partial. The reserve is left for the steps no stage
@@ -112,26 +108,27 @@ the input files stage as `ListInputFiles` starts, counted from then, so it
 ends by the stage's midpoint and the rows survive a cut hashing.
 
 A stage stops at its deadline only inside its reads and loops: the log and
-the manifest between chunks (`ctxio.Reader`), build.db and the prior
-between rows, `Classify` between tasks, the input file listing between
-commands and the hashing between reads. Each build.db read also stops at
-30 s of its own, with or without a deadline. The rest runs to its end:
-opening the files (`os.Open` of the log and the manifest, SQLite's connect
-to build.db and the prior as their read begins), the log's parse, locating
-the plan and build.db, the manifest join, the prior's checks (`precedes()`
-and `builddb.Unchanged`), `Classify`'s cause index, `PlanRoots`' read of
-`build-request.json` and its git walk, building and sorting the input file
-rows, and `NormalizePaths`. With no deadline the stages are unbounded but
-for the build.db reads' 30 s, and the hashing gets `HashBudget`.
+the manifest between chunks (`ctxio.Reader`), build.db between rows,
+`Classify` between tasks, the input file listing between commands and the
+hashing between reads. The build.db read also stops at 30 s of its own,
+with or without a deadline. The rest runs to its end: opening the files
+(`os.Open` of the log and the manifest, SQLite's connect to build.db as
+its read begins), the log's parse, locating the plan and build.db, the
+manifest join, `Classify`'s cause index, `PlanRoots`' read of
+`build-request.json` and its git walk, the input files stage's own read of
+it (`buildplan.Container`), building and sorting the input file rows, and
+`NormalizePaths`. With no deadline the stages are unbounded but
+for the build.db read's 30 s, and the hashing gets `HashBudget`.
 
 A stage that ran out is told from one that failed by its error: one that
 ends in a deadline or a cancel, the stage's or a build.db read's own 30 s,
 is a `*-timeout`.
 
 On every build measured the stages take milliseconds: on Nuke the log
-0.3–6 ms, the plan 1–10 ms, build.db with a prior 4–24 ms, the input files
-1–2.5 ms, the paths under 0.5 ms; Kickstarter's 96 MB build.db reads in
-84–221 ms and its input files list in 43–61 ms (S6b).
+0.3–6 ms, the plan 1–10 ms, build.db 2.4–3.3 ms (warm file cache, one
+M-series Mac), the input files 1–2.5 ms, the paths under 0.5 ms;
+Kickstarter's 96 MB build.db reads in 84–221 ms and its input files list
+in 43–61 ms (S6b).
 
 ### Partial reports
 
@@ -152,11 +149,10 @@ degraded, and `"unjoined"`, the build data left out (`manifest`,
 | build.db | `builddb.ErrUnsupportedSchema` | `build-db-unsupported-schema` | `build.db`, `inputFiles` |
 | build.db | any other read error | `build-db-unreadable` | `build.db`, `inputFiles` |
 | build.db | written more than 1 s after the log's `finishedAt` | `newer-build-data` | `build.db`, `inputFiles` |
-| build.db | not written since 1 s before the log's `startedAt`, or the same as the prior, or the log has no build times | `build-db-unpaired` | `build.db`, `inputFiles` |
+| build.db | not written since 1 s before the log's `startedAt`, or the log has no build times | `build-db-unpaired` | `build.db`, `inputFiles` |
 | build.db | reading it ran out of the stage's share or of its own 30 s | `build-db-timeout` | `build.db`, `inputFiles` |
-| build.db | `Classify` ran out of the stage's share, the prior's read included | `build-db-timeout` | `build.db` |
+| build.db | `Classify` ran out of the stage's share | `build-db-timeout` | `build.db` |
 | input files | out of its share | `input-files-timeout` | `inputFiles` |
-| prior | any status but `unchanged` (the [prior status](#prior-status)) | — | — |
 
 `build.planHash` names the plan only when its manifest joined: a report
 with `manifest` in `unjoined` has none. The log's own plan is joined even
@@ -222,30 +218,6 @@ log and build.db pairs from the Nuke chains, it flagged a cancelled build
 swaps with a later build.db and 18–24 % on 2 more, and 0–33 % on every swap
 with an earlier one, which left 9–78 planned-only tasks wrongly
 `ran-unlogged`.
-
-### Prior status
-
-`"prior": {"status", "detail"}` says what became of `PriorBuildDB` once
-Run read build.db and its mtime paired it with the log; it is absent when
-Run did not get that far, and Run reads no prior before then.
-
-| `status` | Meaning | `detail` |
-|---|---|---|
-| `joined` | passed `precedes()`, and `Classify` diffed against it | — |
-| `none` | no prior was given | — |
-| `not-preceding` | `builddb.Snapshot.WithPrior` refused it (`builddb.ErrNotPreceding`); `Classify` diffs nothing | the check it failed: `prior iteration 1 is not the one before build iteration 3`, `1 kept row differs from the prior's`, `no kept rows to compare` |
-| `unreadable` | `builddb.Read` failed on it; `Classify` diffs nothing | the error, its paths normalized |
-| `timeout` | reading it, or `Classify` against it, ran out of time; nothing is diffed | the error |
-| `unchanged` | it holds build.db's iteration and every row (`builddb.Unchanged`): the build did not reach llbuild; build.db is not classified, `build-db-unpaired` | — |
-
-`unchanged` is a status of its own rather than a `not-preceding`: the copy
-is sound, and it proves build.db is the previous build's, which stops the
-classification; a `not-preceding` prior only drops the diff. The mtime check
-usually catches such a build first; the prior catches it when the clock
-does not tell. A prior read that ran out leaves `Classify` the rest of the
-stage without it: when that is nothing, the report is `build-db-timeout`;
-after a read's own 30 s, the report is classified and only the diff is
-missing.
 
 ## Inputs — what Xcode drops on disk for every build
 
@@ -384,7 +356,6 @@ JSON in an envelope:
 {
   "schemaVersion": 1,
   "report": {
-    "prior": { "status": "joined" },
     "build": {
       "title": "Build Foo",
       "scheme": "Foo",
@@ -504,9 +475,8 @@ task (S6b). Each stage fills its own fields; the tables say which stage
 sets each. `NormalizePaths` runs last and rewrites every path in place,
 the keys included, so the keys still match each other after it. `Run`
 (S7) runs the stages for one log and records what became of them:
-`partial` and `unjoined` when it left build data out, `prior` (a `Prior`)
-for the prior build.db, and the host's and the joined plan's `build`
-fields.
+`partial` and `unjoined` when it left build data out, and the host's and
+the joined plan's `build` fields.
 
 ### Report
 
@@ -524,7 +494,6 @@ fields.
 | `tasks` | Run (S7) | `[]` when the log was not read. |
 | `partial` | Run (S7) | Why Run left build data out, the first stage's that degraded: `log-unreadable`, `log-timeout`, `build-plan-missing`, `build-plan-unreadable`, `build-plan-timeout`, `newer-build-data`, `build-db-missing`, `build-db-unpaired`, `build-db-in-flux`, `build-db-unsupported-schema`, `build-db-unreadable`, `build-db-timeout` or `input-files-timeout` (see [Partial reports](#partial-reports)). Absent on a full report. |
 | `unjoined` | Run (S7) | The build data Run left out, in stage order: `manifest`, `build.db`, `inputFiles`. Absent on a full report, present on every partial one. |
-| `prior` | Run (S7) | A `Prior`: what became of `RunOptions.PriorBuildDB`. Absent when Run did not read build.db, or build.db's mtime did not pair it with the log. |
 
 ### BuildMeta
 
@@ -599,14 +568,6 @@ itself.
 | `missing` | ListInputFiles (S6b) | True when the build looked for the file and did not find it (llbuild's `MissingInput`); the row has no stat. |
 | `path` | NormalizePaths (S6b) | Its root by its virtual name; two rows that then name one file merge into the first by path, their `readers` summed. |
 
-### Prior
-
-| Field | Set by | Meaning |
-|---|---|---|
-| `status` | Run (S7) | What became of the prior build.db (see [Prior status](#prior-status)): `joined` (it passed `precedes()` and Classify diffed against it), `none` (none was given), `not-preceding` (`builddb.Snapshot.WithPrior` refused it), `unreadable` (`builddb.Read` failed on it), `timeout` (reading it, or Classify against it, ran out of time) or `unchanged` (build.db holds exactly its rows, `builddb.Unchanged`: the build did not reach llbuild, and the report is `build-db-unpaired`). Always present in a `prior`. |
-| `detail` | Run (S7) | On `not-preceding`, `builddb.ErrNotPreceding`'s text and the check `precedes()` failed, such as `prior iteration 3 is not the one before build iteration 2`; on `unreadable` and `timeout`, the error. Absent on the other statuses. |
-| `detail` | NormalizePaths (S7) | Its paths' roots by their virtual names. |
-
 ### Paths
 
 After `NormalizePaths`, a path under one of the build's roots starts with
@@ -624,9 +585,9 @@ root comes from):
 The narrowest root wins: a project inside home reads `/^src`, and a
 DerivedData inside the project `/^dd`. It rewrites `build.title` and
 `build.command`, every task's `key`, `inputs`, `outputs`, `args`,
-`manifestKey` and `changeCauseKeys`, the `dependencies`, `rootCauseKeys`,
-the `inputFiles` paths and `prior.detail`; `build.derivedDataPath` by the
-other roots only. A path elsewhere, such as `/bin/sh` or `/usr/include`,
+`manifestKey` and `changeCauseKeys`, the `dependencies`, `rootCauseKeys`
+and the `inputFiles` paths; `build.derivedDataPath` by the other roots
+only. A path elsewhere, such as `/bin/sh` or `/usr/include`,
 is kept.
 
 ### Comparing two builds (S6)
@@ -992,8 +953,8 @@ checkout's mtime, `12:58:41.926752392`: the edit swapped `1800` for
 ### Example: Run and the upload envelope
 
 `Run` on the same Nuke edit build, with `Roots` home `/Users/<user>` and
-project `/Users/<user>/Nuke`, the prior build.db as `PriorBuildDB`,
-`Scheme` `Nuke`, `Command` `build` and a minute's deadline; no DerivedData
+project `/Users/<user>/Nuke`, `Scheme` `Nuke`, `Command` `build` and a
+minute's deadline; no DerivedData
 was given, so Run read the one the log sits in. It read a copy of the
 build's DerivedData that kept its mtimes: build.db, written at 13:01:52Z,
 pairs with the log's 13:01:47.444 to 13:01:52.834Z. As the copy, not
@@ -1001,7 +962,7 @@ pairs with the log's 13:01:47.444 to 13:01:52.834Z. As the copy, not
 paths came out as `/^home/dd/nuke`; below they read `/^dd`, and
 `derivedDataPath` `/^home/dd/nuke`, as Run gives them on the build
 machine. Every stage joined, so there is no `partial` or `unjoined` and no
-warning, and the prior is `joined`. The 112 tasks, 101 dependencies, 7
+warning. The 112 tasks, 101 dependencies, 7
 root cause keys and 106 input files are those of the examples above; one
 of each, in the envelope S9 uploads:
 
@@ -1009,7 +970,6 @@ of each, in the envelope S9 uploads:
 {
   "schemaVersion": 1,
   "report": {
-    "prior": { "status": "joined" },
     "build": {
       "title": "Building project Nuke with scheme Nuke",
       "scheme": "Nuke",
@@ -1041,8 +1001,7 @@ of each, in the envelope S9 uploads:
         "upstreamChangedCount": 1,
         "changeCauseKeys": ["SwiftDriver\\ Compilation Nuke normal arm64 com.apple.xcode.tools.swift.compiler (in target 'Nuke' from project 'Nuke')"],
         "valueChanged": true,
-        "priorValueHash": "db5d4247e3032217",
-        "currentValueHash": "ec4dd8006ec466e8"
+        "valueHash": "ec4dd8006ec466e8"
       }
       // 111 more
     ],
@@ -1065,10 +1024,6 @@ of each, in the envelope S9 uploads:
 }
 ```
 
-Without `PriorBuildDB` the report is the same but for `"prior": {"status":
-"none"}` and the prior diff's fields: no task has `priorValueHash`,
-`currentValueHash`, `signatureChanged` or `priorSignature`.
-
 ### Example: a partial report
 
 `Run` on the clean build before it in the same DerivedData
@@ -1077,8 +1032,7 @@ with the same options. The log names its own plan, which is still there,
 so the manifest joins: 248 of the log's 394 tasks are `planned`, with 101
 dependencies. build.db is the edit build's, written at 13:01:52Z, past this
 build's `finishedAt` and the 1 s slack, so Run classifies nothing and lists
-no input files. It reads no prior either, so with or without one the
-report is the same, with no `prior`:
+no input files:
 
 ```jsonc
 {
@@ -1132,7 +1086,6 @@ What each reader returns, and the Report fields it feeds.
 | `filehash` | `HashAll`'s sums, one per `Want` (a project row's `path`, `size`, `modTime`) | `sha256`; an empty sum leaves it out (S6b). |
 | `buildplan` | The manifest path `ManifestFor` (the plan the log names) or `Locate` (the newest) returns | `build.planHash`, the name of the `<hash>.xcbuilddata` dir holding it. A stand-in's dir mtime is paired with the log's build times like build.db's: more than 1 s after `finishedAt` → `partial` `newer-build-data`, more than 1 s before `startedAt` → `build-plan-missing` (S7). |
 | `builddb` | `WrittenAt`'s two times: build.db's mtime and a non-empty `-wal`'s | No field: Run pairs build.db with the log by them. Either more than 1 s after the log's `finishedAt` → `partial` `newer-build-data`; build.db's more than 1 s before its `startedAt` → `build-db-unpaired` (S7). |
-| `builddb` | `Unchanged`, the prior's rows against build.db's | `prior.status` `unchanged` and `partial` `build-db-unpaired` (S7). |
 
 The `Command` behind the `Ld` task above:
 
@@ -1527,7 +1480,7 @@ sits outside the DerivedData.
   `"`, `'` and `\`.
 - **What it rewrites.** Task keys, manifest keys, inputs, outputs and args,
   the dependency edges, cause lists and `rootCauseKeys`, the build title
-  and command, the prior status's detail, and the input file paths.
+  and command, and the input file paths.
   `build.derivedDataPath` is rewritten by the other roots only (see
   [Output](#output)). In free text (keys, args, `<…>` node names) a path
   starts at a `/` outside another path and runs to whitespace or one of
@@ -1657,16 +1610,18 @@ key names one task.
   paired, so its build.db is not classified, nor does a plan stand in when
   it names none. The plan's dir mtime, which checks a stand-in, reads the
   same way.
-- **A late capture drops the classification (S7).** A prior copied after
-  the build wrote build.db equals it, reads `unchanged`, and the report is
-  `build-db-unpaired` though build.db was the build's.
+- **A build that stopped before llbuild can read the build before's rows
+  (S7).** Only build.db's mtime tells that no build wrote it since the
+  log's build started, so a build that stopped before reaching llbuild and
+  started within 1 s of the previous build's write pairs with that build's
+  build.db: its report carries that build's rows as its own.
 - **Not every step stops at its budget (S7).** Only reads and loops stop
   at a stage's deadline. Opening the files (the log, the manifest, and
-  SQLite's connect to build.db and the prior), the log's parse, locating
-  the plan and build.db, the manifest join, the prior's `precedes()` and
-  `builddb.Unchanged` checks, `Classify`'s cause index, `PlanRoots`' read of
-  `build-request.json` and its git walk, building and sorting the input
-  file rows, and `NormalizePaths` run to their end, into the 10 % reserve
+  SQLite's connect to build.db), the log's parse, locating the plan and
+  build.db, the manifest join, `Classify`'s cause index, `PlanRoots`' read
+  of `build-request.json` and its git walk, the input files stage's own
+  read of it (`buildplan.Container`), building and sorting the input file
+  rows, and `NormalizePaths` run to their end, into the 10 % reserve
   once they overrun the stages' end. Run fails only when ctx has ended
   before `NormalizePaths`; `NormalizePaths`, last, can finish past the
   deadline, and the report is still returned.
@@ -1697,7 +1652,7 @@ key names one task.
 | S5 | Upstream attribution over the `rule_results.dependencies` adjacency: from each task whose rule ran this build, through the inputs whose value changed this build (`computed_at` == `info.iteration`) to the nearest changed Commands: `Task.ChangeCauseKeys` (Task.Keys, or the manifest key of a Command no task represents, at most 10) and `ChangeCauseKeysTruncated`, `Task.UpstreamChangedCount`, `Task.RootCause`, `Report.RootCauseKeys`; none on a build.db's first build. |
 | S6 | `Task.ValueChanged` from `computed_at` == `info.iteration`, none on a build.db's first build; `skipped-failed-input` and `skipped-not-started` from the value's kind (`builddb.IsPropagatedFailure`, `builddb.IsSkippedCommand`), with no `ValueChanged`, root cause or attribution of their own. `Task.ValueHash`, a SHA-256 prefix of the value, on every task whose rule matched, for the server to compare two builds' reports. |
 | S6b | `Report.InputFiles` from build.db: the plan's Commands' input file nodes, directory trees expanded through their `S` and `D` rules, Xcode and toolchain files left out, and the container's `Package.resolved`, which no Command reads, capped at 20,000 by class; project regular files hashed (`filehash.HashAll`) while their stat matches llbuild's, within `HashBudget`; `InputFilesTruncated`, `InputFileHashesIncomplete`. `PlanRoots`, and `Report.NormalizePaths` over every path in the report, one key space kept, through the new `prefixmap` package the wrapper's prefix maps also use. |
-| S7 | `Run`, one entry point: a share of the deadline per stage with a 10 % reserve, `partial` and `unjoined`, a warning for each and for a `not-preceding`, `unreadable` or `timeout` prior, build.db paired with the log by its mtime and a plan standing in for an unnamed one by its dir's, `prior` (`joined`, `none`, `not-preceding`, `unreadable`, `timeout`, `unchanged`), `build.planHash`, `build.derivedDataPath`, `build.scheme`, `build.command`. |
+| S7 | `Run`, one entry point: a share of the deadline per stage with a 10 % reserve, `partial` and `unjoined`, a warning for each, build.db paired with the log by its mtime and a plan standing in for an unnamed one by its dir's, `build.planHash`, `build.derivedDataPath`, `build.scheme`, `build.command`. |
 | S9 (ACI-5714) | Upload: `analytics.PutInvocationDetails` (`{schemaVersion, report}` envelope), redaction, uploader with a deadline, golden v1 body. |
 | S10 | Producer: analyze, then upload, off the build's path; switch-gated spawn. |
 | S11 | The details-upload switch and the wrapper host. |

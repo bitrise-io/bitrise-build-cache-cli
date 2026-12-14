@@ -148,26 +148,10 @@ func TestRunner_AStageOutOfItsShareIsPartial(t *testing.T) {
 	}
 }
 
-func TestRunner_APriorReadThatRanOutIsNotJoined(t *testing.T) {
-	r := &runner{opts: RunOptions{PriorBuildDB: builddbtest.TempDB(t, 1, nil)}}
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-
-	snap, prior, paired := r.attachPrior(ctx, builddb.Snapshot{Iteration: 2})
-
-	assert.True(t, paired, "build.db stays the build's")
-	assert.Equal(t, builddb.Snapshot{Iteration: 2}, snap)
-	assert.Equal(t, PriorTimeout, prior.Status)
-	assert.Contains(t, prior.Detail, context.Canceled.Error())
-	assert.Len(t, r.warnings, 1)
-	assert.Empty(t, r.report.Partial, "Classify, next, says whether the stage ran out")
-}
-
-func TestRunner_APriorIsJoinedOnlyOnceClassifyDiffedAgainstIt(t *testing.T) {
-	row := builddb.RuleResult{Key: "CA", Iteration: 1, ComputedAt: 1, Signature: []byte{1}, Value: []byte{10}}
-	current := builddb.Snapshot{Iteration: 2, Rules: map[string]builddb.RuleResult{"CA": row}}
-	snap, err := current.WithPrior(builddb.Snapshot{Iteration: 1, Rules: map[string]builddb.RuleResult{"CA": row}})
-	require.NoError(t, err)
+func TestRunner_AClassifyThatRanOutLeavesBuildDBUnjoined(t *testing.T) {
+	snap := builddb.Snapshot{Iteration: 2, Rules: map[string]builddb.RuleResult{
+		"CA": {Key: "CA", Iteration: 1, ComputedAt: 1, Signature: []byte{1}, Value: []byte{10}},
+	}}
 
 	ended, cancel := context.WithCancel(t.Context())
 	cancel()
@@ -175,25 +159,30 @@ func TestRunner_APriorIsJoinedOnlyOnceClassifyDiffedAgainstIt(t *testing.T) {
 	tests := []struct {
 		name        string
 		ctx         context.Context //nolint:containedctx // the case's
-		want        PriorStatus
 		wantPartial PartialReason
 	}{
-		{name: "classified", ctx: t.Context(), want: PriorJoined},
-		{name: "out of time", ctx: ended, want: PriorTimeout, wantPartial: PartialBuildDBTimeout},
+		{name: "classified", ctx: t.Context()},
+		{name: "out of time", ctx: ended, wantPartial: PartialBuildDBTimeout},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			r := &runner{report: Report{Tasks: []Task{{Key: "A", ManifestKey: "A"}}}}
 
-			r.classify(tc.ctx, snap, Prior{Status: PriorJoined})
+			r.classify(tc.ctx, snap)
 
-			assert.Equal(t, tc.want, r.report.Prior.Status)
 			assert.Equal(t, tc.wantPartial, r.report.Partial)
 			assert.Equal(t, tc.wantPartial == "", r.buildDBJoined)
-			if tc.wantPartial != "" {
-				assert.Contains(t, r.report.Prior.Detail, context.Canceled.Error())
+			if tc.wantPartial == "" {
+				assert.Equal(t, ReasonSkippedUpToDate, r.report.Tasks[0].ExecutionReason)
+				assert.Empty(t, r.warnings)
+
+				return
 			}
+
+			assert.Empty(t, r.report.Tasks[0].ExecutionReason, "Classify leaves the report untouched")
+			require.Len(t, r.warnings, 1)
+			require.ErrorIs(t, r.warnings[0], context.Canceled)
 		})
 	}
 }

@@ -2,7 +2,6 @@
 package builddb
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
 	"encoding/binary"
@@ -56,11 +55,6 @@ type Snapshot struct {
 	Iteration int64
 	// ClientVersion is llbuild's key and value encoding version; unchecked, as no bump re-encoded `C` command keys.
 	ClientVersion int64
-}
-
-func sameRow(a, b RuleResult) bool {
-	return a.Iteration == b.Iteration && a.ComputedAt == b.ComputedAt &&
-		bytes.Equal(a.Signature, b.Signature) && bytes.Equal(a.Value, b.Value)
 }
 
 // commandKind is the one-byte tag a Command rule's key starts with.
@@ -209,21 +203,6 @@ func WrittenAt(path string) (time.Time, time.Time, error) {
 	}
 
 	return info.ModTime(), wal, nil
-}
-
-// Unchanged reports whether current holds exactly prior's rows: no build wrote it in between.
-func Unchanged(prior, current Snapshot) bool {
-	if prior.Iteration != current.Iteration || len(prior.Rules) != len(current.Rules) {
-		return false
-	}
-
-	for key, rule := range current.Rules {
-		if before, ok := prior.Rules[key]; !ok || !sameRow(before, rule) {
-			return false
-		}
-	}
-
-	return true
 }
 
 func readBuildDB(ctx context.Context, path string) (Snapshot, error) {

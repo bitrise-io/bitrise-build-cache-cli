@@ -130,9 +130,6 @@ type Report struct {
 	Partial PartialReason `json:"partial,omitempty"`
 	// Unjoined names the build data Run left out: manifest, build.db, inputFiles.
 	Unjoined []string `json:"unjoined,omitempty"`
-	// Prior is what became of RunOptions.PriorBuildDB; zero when Run did not read build.db, or its mtime
-	// did not pair it with the log.
-	Prior Prior `json:"prior,omitzero"`
 
 	Build        BuildMeta    `json:"build"`
 	Tasks        []Task       `json:"tasks"`

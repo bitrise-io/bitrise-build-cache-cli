@@ -323,24 +323,6 @@ func TestIsMissingInput_OnlyTheBareKindByte(t *testing.T) {
 	}
 }
 
-func TestUnchanged_OnlyTheSameRowsAtTheSameIteration(t *testing.T) {
-	rulesWith := func(value byte) map[string]RuleResult {
-		return map[string]RuleResult{
-			"CA": {Key: "CA", Iteration: 1, ComputedAt: 1, Signature: []byte{1}, Value: []byte{value}},
-			"CB": {Key: "CB", Iteration: 1, ComputedAt: 1, Signature: []byte{2}, Value: []byte{10}},
-		}
-	}
-	current := Snapshot{Iteration: 2, Rules: rulesWith(10)}
-
-	assert.True(t, Unchanged(Snapshot{Iteration: 2, Rules: rulesWith(10)}, current))
-	assert.False(t, Unchanged(Snapshot{Iteration: 1, Rules: rulesWith(10)}, current), "a build that reran nothing")
-	assert.False(t, Unchanged(Snapshot{Iteration: 2, Rules: rulesWith(11)}, current), "a sibling at the same iteration")
-
-	fewer := rulesWith(10)
-	delete(fewer, "CB")
-	assert.False(t, Unchanged(Snapshot{Iteration: 2, Rules: fewer}, current))
-}
-
 func TestWrittenAt_DatesANonEmptyWALApart(t *testing.T) {
 	db := filepath.Join(t.TempDir(), "build.db")
 	at := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)

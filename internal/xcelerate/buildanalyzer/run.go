@@ -22,8 +22,6 @@ type RunOptions struct {
 	// Roots are the host's; PlanRoots fills in the rest. Roots.DerivedDataPath is the DerivedData Run
 	// reads; when empty, the one the log sits in.
 	Roots prefixmap.Roots
-	// PriorBuildDB is a copy of build.db taken before the build, for Classify to diff against; empty for none.
-	PriorBuildDB string
 	// HashBudget bounds the input file hashing, within half the input files stage; zero or less is 5 s.
 	HashBudget time.Duration
 	// Scheme and Command are copied onto Report.Build.
@@ -52,8 +50,8 @@ const (
 	PartialNewerBuildData PartialReason = "newer-build-data"
 	// PartialBuildDBMissing — the DerivedData has no build.db.
 	PartialBuildDBMissing PartialReason = "build-db-missing"
-	// PartialBuildDBUnpaired — the build did not write build.db: not since it started, or it equals the
-	// prior; or the log has no build times to tell by.
+	// PartialBuildDBUnpaired — the build did not write build.db since it started, or the log has no
+	// build times to tell by.
 	PartialBuildDBUnpaired PartialReason = "build-db-unpaired"
 	// PartialBuildDBInFlux — builddb.ErrInFlux: a build is writing build.db, or one, maybe the log's own,
 	// stopped mid-write.
@@ -67,31 +65,6 @@ const (
 	// PartialInputFilesTimeout — listing the input files ran out of time.
 	PartialInputFilesTimeout PartialReason = "input-files-timeout"
 )
-
-// PriorStatus says what became of RunOptions.PriorBuildDB.
-type PriorStatus string
-
-const (
-	// PriorJoined — the prior is the build.db the build started from, and Classify diffed against it.
-	PriorJoined PriorStatus = "joined"
-	// PriorNone — no prior was given.
-	PriorNone PriorStatus = "none"
-	// PriorNotPreceding — WithPrior refused the prior; Detail names the check it failed.
-	PriorNotPreceding PriorStatus = "not-preceding"
-	// PriorUnreadable — the prior could not be read, for a reason other than time; Detail is why.
-	PriorUnreadable PriorStatus = "unreadable"
-	// PriorTimeout — reading the prior, or classifying against it, ran out of time; Detail is the error.
-	PriorTimeout PriorStatus = "timeout"
-	// PriorUnchanged — build.db holds exactly the prior's rows: no build reached llbuild, so it is not
-	// this build's and is not classified.
-	PriorUnchanged PriorStatus = "unchanged"
-)
-
-// Prior is what became of the prior build.db.
-type Prior struct {
-	Status PriorStatus `json:"status"`
-	Detail string      `json:"detail,omitempty"`
-}
 
 // Run reads the log at logPath, joins the plan it names and the build.db its build left, lists the
 // plan's input files and normalizes the report's paths. A stage that fails or runs out of its share
@@ -350,59 +323,13 @@ func (r *runner) joinBuildDB(ctx context.Context, derivedData string, planned bo
 		return builddb.Snapshot{}, false
 	}
 
-	snap, prior, paired := r.attachPrior(ctx, snap)
-	if !paired {
-		r.report.Prior = prior
-		r.degrade(PartialBuildDBUnpaired, errors.New("build.db holds the prior's rows: no build wrote it since the prior was taken"))
-
-		return builddb.Snapshot{}, false
-	}
-
-	r.classify(ctx, snap, prior)
+	r.classify(ctx, snap)
 
 	return snap, true
 }
 
-// attachPrior returns snap with the prior attached when it is the build.db the build started from,
-// and the prior's status; false when build.db holds the prior's rows, so is not the build's.
-func (r *runner) attachPrior(ctx context.Context, snap builddb.Snapshot) (builddb.Snapshot, Prior, bool) {
-	if r.opts.PriorBuildDB == "" {
-		return snap, Prior{Status: PriorNone}, true
-	}
-
-	prior, err := builddb.Read(ctx, r.opts.PriorBuildDB)
-	switch {
-	case err != nil:
-		r.warnings = append(r.warnings, err)
-		status := PriorUnreadable
-		if ranOut(err) {
-			status = PriorTimeout
-		}
-
-		return snap, Prior{Status: status, Detail: err.Error()}, true
-	case builddb.Unchanged(prior, snap):
-		return builddb.Snapshot{}, Prior{Status: PriorUnchanged}, false
-	}
-
-	joined, err := snap.WithPrior(prior)
-	if err != nil {
-		r.warnings = append(r.warnings, err)
-
-		return snap, Prior{Status: PriorNotPreceding, Detail: err.Error()}, true
-	}
-
-	return joined, Prior{Status: PriorJoined}, true
-}
-
-// classify runs Classify; a prior is joined only once Classify has diffed against it.
-func (r *runner) classify(ctx context.Context, snap builddb.Snapshot, prior Prior) {
-	err := Classify(ctx, &r.report, snap)
-	if err != nil && prior.Status == PriorJoined {
-		prior = Prior{Status: PriorTimeout, Detail: err.Error()}
-	}
-
-	r.report.Prior = prior
-	if err != nil {
+func (r *runner) classify(ctx context.Context, snap builddb.Snapshot) {
+	if err := Classify(ctx, &r.report, snap); err != nil {
 		r.degrade(PartialBuildDBTimeout, err)
 
 		return

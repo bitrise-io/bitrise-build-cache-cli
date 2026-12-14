@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"syscall"
 	"testing"
 	"time"
@@ -63,7 +62,6 @@ func assertJoinedAndNormalized(ctx context.Context, t *testing.T, fx runFixture)
 	assert.Empty(t, warnings)
 	assert.Empty(t, report.Partial)
 	assert.Empty(t, report.Unjoined)
-	assert.Equal(t, buildanalyzer.Prior{Status: buildanalyzer.PriorNone}, report.Prior)
 	assert.Equal(t, "App", report.Build.Scheme)
 	assert.Equal(t, "build [App / Debug]", report.Build.Command)
 	assert.Equal(t, prefixmap.HomeName+"/"+filepath.Base(fx.dd), report.Build.DerivedDataPath)
@@ -80,7 +78,6 @@ func assertJoinedAndNormalized(ctx context.Context, t *testing.T, fx runFixture)
 	require.NoError(t, err)
 	assert.NotContains(t, string(body), `"partial"`)
 	assert.NotContains(t, string(body), `"unjoined"`)
-	assert.Contains(t, string(body), `"prior":{"status":"none"}`)
 	assert.NotContains(t, string(body), filepath.Dir(fx.dd))
 }
 
@@ -204,97 +201,6 @@ func TestRun_ThePlanAndThePairingDecideTheJoins(t *testing.T) {
 	}
 }
 
-func TestRun_ThePriorStatus(t *testing.T) {
-	tests := []struct {
-		name string
-		// prior writes the prior build.db, returning its path; nil gives none.
-		prior             func(t *testing.T, fx runFixture) string
-		wantStatus        buildanalyzer.PriorStatus
-		wantDetail        string
-		wantPartial       buildanalyzer.PartialReason
-		wantSigChanged    bool
-		wantBuildDBJoined bool
-		wantWarnings      int
-	}{
-		{name: "none given", wantStatus: buildanalyzer.PriorNone, wantBuildDBJoined: true},
-		{
-			name: "the build.db the build started from", wantStatus: buildanalyzer.PriorJoined, wantSigChanged: true, wantBuildDBJoined: true,
-			prior: func(t *testing.T, fx runFixture) string {
-				t.Helper()
-
-				return writePrior(t, 1, ownRows(fx, 41, nil))
-			},
-		},
-		{
-			name: "an iteration not the one before", wantStatus: buildanalyzer.PriorNotPreceding, wantBuildDBJoined: true, wantWarnings: 1,
-			wantDetail: "prior iteration 3 is not the one before build iteration 2",
-			prior: func(t *testing.T, fx runFixture) string {
-				t.Helper()
-
-				return writePrior(t, 3, ownRows(fx, 41, nil))
-			},
-		},
-		{
-			name: "a kept row that differs", wantStatus: buildanalyzer.PriorNotPreceding, wantBuildDBJoined: true, wantWarnings: 1,
-			wantDetail: "1 kept row differs from the prior's",
-			prior: func(t *testing.T, fx runFixture) string {
-				t.Helper()
-
-				return writePrior(t, 1, ownRows(fx, 41, []byte{11}))
-			},
-		},
-		{
-			name: "unreadable", wantStatus: buildanalyzer.PriorUnreadable, wantBuildDBJoined: true, wantWarnings: 1,
-			wantDetail: prefixmap.DerivedDataName + "/prior.db",
-			prior: func(t *testing.T, fx runFixture) string {
-				t.Helper()
-
-				return filepath.Join(fx.dd, "prior.db")
-			},
-		},
-		{
-			name: "build.db unchanged since", wantStatus: buildanalyzer.PriorUnchanged, wantPartial: buildanalyzer.PartialBuildDBUnpaired, wantWarnings: 1,
-			prior: func(t *testing.T, fx runFixture) string {
-				t.Helper()
-				path := filepath.Join(t.TempDir(), "prior.db")
-				body, err := os.ReadFile(fx.db)
-				require.NoError(t, err)
-				require.NoError(t, os.WriteFile(path, body, 0o600))
-
-				return path
-			},
-		},
-	}
-
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			fx := newRunFixture(t, true)
-			var opts buildanalyzer.RunOptions
-			if tc.prior != nil {
-				opts.PriorBuildDB = tc.prior(t, fx)
-			}
-
-			report, warnings, err := buildanalyzer.Run(t.Context(), fx.log, opts)
-			require.NoError(t, err)
-
-			assert.Equal(t, tc.wantStatus, report.Prior.Status)
-			assert.Len(t, warnings, tc.wantWarnings)
-			if tc.wantDetail == "" {
-				assert.Empty(t, report.Prior.Detail)
-			} else {
-				assert.Contains(t, report.Prior.Detail, tc.wantDetail)
-				assert.NotContains(t, report.Prior.Detail, fx.dd)
-			}
-			assert.Equal(t, tc.wantPartial, report.Partial)
-			assert.Equal(t, tc.wantBuildDBJoined, !slices.Contains(report.Unjoined, "build.db"))
-
-			own := taskByKey(t, report, "Own")
-			assert.Equal(t, tc.wantSigChanged, own.SignatureChanged)
-			assert.Equal(t, tc.wantBuildDBJoined, own.ExecutionReason != "")
-		})
-	}
-}
-
 func TestRun_AnUnreadableLogLeavesOnlyWhatTheHostKnows(t *testing.T) {
 	fx := newRunFixture(t, true)
 	notGzip := filepath.Join(paths.XcodeBuildLogsDir(fx.dd), "corrupt.xcactivitylog")
@@ -314,7 +220,7 @@ func TestRun_AnUnreadableLogLeavesOnlyWhatTheHostKnows(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			tc.roots.Home = filepath.Dir(fx.dd)
 
-			report, warnings, err := buildanalyzer.Run(t.Context(), tc.logPath, buildanalyzer.RunOptions{Roots: tc.roots, PriorBuildDB: fx.db})
+			report, warnings, err := buildanalyzer.Run(t.Context(), tc.logPath, buildanalyzer.RunOptions{Roots: tc.roots})
 			require.NoError(t, err)
 
 			assert.Equal(t, buildanalyzer.PartialLogUnreadable, report.Partial)
@@ -325,33 +231,8 @@ func TestRun_AnUnreadableLogLeavesOnlyWhatTheHostKnows(t *testing.T) {
 			body, err := json.Marshal(report)
 			require.NoError(t, err)
 			assert.Contains(t, string(body), `"tasks":[]`)
-			for _, absent := range []string{`"prior"`, `"startedAt"`, `"finishedAt"`, `"planHash"`} {
+			for _, absent := range []string{`"startedAt"`, `"finishedAt"`, `"planHash"`} {
 				assert.NotContains(t, string(body), absent)
-			}
-		})
-	}
-}
-
-func TestRun_ThePriorIsNotReadForAnUnpairedBuildDB(t *testing.T) {
-	for name, age := range map[string]time.Duration{"a later build's": 2 * time.Second, "not written since the build started": -4 * time.Second} {
-		t.Run(name, func(t *testing.T) {
-			fx := newRunFixture(t, true)
-			stampRunBuildDB(t, fx.db, age)
-			want, _, err := buildanalyzer.Run(t.Context(), fx.log, buildanalyzer.RunOptions{})
-			require.NoError(t, err)
-
-			same := filepath.Join(t.TempDir(), "same.db")
-			body, err := os.ReadFile(fx.db)
-			require.NoError(t, err)
-			require.NoError(t, os.WriteFile(same, body, 0o600))
-
-			for kind, prior := range map[string]string{"unreadable": filepath.Join(t.TempDir(), "prior.db"), "build.db itself": same} {
-				report, warnings, err := buildanalyzer.Run(t.Context(), fx.log, buildanalyzer.RunOptions{PriorBuildDB: prior})
-				require.NoError(t, err)
-
-				assert.Equal(t, want.Partial, report.Partial, kind)
-				assert.Zero(t, report.Prior, kind)
-				assert.Len(t, warnings, 1, kind)
 			}
 		})
 	}
@@ -390,17 +271,18 @@ func TestRun_AStepThatOverranLeavesTheReserve(t *testing.T) {
 	defer cancel()
 	deadline, _ := ctx.Deadline()
 
-	// Opening a FIFO prior does not stop: it overruns the build.db stage and the stages' end, 4.5 s in.
-	prior := filepath.Join(t.TempDir(), "prior.db")
-	releaseFIFOAt(t, prior, deadline.Add(-250*time.Millisecond))
+	// Opening a FIFO build request does not stop: PlanRoots' read overruns the stages' end, 4.5 s in.
+	request := filepath.Join(filepath.Dir(planManifest(fx.dd, ownPlan)), paths.XcodeBuildRequestFileName)
+	require.NoError(t, os.Remove(request))
+	releaseFIFOAt(t, request, deadline.Add(-250*time.Millisecond))
 
-	report, warnings, err := buildanalyzer.Run(ctx, fx.log, buildanalyzer.RunOptions{PriorBuildDB: prior})
+	report, warnings, err := buildanalyzer.Run(ctx, fx.log, buildanalyzer.RunOptions{})
 
 	require.NoError(t, err)
-	assert.Equal(t, buildanalyzer.PartialBuildDBTimeout, report.Partial)
-	assert.Equal(t, []string{"build.db", "inputFiles"}, report.Unjoined, "the input files stage starts past the stages' end")
-	assert.NotEqual(t, buildanalyzer.PriorJoined, report.Prior.Status)
-	assert.NotEmpty(t, warnings)
+	assert.Equal(t, buildanalyzer.PartialInputFilesTimeout, report.Partial)
+	assert.Equal(t, []string{"inputFiles"}, report.Unjoined, "the input files stage starts past the stages' end")
+	assert.Equal(t, buildanalyzer.ReasonRanUnlogged, taskByKey(t, report, "Own").ExecutionReason)
+	assert.Len(t, warnings, 1)
 }
 
 func TestRun_FailsWhenItsDeadlinePassesMidRun(t *testing.T) {
@@ -467,35 +349,21 @@ func newRunFixture(t *testing.T, named bool) runFixture {
 	require.NoError(t, os.WriteFile(fx.log, slftest.BuildLog(t, "Build App", runStart, runFinish, tasks), 0o600))
 
 	fx.db = filepath.Join(paths.XcodeBuildDataDir(fx.dd), paths.XcodeBuildDBFileName)
-	builddbtest.Write(t, fx.db, 2, ownRows(fx, 42, nil))
+	builddbtest.Write(t, fx.db, 2, ownRows(fx))
 	stampRunBuildDB(t, fx.db, 0)
 
 	return fx
 }
 
-// ownRows are the fixture build's rows: Own's at iteration 2 with signature ownSignature, and
-// OwnLink's kept from iteration 1, its value linkValue when set.
-func ownRows(fx runFixture, ownSignature int64, linkValue []byte) []builddbtest.Row {
+// ownRows are the fixture build's rows: Own's at iteration 2, and OwnLink's kept from iteration 1.
+func ownRows(fx runFixture) []builddbtest.Row {
 	source := "N" + filepath.Join(fx.project, "A.swift")
 
 	return []builddbtest.Row{
 		{Key: source, BuiltAt: 1, Value: []byte{3}},
-		{Key: "COwn", BuiltAt: 2, Signature: ownSignature, Deps: []string{source}},
-		{Key: "COwnLink", BuiltAt: 1, Signature: 7, Value: linkValue},
+		{Key: "COwn", BuiltAt: 2, Signature: 42, Deps: []string{source}},
+		{Key: "COwnLink", BuiltAt: 1, Signature: 7},
 	}
-}
-
-func writePrior(t *testing.T, iteration int64, rows []builddbtest.Row) string {
-	t.Helper()
-
-	for i := range rows {
-		rows[i].BuiltAt = min(rows[i].BuiltAt, iteration)
-	}
-
-	path := filepath.Join(t.TempDir(), "prior.db")
-	builddbtest.Write(t, path, iteration, rows)
-
-	return path
 }
 
 // stampRunBuildDB dates build.db age after the build finished, 10 ms before it when zero.
@@ -524,8 +392,8 @@ func planManifest(dd, hash string) string {
 	return filepath.Join(paths.XcodeBuildDataDir(dd), hash+paths.XcodeBuildDataDirSuffix, paths.XcodeBuildManifestFileName)
 }
 
-// releaseFIFOAt makes path a FIFO, whose open for reading blocks until at, or the reader's open if
-// later, when it is opened for writing and closed; the test's end stops the wait.
+// releaseFIFOAt makes path a FIFO, whose every open for reading blocks until at, or the open if
+// later, when it is opened for writing and closed; the test's end stops the releases.
 func releaseFIFOAt(t *testing.T, path string, at time.Time) {
 	t.Helper()
 
@@ -541,12 +409,11 @@ func releaseFIFOAt(t *testing.T, path string, at time.Time) {
 			case <-time.After(wait):
 			}
 
-			// ENXIO: no reader has the FIFO open yet.
+			// ENXIO: no reader has the FIFO open.
 			f, err := os.OpenFile(path, os.O_WRONLY|syscall.O_NONBLOCK, 0)
 			if err == nil {
 				_ = f.Close()
-			}
-			if !errors.Is(err, syscall.ENXIO) {
+			} else if !errors.Is(err, syscall.ENXIO) {
 				return
 			}
 		}

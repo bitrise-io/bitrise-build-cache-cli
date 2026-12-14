@@ -30,7 +30,6 @@ func (r *Report) NormalizePaths(roots prefixmap.Roots) {
 	r.Build.DerivedDataPath = outside.Mapper().Normalize(r.Build.DerivedDataPath)
 	r.Build.Title = mapper.NormalizeText(r.Build.Title)
 	r.Build.Command = mapper.NormalizeText(r.Build.Command)
-	r.Prior.Detail = mapper.NormalizeText(r.Prior.Detail)
 	for i := range r.Tasks {
 		normalizeTask(&r.Tasks[i], mapper, rename)
 	}
