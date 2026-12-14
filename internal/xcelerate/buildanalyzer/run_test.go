@@ -199,6 +199,7 @@ func TestRun_ThePlanAndThePairingDecideTheJoins(t *testing.T) {
 				assert.Equal(t, classified && task.ManifestKey != "", task.ExecutionReason != "", task.Key)
 			}
 			assert.Equal(t, classified, report.InputFiles != nil)
+			// With no deadline, a build.db that pairs is classified.
 			assert.Equal(t, classified, report.Build.Iteration == 2, "build.db's iteration once it pairs")
 		})
 	}

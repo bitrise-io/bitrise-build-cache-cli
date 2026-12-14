@@ -21,6 +21,8 @@ import (
 )
 
 func TestRunner_AStageGetsItsShareOfTheStages(t *testing.T) {
+	assert.Equal(t, 100, logShare+planShare+buildDBShare+inputFilesShare, "the stages share all of their time")
+
 	ctx, cancel := context.WithTimeout(t.Context(), time.Hour)
 	defer cancel()
 
