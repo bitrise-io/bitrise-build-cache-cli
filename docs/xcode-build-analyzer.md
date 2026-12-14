@@ -421,16 +421,27 @@ differently; a different `valueHash` means the command's value changed:
 new output stats, or a change to or from a failure or skip marker (see
 `valueHash`). Which of the two compare depends on where the builds ran:
 
-- In one DerivedData, both do, along its history: a DerivedData restored
-  from an earlier build's cache with its mtimes continues it. llbuild
-  reruns a command whose outputs' stats no longer match those its value
-  holds, so a useful restore keeps mtimes, and a command it reuses keeps
-  the earlier build's `valueHash`.
+- In one DerivedData, whose reports resolved the same roots, both do,
+  along its history: a DerivedData restored from an earlier build's cache
+  with its mtimes continues it. llbuild reruns a command whose outputs'
+  stats no longer match those its value holds, so a useful restore keeps
+  mtimes, and a command it reuses keeps the earlier build's `valueHash`.
 - On two machines with identical paths (Bitrise runners), signatures do;
   between builds from fresh DerivedDatas value hashes differ for every
   command that ran with an output on disk, as a Command's value holds its
   outputs' mtimes (Xcode leaves device and inode zero) and each build
   wrote them anew.
+- Under different paths neither does, as a signature covers absolute
+  paths: compare the project's files instead, each `inputFiles` row's
+  `sha256` by its normalized `path` (S6b).
+
+An uploaded report's `manifestKey` is normalized (see
+[Paths](#paths-s6b)), so on two machines with identical paths, whose
+reports resolved the same roots, commands line up by their normalized keys
+(S6b). A normalized `manifestKey` two commands share (e.g. `/tmp` vs
+`/private/tmp`) is ambiguous; the server can't pair those. It shows as
+rows of one key whose `signature` or `valueHash` differ, or as task keys
+ending in ` #<n>`.
 
 ### Example
 
@@ -750,9 +761,9 @@ still at this size and mtime, would carry its hash. Its `readers` are the
 five commands that declare it (both arches' `SwiftDriver Compilation` and
 `SwiftDriver Compilation Requirements`, and `ExtractAppIntentsMetadata`)
 and `CodeSign`, which reads each source as a tree (`DataCache.swift/`). In
-the prior build.db the file's row had the same size and the checkout's
-mtime, `12:58:41.926752392`: the edit swapped `1800` for `3600`, so only
-the mtime, and the hash, tell the two builds' files apart.
+B0's report the file's `inputFiles` row had the same size and the
+checkout's mtime, `12:58:41.926752392`: the edit swapped `1800` for
+`3600`, so only the mtime, and the hash, tell the two builds' files apart.
 
 ### Source records
 
@@ -950,9 +961,9 @@ reruns with no changed input is still a root cause, whether or not its
 own value changed: the captured no-op Nuke build's roots are
 `ClangStatCache`, which has no inputs, the Lint phase, and
 `ProcessInfoPlistFile`, whose signature changed. Which source file
-changed is for the input-file list (`inputFiles`) S6b adds, and which
-command swift-build planned differently for the signature compare, both
-server-side.
+changed is for the input-file list ([`inputFiles`](#input-files-s6b)) S6b
+adds, and which command swift-build planned differently for the signature
+compare, both server-side.
 
 `ClangStatCache` never takes the blame for an edit. On a real C edit build
 (a Swift package with a C target, Xcode 27.0) it reruns and its value
@@ -1243,7 +1254,7 @@ key names one task.
 - **An edited file beside a changed Command is not a root cause (S5).** A
   task that read an edited file and also a changed Command's output is
   attributed to the Command, not counted as a root cause; the input-file
-  list (`inputFiles`) S6b adds names the file.
+  list ([`inputFiles`](#input-files-s6b)) S6b adds names the file.
 - **A build that stops early records none of its unfinished commands.** A
   cancelled build, or a failed one that does not continue after errors
   (the default; `-IDEBuildingContinueBuildingAfterErrors=YES` turns it on
