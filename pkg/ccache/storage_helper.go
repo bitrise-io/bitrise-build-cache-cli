@@ -19,6 +19,7 @@ import (
 	authpkg "github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/auth"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/auth/live"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/blobstats"
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/browse"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/build_cache/kv"
 	iccache "github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/ccache"
 	ccacheanalytics "github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/ccache/analytics"
@@ -349,7 +350,16 @@ func (h *StorageHelper) writeJobSummary(downloaded, uploaded int64, invocationID
 	}
 
 	if invocationID != "" {
-		invocation.InvocationURL = "https://app.bitrise.io/build-cache/invocations/ccache/" + invocationID
+		link, err := browse.BuildURL(browse.BuildURLParams{
+			WorkspaceID:  h.config.AuthConfig.WorkspaceID,
+			InvocationID: invocationID,
+			BuildTool:    "ccache",
+			BaseURL:      configcommon.SelectWebsiteBaseURL(h.params.Envs),
+		})
+		if err != nil {
+			h.logger.Debugf("No invocation link in the GitHub Actions job summary: %v", err)
+		}
+		invocation.InvocationURL = link
 	}
 
 	jobsummary.WriteAnnotation(invocation)
