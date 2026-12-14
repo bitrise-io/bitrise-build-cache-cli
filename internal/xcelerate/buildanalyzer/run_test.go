@@ -128,7 +128,7 @@ func TestRun_ThePlanAndThePairingDecideTheJoins(t *testing.T) {
 			name: "build.db mid-write", wantPartial: buildanalyzer.PartialBuildDBInFlux, wantPlan: "Own", wantUnjoined: planOnly,
 			edit: func(t *testing.T, fx runFixture) {
 				t.Helper()
-				require.NoError(t, os.WriteFile(fx.db+"-journal", []byte("x"), 0o600))
+				require.NoError(t, os.WriteFile(fx.db+paths.XcodeBuildDBJournalSuffix, []byte("x"), 0o600))
 			},
 		},
 		{
