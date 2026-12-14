@@ -164,10 +164,11 @@ func TestNewCacheConfigMetadata(t *testing.T) {
 			},
 		},
 		{
-			name: "BuildKite without slugs leaves the app ID empty",
+			name: "BuildKite with a missing slug leaves the app ID empty",
 			envs: map[string]string{
-				"BUILDKITE":       "true",
-				"BUILDKITE_LABEL": ":hammer: Unit tests",
+				"BUILDKITE":                   "true",
+				"BUILDKITE_ORGANIZATION_SLUG": "my-org",
+				"BUILDKITE_LABEL":             ":hammer: Unit tests",
 			},
 			commandFunc: func(_ string, _ ...string) (string, error) {
 				return "", nil

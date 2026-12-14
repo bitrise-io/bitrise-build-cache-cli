@@ -215,7 +215,7 @@ func generateGitMetadata(logger log.Logger, commandFunc CommandFunc, envs map[st
 
 	// Branch
 	branch := envs["BITRISE_GIT_BRANCH"]
-	// On tag builds BUILDKITE_BRANCH holds the tag name.
+	// Tag builds can set BUILDKITE_BRANCH to the tag name.
 	if branch == "" && envs["BUILDKITE_TAG"] == "" {
 		branch = envs["BUILDKITE_BRANCH"]
 	}
