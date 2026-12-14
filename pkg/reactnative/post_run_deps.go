@@ -3,7 +3,6 @@ package reactnative
 import (
 	"context"
 	"errors"
-	"fmt"
 	osexec "os/exec"
 	"strings"
 	"time"
@@ -13,6 +12,7 @@ import (
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/analytics/multiplatform"
 	authpkg "github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/auth"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/auth/live"
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/browse"
 	ccacheanalytics "github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/ccache/analytics"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/config/common"
 	machineconfig "github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/config/machine"
@@ -42,7 +42,13 @@ const MsgRNInvocationSaved = "React Native invocation saved. Visit 👉 %s"
 // session, but RN does not). Callers must only invoke this once the runner
 // has confirmed activation is complete and the workspace slug is set.
 func rnInvocationDetailsURL(workspaceSlug, invocationID string) string {
-	return fmt.Sprintf("https://app.bitrise.io/build-cache/%s/invocations/react-native/%s", workspaceSlug, invocationID)
+	link, _ := browse.BuildURL(browse.BuildURLParams{
+		WorkspaceID:  workspaceSlug,
+		InvocationID: invocationID,
+		BuildTool:    "react-native",
+	})
+
+	return link
 }
 
 //go:generate moq -stub -out post_run_deps_local_log_mock_test.go . localInvocationLogger
