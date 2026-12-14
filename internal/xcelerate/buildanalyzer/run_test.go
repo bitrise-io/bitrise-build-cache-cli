@@ -66,12 +66,14 @@ func assertJoinedAndNormalized(ctx context.Context, t *testing.T, fx runFixture)
 	assert.Equal(t, "build [App / Debug]", report.Build.Command)
 	assert.Equal(t, prefixmap.HomeName+"/"+filepath.Base(fx.dd), report.Build.DerivedDataPath)
 	assert.Equal(t, ownPlan, report.Build.PlanHash)
+	assert.Equal(t, int64(2), report.Build.Iteration)
 	assert.Equal(t, map[string]buildanalyzer.ExecutionReason{
 		"CreateBuildDescription":                                    "",
 		"SwiftCompile A.swift (in target 'App' from project 'App')": "",
 		"Own":     buildanalyzer.ReasonRanUnlogged,
 		"OwnLink": buildanalyzer.ReasonSkippedUpToDate,
 	}, reasons(report))
+	assert.Equal(t, "01ba4719c80b6fe9", taskByKey(t, report, "Own").ValueHash)
 	assert.Equal(t, []buildanalyzer.InputFile{{Path: prefixmap.ProjectName + "/A.swift", Readers: 1, Missing: true}}, report.InputFiles)
 
 	body, err := json.Marshal(report)
@@ -197,6 +199,7 @@ func TestRun_ThePlanAndThePairingDecideTheJoins(t *testing.T) {
 				assert.Equal(t, classified && task.ManifestKey != "", task.ExecutionReason != "", task.Key)
 			}
 			assert.Equal(t, classified, report.InputFiles != nil)
+			assert.Equal(t, classified, report.Build.Iteration == 2, "build.db's iteration once it pairs")
 		})
 	}
 }
@@ -231,7 +234,7 @@ func TestRun_AnUnreadableLogLeavesOnlyWhatTheHostKnows(t *testing.T) {
 			body, err := json.Marshal(report)
 			require.NoError(t, err)
 			assert.Contains(t, string(body), `"tasks":[]`)
-			for _, absent := range []string{`"startedAt"`, `"finishedAt"`, `"planHash"`} {
+			for _, absent := range []string{`"startedAt"`, `"finishedAt"`, `"planHash"`, `"iteration"`} {
 				assert.NotContains(t, string(body), absent)
 			}
 		})

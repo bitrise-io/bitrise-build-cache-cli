@@ -108,6 +108,8 @@ type BuildMeta struct {
 	// DerivedDataPath is the DerivedData Run read; in a normalized report it reads under the roots
 	// that hold it, never as /^dd, so it still tells two DerivedDatas apart.
 	DerivedDataPath string `json:"derivedDataPath,omitempty"`
+	// Iteration is the paired build.db's info.iteration, a counter per DerivedData that a fresh build.db starts at 1.
+	Iteration int64 `json:"iteration,omitempty"`
 }
 
 // Dependency is a directed edge in the task graph, derived from the

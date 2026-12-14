@@ -323,6 +323,7 @@ func (r *runner) joinBuildDB(ctx context.Context, derivedData string, planned bo
 		return builddb.Snapshot{}, false
 	}
 
+	r.report.Build.Iteration = snap.Iteration
 	r.classify(ctx, snap)
 
 	return snap, true
