@@ -39,7 +39,7 @@ func (a *Activator) Activate(ctx context.Context) error
 
 **Activate flow:**
 1. Install CLI binary (if not present) and ccache (if `CppEnabled`) into `/usr/local/bin`, or `~/.local/bin` when `/usr/local/bin` is not writable
-2. Export that install dir to PATH via envman and `GITHUB_ENV` (skipped when nothing was installed)
+2. Export that install dir to PATH via envman, `GITHUB_ENV` and a `~/.bashrc` / `~/.zshrc` marker block (skipped when nothing was installed or the dir is already on PATH)
 3. Activate Gradle (if enabled) — writes init script, updates `gradle.properties`
 4. Activate Xcode (if enabled) — via `xcelerate.Activate()`
 5. Activate C++ (if enabled):

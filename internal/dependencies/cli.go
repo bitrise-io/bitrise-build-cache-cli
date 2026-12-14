@@ -16,12 +16,10 @@ import (
 	"github.com/bitrise-io/go-utils/v2/log"
 
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/clibin"
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/paths"
 )
 
-const (
-	cliBinaryName = "bitrise-build-cache"
-	cliModulePath = "github.com/bitrise-io/bitrise-build-cache-cli/v3"
-)
+const cliModulePath = "github.com/bitrise-io/bitrise-build-cache-cli/v3"
 
 // CLITool returns a Tool that installs the bitrise-build-cache binary
 // matching the version embedded in the current binary's module dependencies.
@@ -40,20 +38,20 @@ func CLITool() (Tool, error) {
 				cliGitHubDownloadURL(version, runtime.GOOS, runtime.GOARCH),
 				cliGARDownloadURL(version, runtime.GOOS, runtime.GOARCH),
 			},
-			cliBinaryName,
+			paths.CLIBinaryName,
 		)
 	}
 
 	if isMainCLIBinary() {
 		install = func(ctx context.Context, dir string, logger log.Logger) error {
-			_, _, err := clibin.InstallCLIAt(ctx, dir, clibin.InstallOpts{Basename: cliBinaryName}, logger)
+			_, _, err := clibin.InstallCLIAt(ctx, dir, clibin.InstallOpts{}, logger)
 
 			return err //nolint:wrapcheck
 		}
 	}
 
 	return Tool{
-		Name:    cliBinaryName,
+		Name:    paths.CLIBinaryName,
 		Version: version,
 		Install: install,
 	}, nil
@@ -96,13 +94,13 @@ func cliVersion() (string, error) {
 func cliGitHubDownloadURL(version, goos, goarch string) string {
 	return fmt.Sprintf(
 		"https://github.com/bitrise-io/bitrise-build-cache-cli/releases/download/v%s/%s_%s_%s_%s.tar.gz",
-		version, cliBinaryName, version, goos, goarch,
+		version, paths.CLIBinaryName, version, goos, goarch,
 	)
 }
 
 func cliGARDownloadURL(version, goos, goarch string) string {
-	pkg := fmt.Sprintf("%s_%s_%s.tar.gz", cliBinaryName, goos, goarch)
-	filename := fmt.Sprintf("%s_%s_%s_%s.tar.gz", cliBinaryName, version, goos, goarch)
+	pkg := fmt.Sprintf("%s_%s_%s.tar.gz", paths.CLIBinaryName, goos, goarch)
+	filename := fmt.Sprintf("%s_%s_%s_%s.tar.gz", paths.CLIBinaryName, version, goos, goarch)
 
 	return garDownloadURL(pkg, version, filename)
 }

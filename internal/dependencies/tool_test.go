@@ -17,6 +17,8 @@ import (
 	"github.com/bitrise-io/go-utils/v2/log"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/paths"
 )
 
 func skipIfRoot(t *testing.T) {
@@ -86,6 +88,19 @@ func TestChooseInstallDir_NeitherWritable(t *testing.T) {
 
 	preferred := readOnlyDir(t)
 	fallback := filepath.Join(readOnlyDir(t), "bin")
+
+	_, err := chooseInstallDir(preferred, fallbackTo(fallback), log.NewLogger())
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), preferred)
+	assert.Contains(t, err.Error(), fallback)
+}
+
+func TestChooseInstallDir_FallbackExistsButReadOnly(t *testing.T) {
+	skipIfRoot(t)
+
+	preferred := readOnlyDir(t)
+	fallback := readOnlyDir(t)
 
 	_, err := chooseInstallDir(preferred, fallbackTo(fallback), log.NewLogger())
 
@@ -236,7 +251,7 @@ func TestCLITool_SelfInstallsIntoDir(t *testing.T) {
 	dir := t.TempDir()
 	require.NoError(t, tool.Install(t.Context(), dir, log.NewLogger()))
 
-	info, err := os.Stat(filepath.Join(dir, cliBinaryName))
+	info, err := os.Stat(filepath.Join(dir, paths.CLIBinaryName))
 	require.NoError(t, err)
 	assert.NotZero(t, info.Size())
 	assert.Equal(t, os.FileMode(0o755), info.Mode().Perm())

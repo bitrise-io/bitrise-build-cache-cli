@@ -238,6 +238,9 @@ func (a *Activator) saveReactNativeMarker() error {
 // Private — sub-system activation
 // ---------------------------------------------------------------------------
 
+// installDirShellRCBlockName is distinct from the xcelerate block so neither clobbers the other.
+const installDirShellRCBlockName = "Bitrise Build Cache install dir"
+
 func exportInstallDirToPath(dir string, logger log.Logger) {
 	if dir == "" {
 		return
@@ -253,6 +256,7 @@ func exportInstallDirToPath(dir string, logger log.Logger) {
 	newPath := dir + ":" + currentPath
 	exporter := envexport.New(envs, logger)
 	exporter.Export("PATH", newPath)
+	exporter.ExportToShellRC(installDirShellRCBlockName, fmt.Sprintf("export PATH=%s:$PATH", dir))
 
 	logger.TInfof("Added %s to PATH", dir)
 }

@@ -12,7 +12,6 @@ import (
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/clibin"
 )
 
-// preferredInstallDir is tried first; clibin.UserLocalBinDir is the fallback when it is not writable.
 const preferredInstallDir = "/usr/local/bin"
 
 // Tool describes an external binary that needs to be available on PATH.
@@ -98,6 +97,7 @@ func probeWritable(dir string) error {
 		return err //nolint:wrapcheck
 	}
 	_ = f.Close()
+	_ = os.Remove(f.Name())
 
-	return os.Remove(f.Name()) //nolint:wrapcheck
+	return nil
 }

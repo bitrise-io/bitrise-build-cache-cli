@@ -32,3 +32,40 @@ func TestDeactivator_DryRun_LeavesMarkerUntouched(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, seed, string(got))
 }
+
+func seedInstallDirShellRC(t *testing.T) (home, rcContent string) {
+	t.Helper()
+
+	home = t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("PATH", "/nonexistent-a")
+	exportInstallDirToPath("/opt/x/bin", log.NewLogger())
+
+	content, err := os.ReadFile(filepath.Join(home, ".zshrc"))
+	require.NoError(t, err)
+	require.Contains(t, string(content), "export PATH=/opt/x/bin:$PATH")
+
+	return home, string(content)
+}
+
+func TestDeactivator_StripsInstallDirShellRCBlock(t *testing.T) {
+	home, _ := seedInstallDirShellRC(t)
+
+	require.NoError(t, NewDeactivator(DeactivatorParams{Logger: log.NewLogger()}).Deactivate(context.Background()))
+
+	for _, rc := range []string{".bashrc", ".zshrc"} {
+		content, err := os.ReadFile(filepath.Join(home, rc)) //nolint:gosec // seeded tmp path
+		require.NoError(t, err, rc)
+		assert.NotContains(t, string(content), installDirShellRCBlockName, rc)
+	}
+}
+
+func TestDeactivator_DryRun_KeepsInstallDirShellRCBlock(t *testing.T) {
+	home, seeded := seedInstallDirShellRC(t)
+
+	require.NoError(t, NewDeactivator(DeactivatorParams{DryRun: true, Logger: log.NewLogger()}).Deactivate(context.Background()))
+
+	content, err := os.ReadFile(filepath.Join(home, ".zshrc")) //nolint:gosec // seeded tmp path
+	require.NoError(t, err)
+	assert.Equal(t, seeded, string(content))
+}
