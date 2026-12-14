@@ -242,12 +242,13 @@ func decodeValue(t *testing.T, s string) []byte {
 	return b
 }
 
-// linkAfterDriver is a failed-build snapshot; its prior has no row for Ld.
-func linkAfterDriver(t *testing.T, ldValue string) (builddb.Snapshot, builddb.Snapshot) {
+// linkAfterDriver is a failed-build snapshot.
+func linkAfterDriver(t *testing.T, ldValue string) builddb.Snapshot {
 	t.Helper()
 
 	value := func(s string) []byte { return decodeValue(t, s) }
-	current := builddb.Snapshot{
+
+	return builddb.Snapshot{
 		Iteration: 2,
 		Rules: map[string]builddb.RuleResult{
 			"CDriver":   {Key: "CDriver", Iteration: 2, ComputedAt: 2, Value: value(failedDriverValue)},
@@ -257,39 +258,34 @@ func linkAfterDriver(t *testing.T, ldValue string) (builddb.Snapshot, builddb.Sn
 		},
 		Deps: map[string][]string{"N/obj/a.o": {"CDriver"}, "CLd": {"N/obj/a.o"}},
 	}
-	prior := builddb.Snapshot{Iteration: 1, Rules: rules(1, 1, "CDriver", "N/obj/a.o", "CKept")}
-
-	return current, prior
 }
 
 func TestClassify_ACommandSkippedForAFailedInputDidNotRun(t *testing.T) {
-	current, prior := linkAfterDriver(t, skippedLdValue)
+	snap := linkAfterDriver(t, skippedLdValue)
 
-	for name, snap := range map[string]builddb.Snapshot{"no prior": current, "new since the prior": withPrior(t, current, prior)} {
-		// A command skipped for a missing input is logged, with that error.
-		for _, logged := range []bool{false, true} {
-			t.Run(fmt.Sprintf("%s, logged %v", name, logged), func(t *testing.T) {
-				report := ranTasks("Driver", "Ld")
-				report.Tasks[1].Ran = logged
+	// A command skipped for a missing input is logged, with that error.
+	for _, logged := range []bool{false, true} {
+		t.Run(fmt.Sprintf("logged %v", logged), func(t *testing.T) {
+			report := ranTasks("Driver", "Ld")
+			report.Tasks[1].Ran = logged
 
-				require.NoError(t, Classify(t.Context(), report, snap))
+			require.NoError(t, Classify(t.Context(), report, snap))
 
-				driver, ld := report.Tasks[0], report.Tasks[1]
-				assert.Equal(t, ReasonRanThisBuild, driver.ExecutionReason, "the driver ran and failed")
-				assert.True(t, driver.ValueChanged)
-				assert.Equal(t, ReasonSkippedFailedInput, ld.ExecutionReason)
-				assert.False(t, ld.ValueChanged, "the value only records the skip")
-				assert.False(t, ld.RootCause)
-				assert.Zero(t, ld.UpstreamChangedCount)
-				assert.Empty(t, ld.ChangeCauseKeys)
-				assert.Equal(t, []string{"Driver"}, report.RootCauseKeys)
-			})
-		}
+			driver, ld := report.Tasks[0], report.Tasks[1]
+			assert.Equal(t, ReasonRanThisBuild, driver.ExecutionReason, "the driver ran and failed")
+			assert.True(t, driver.ValueChanged)
+			assert.Equal(t, ReasonSkippedFailedInput, ld.ExecutionReason)
+			assert.False(t, ld.ValueChanged, "the value only records the skip")
+			assert.False(t, ld.RootCause)
+			assert.Zero(t, ld.UpstreamChangedCount)
+			assert.Empty(t, ld.ChangeCauseKeys)
+			assert.Equal(t, []string{"Driver"}, report.RootCauseKeys)
+		})
 	}
 }
 
 func TestClassify_ASuccessfulCommandAfterAFailedOneRan(t *testing.T) {
-	current, _ := linkAfterDriver(t, successfulLdValue)
+	current := linkAfterDriver(t, successfulLdValue)
 	report := ranTasks("Driver", "Ld")
 	report.Tasks[1].Ran = false
 
@@ -302,7 +298,7 @@ func TestClassify_ASuccessfulCommandAfterAFailedOneRan(t *testing.T) {
 }
 
 func TestClassify_ACommandSwiftBuildDidNotStartDidNotRun(t *testing.T) {
-	current := builddb.Snapshot{
+	snap := builddb.Snapshot{
 		Iteration: 2,
 		Rules: map[string]builddb.RuleResult{
 			"CPhase":   {Key: "CPhase", Iteration: 2, ComputedAt: 2},
@@ -312,24 +308,47 @@ func TestClassify_ACommandSwiftBuildDidNotStartDidNotRun(t *testing.T) {
 		},
 		Deps: map[string][]string{"N<entry>": {"CPhase"}, "CVariant": {"N<entry>"}},
 	}
-	prior := builddb.Snapshot{Iteration: 1, Rules: rules(1, 1, "CPhase", "N<entry>", "CKept")}
 
-	for name, snap := range map[string]builddb.Snapshot{"no prior": current, "new since the prior": withPrior(t, current, prior)} {
-		for _, logged := range []bool{false, true} {
-			t.Run(fmt.Sprintf("%s, logged %v", name, logged), func(t *testing.T) {
-				report := ranTasks("Phase", "Variant")
-				report.Tasks[1].Ran = logged
+	for _, logged := range []bool{false, true} {
+		t.Run(fmt.Sprintf("logged %v", logged), func(t *testing.T) {
+			report := ranTasks("Phase", "Variant")
+			report.Tasks[1].Ran = logged
 
-				require.NoError(t, Classify(t.Context(), report, snap))
+			require.NoError(t, Classify(t.Context(), report, snap))
 
-				variant := report.Tasks[1]
-				assert.Equal(t, ReasonSkippedNotStarted, variant.ExecutionReason)
-				assert.False(t, variant.ValueChanged, "the value only records the skip")
-				assert.False(t, variant.RootCause)
-				assert.Zero(t, variant.UpstreamChangedCount)
-				assert.Empty(t, variant.ChangeCauseKeys)
-				assert.Equal(t, []string{"Phase"}, report.RootCauseKeys)
-			})
-		}
+			variant := report.Tasks[1]
+			assert.Equal(t, ReasonSkippedNotStarted, variant.ExecutionReason)
+			assert.False(t, variant.ValueChanged, "the value only records the skip")
+			assert.False(t, variant.RootCause)
+			assert.Zero(t, variant.UpstreamChangedCount)
+			assert.Empty(t, variant.ChangeCauseKeys)
+			assert.Equal(t, []string{"Phase"}, report.RootCauseKeys)
+		})
 	}
+}
+
+func TestClassify_ValueChangedIsARunThatChangedTheValue(t *testing.T) {
+	snap := builddb.Snapshot{Iteration: 3, Rules: merge(
+		rules(3, 3, "CChanged", "CUnlogged"),
+		rules(3, 2, "CKept"),
+		rules(2, 2, "CSkipped"),
+	)}
+	report := &Report{Tasks: []Task{
+		{Key: "Changed", ManifestKey: "Changed", Ran: true},
+		{Key: "Unlogged", ManifestKey: "Unlogged"},
+		{Key: "Kept", ManifestKey: "Kept", Ran: true},
+		{Key: "Skipped", ManifestKey: "Skipped"},
+		{Key: "NeverBuilt", ManifestKey: "NeverBuilt", Ran: true},
+	}}
+
+	require.NoError(t, Classify(t.Context(), report, snap))
+
+	for _, task := range report.Tasks {
+		want := task.Key == "Changed" || task.Key == "Unlogged"
+		assert.Equal(t, want, task.ValueChanged, task.Key)
+	}
+
+	first := ranTasks("A")
+	require.NoError(t, Classify(t.Context(), first, builddb.Snapshot{Iteration: 1, Rules: rules(1, 1, "CA")}))
+	assert.False(t, first.Tasks[0].ValueChanged, "a first build changes every value")
 }
