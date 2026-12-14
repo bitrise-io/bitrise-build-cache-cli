@@ -13,6 +13,7 @@ var ErrMissingWorkspace = errors.New("BuildURL: WorkspaceID is required")
 type BuildURLParams struct {
 	WorkspaceID      string
 	InvocationID     string
+	BuildTool        string
 	CIProviderFilter string
 	BaseURL          string
 }
@@ -37,8 +38,12 @@ func BuildURL(p BuildURLParams) (string, error) {
 	inv := url.PathEscape(p.InvocationID)
 
 	if p.InvocationID != "" {
-		u.Path = "/build-cache/" + p.WorkspaceID + "/invocations/" + p.InvocationID
-		u.RawPath = "/build-cache/" + ws + "/invocations/" + inv
+		toolPath, toolRawPath := "", ""
+		if p.BuildTool != "" {
+			toolPath, toolRawPath = p.BuildTool+"/", url.PathEscape(p.BuildTool)+"/"
+		}
+		u.Path = "/build-cache/" + p.WorkspaceID + "/invocations/" + toolPath + p.InvocationID
+		u.RawPath = "/build-cache/" + ws + "/invocations/" + toolRawPath + inv
 
 		return u.String(), nil
 	}

@@ -78,3 +78,30 @@ func TestBuildURL_pathEscapesSegments(t *testing.T) {
 
 	assert.Equal(t, "https://app.bitrise.io/build-cache/ws%2Fabc/invocations/inv%20with%20space", got)
 }
+
+func TestBuildURL_buildToolSegment(t *testing.T) {
+	got, err := BuildURL(BuildURLParams{
+		WorkspaceID:  "ws_abc",
+		InvocationID: "inv_xyz",
+		BuildTool:    "ccache",
+		BaseURL:      "https://app.bitrise.io",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "https://app.bitrise.io/build-cache/ws_abc/invocations/ccache/inv_xyz", got)
+}
+
+func TestBuildURL_buildToolSegmentIsEscaped(t *testing.T) {
+	got, err := BuildURL(BuildURLParams{
+		WorkspaceID:  "ws/abc",
+		InvocationID: "inv with space",
+		BuildTool:    "react native/x",
+		BaseURL:      "https://app.bitrise.io",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "https://app.bitrise.io/build-cache/ws%2Fabc/invocations/react%20native%2Fx/inv%20with%20space", got)
+}
+
+func TestBuildURL_buildToolWithoutWorkspace_errors(t *testing.T) {
+	_, err := BuildURL(BuildURLParams{InvocationID: "inv_xyz", BuildTool: "ccache"})
+	require.ErrorIs(t, err, ErrMissingWorkspace)
+}
