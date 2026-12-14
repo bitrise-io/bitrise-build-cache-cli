@@ -49,7 +49,7 @@ type Task struct {
 
 	// ExecutionReason is the build.db bucket; empty when no build.db was read or the task has no
 	// ManifestKey. A swift-driver sub-event shares its driver's ManifestKey, so it carries the driver
-	// rule's reason, Iteration, Signature, attribution and ValueChanged.
+	// rule's reason, Iteration, Signature, attribution, ValueChanged and ValueHash.
 	ExecutionReason ExecutionReason `json:"executionReason,omitempty"`
 	// Iteration is the llbuild build-counter the rule row carries: the snapshot's current iteration
 	// when the task ran this build, lower when its result was reused from an earlier build. Zero when
@@ -80,6 +80,8 @@ type Task struct {
 	// skipped-not-started one. A failed or cancelled Command has it too when its last value was a
 	// success; its value then records the failure, not its outputs.
 	ValueChanged bool `json:"valueChanged,omitempty"`
+	// ValueHash is the first 8 bytes of the rule value's SHA-256, hex, for comparing two builds' reports.
+	ValueHash string `json:"valueHash,omitempty"`
 }
 
 // BuildMeta is the log's longest build section.

@@ -2,6 +2,7 @@ package buildanalyzer
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
 	"slices"
@@ -37,8 +38,8 @@ const (
 	ReasonSkippedNotStarted ExecutionReason = "skipped-not-started"
 )
 
-// Classify sets ExecutionReason, Iteration, Signature and ValueChanged on every Task with a
-// ManifestKey, from its Command rule; tasks without one (compilation-cache queries, build-service
+// Classify sets ExecutionReason, Iteration, Signature, ValueHash and ValueChanged on every Task with
+// a ManifestKey, from its Command rule; tasks without one (compilation-cache queries, build-service
 // setup, …) keep an empty ExecutionReason. Except on a build.db's first build, a task whose rule
 // ran this build is attributed to the changed Commands upstream of it, each named by its Task.Key
 // or, with no task, its manifest key; a report JoinManifest did not fill in this process, such as
@@ -64,7 +65,7 @@ func Classify(ctx context.Context, report *Report, snap builddb.Snapshot) error 
 		}
 
 		task := &tasks[i]
-		task.ExecutionReason, task.Iteration, task.Signature = "", 0, ""
+		task.ExecutionReason, task.Iteration, task.Signature, task.ValueHash = "", 0, "", ""
 		task.UpstreamChangedCount, task.RootCause, task.ValueChanged = 0, false, false
 		task.ChangeCauseKeys, task.ChangeCauseKeysTruncated = nil, false
 
@@ -82,6 +83,10 @@ func Classify(ctx context.Context, report *Report, snap builddb.Snapshot) error 
 		task.Iteration = rule.Iteration
 		if len(rule.Signature) > 0 {
 			task.Signature = hex.EncodeToString(rule.Signature)
+		}
+
+		if len(rule.Value) > 0 {
+			task.ValueHash = valueHash(rule.Value)
 		}
 
 		task.ExecutionReason = reasonForRule(rule, snap.Iteration, task.Ran)
@@ -110,6 +115,12 @@ func Classify(ctx context.Context, report *Report, snap builddb.Snapshot) error 
 	report.RootCauseKeys = rootCauseKeys(tasks, report.taskKeys, causes)
 
 	return nil
+}
+
+func valueHash(value []byte) string {
+	sum := sha256.Sum256(value)
+
+	return hex.EncodeToString(sum[:8])
 }
 
 // lookupRule finds the task's Command rule.

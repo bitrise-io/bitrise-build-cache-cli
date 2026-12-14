@@ -276,6 +276,7 @@ func TestClassify_ACommandSkippedForAFailedInputDidNotRun(t *testing.T) {
 			assert.True(t, driver.ValueChanged)
 			assert.Equal(t, ReasonSkippedFailedInput, ld.ExecutionReason)
 			assert.False(t, ld.ValueChanged, "the value only records the skip")
+			assert.Equal(t, "ef6cbd2161eaea79", ld.ValueHash, "the skip's own value")
 			assert.False(t, ld.RootCause)
 			assert.Zero(t, ld.UpstreamChangedCount)
 			assert.Empty(t, ld.ChangeCauseKeys)
@@ -319,6 +320,7 @@ func TestClassify_ACommandSwiftBuildDidNotStartDidNotRun(t *testing.T) {
 			variant := report.Tasks[1]
 			assert.Equal(t, ReasonSkippedNotStarted, variant.ExecutionReason)
 			assert.False(t, variant.ValueChanged, "the value only records the skip")
+			assert.Equal(t, "4d7b3ef7300acf70", variant.ValueHash, "the skip's own value")
 			assert.False(t, variant.RootCause)
 			assert.Zero(t, variant.UpstreamChangedCount)
 			assert.Empty(t, variant.ChangeCauseKeys)
@@ -351,4 +353,72 @@ func TestClassify_ValueChangedIsARunThatChangedTheValue(t *testing.T) {
 	first := ranTasks("A")
 	require.NoError(t, Classify(t.Context(), first, builddb.Snapshot{Iteration: 1, Rules: rules(1, 1, "CA")}))
 	assert.False(t, first.Tasks[0].ValueChanged, "a first build changes every value")
+}
+
+func TestClassify_HashesTheValueOfEveryTaskWithARule(t *testing.T) {
+	value := []byte{1, 2, 3, 4, 0xbb, 0}
+	const hash = "b709ac05da003fb5"
+	row := func(builtAt int64, value []byte) builddb.RuleResult {
+		return builddb.RuleResult{Iteration: builtAt, ComputedAt: builtAt, Value: value}
+	}
+	snap := builddb.Snapshot{Iteration: 3, Rules: map[string]builddb.RuleResult{
+		"CRan":         row(3, value),
+		"CUnlogged":    row(3, value),
+		"CReused":      row(2, value),
+		"CContradicts": row(2, value),
+		"CFailedInput": row(3, decodeValue(t, skippedLdValue)),
+		"CNotStarted":  row(3, decodeValue(t, skippedVariantValue)),
+		"CDriver":      row(3, value),
+		"CNull":        row(3, nil),
+	}}
+	report := &Report{Tasks: []Task{
+		{Key: "Ran", ManifestKey: "Ran", Ran: true},
+		{Key: "Unlogged", ManifestKey: "Unlogged"},
+		{Key: "Reused", ManifestKey: "Reused", Planned: true},
+		{Key: "Contradicts", ManifestKey: "Contradicts", Ran: true},
+		{Key: "FailedInput", ManifestKey: "FailedInput", Ran: true},
+		{Key: "NotStarted", ManifestKey: "NotStarted"},
+		{Key: "Driver", ManifestKey: "Driver", Ran: true},
+		{Key: "Compile a.swift", ManifestKey: "Driver", Ran: true},
+		{Key: "Null", ManifestKey: "Null", Ran: true},
+		{Key: "NeverBuilt", ManifestKey: "NeverBuilt", Ran: true},
+		{Key: "CreateBuildDescription", Ran: true},
+	}}
+
+	require.NoError(t, Classify(t.Context(), report, snap))
+
+	want := map[string]struct {
+		reason ExecutionReason
+		hash   string
+	}{
+		"Ran":                    {ReasonRanThisBuild, hash},
+		"Unlogged":               {ReasonRanUnlogged, hash},
+		"Reused":                 {ReasonSkippedUpToDate, hash},
+		"Contradicts":            {ReasonUnclassified, hash},
+		"FailedInput":            {ReasonSkippedFailedInput, "ef6cbd2161eaea79"},
+		"NotStarted":             {ReasonSkippedNotStarted, "4d7b3ef7300acf70"},
+		"Driver":                 {ReasonRanThisBuild, hash},
+		"Compile a.swift":        {ReasonRanThisBuild, hash},
+		"Null":                   {ReasonRanThisBuild, ""},
+		"NeverBuilt":             {ReasonNeverBuilt, ""},
+		"CreateBuildDescription": {"", ""},
+	}
+	for _, task := range report.Tasks {
+		assert.Equal(t, want[task.Key].reason, task.ExecutionReason, task.Key)
+		assert.Equal(t, want[task.Key].hash, task.ValueHash, task.Key)
+	}
+
+	out, err := json.Marshal(report.Tasks[0])
+	require.NoError(t, err)
+	assert.Contains(t, string(out), `"valueHash":"`+hash+`"`)
+
+	first := ranTasks("A")
+	require.NoError(t, Classify(t.Context(), first, builddb.Snapshot{Iteration: 1, Rules: map[string]builddb.RuleResult{"CA": row(1, value)}}))
+	assert.False(t, first.Tasks[0].ValueChanged)
+	assert.Equal(t, hash, first.Tasks[0].ValueHash, "a first build's values hash too")
+
+	require.NoError(t, Classify(t.Context(), report, builddb.Snapshot{Iteration: 3}))
+	for _, task := range report.Tasks {
+		assert.Empty(t, task.ValueHash, task.Key)
+	}
 }
