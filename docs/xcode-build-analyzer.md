@@ -676,8 +676,10 @@ phase rerun without changing, so none counts as a cause. A task that
 reruns with no changed input is still a root cause, whether or not its
 own value changed: the captured no-op Nuke build's roots are
 `ClangStatCache`, which has no inputs, the Lint phase, and
-`ProcessInfoPlistFile`, whose signature changed. Which input changed, and
-how, needs the prior copy (S6).
+`ProcessInfoPlistFile`, whose signature changed. Which source file
+changed is for the input-file list (`inputFiles`) S6b adds, and which
+command swift-build planned differently for the signature compare, both
+server-side.
 
 `ClangStatCache` never takes the blame for an edit. On a real C edit build
 (a Swift package with a C target, Xcode 27.0) it reruns and its value
@@ -748,8 +750,8 @@ only appears in `rootCauseKeys`.
   cause.
 - **An edited file beside a changed Command is not a root cause (S5).** A
   task that read an edited file and also a changed Command's output is
-  attributed to the Command, not counted as a root cause; S6's
-  `FileChanges` names the file.
+  attributed to the Command, not counted as a root cause; the input-file
+  list (`inputFiles`) S6b adds names the file.
 
 ## Phasing
 
