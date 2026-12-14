@@ -110,11 +110,12 @@ func (a *Activator) Activate(ctx context.Context) error {
 	configcommon.LogCLIVersion(a.logger)
 	a.logger.TInfof("Activate Bitrise Build Cache for React Native")
 
-	if err := installDeps(ctx, a.logger, a.cpp != nil); err != nil {
+	installDir, err := installDeps(ctx, a.logger, a.cpp != nil)
+	if err != nil {
 		return fmt.Errorf("install dependencies: %w", err)
 	}
 
-	exportInstallDirToPath(a.logger) //nolint:contextcheck // envman export inside is fire-and-forget
+	exportInstallDirToPath(installDir, a.logger) //nolint:contextcheck // envman export inside is fire-and-forget
 
 	if a.gradle != nil {
 		a.logger.TInfof("Activating Gradle build cache...")
@@ -237,8 +238,11 @@ func (a *Activator) saveReactNativeMarker() error {
 // Private — sub-system activation
 // ---------------------------------------------------------------------------
 
-func exportInstallDirToPath(logger log.Logger) {
-	dir := dependencies.InstallDir
+func exportInstallDirToPath(dir string, logger log.Logger) {
+	if dir == "" {
+		return
+	}
+
 	envs := utils.AllEnvs()
 
 	currentPath := envs["PATH"]
@@ -253,12 +257,12 @@ func exportInstallDirToPath(logger log.Logger) {
 	logger.TInfof("Added %s to PATH", dir)
 }
 
-func installDeps(ctx context.Context, logger log.Logger, doCpp bool) error {
+func installDeps(ctx context.Context, logger log.Logger, doCpp bool) (string, error) {
 	var tools []dependencies.Tool
 
 	cliTool, err := dependencies.CLITool()
 	if err != nil {
-		return fmt.Errorf("determine CLI tool: %w", err)
+		return "", fmt.Errorf("determine CLI tool: %w", err)
 	}
 
 	tools = append(tools, cliTool)
@@ -267,11 +271,12 @@ func installDeps(ctx context.Context, logger log.Logger, doCpp bool) error {
 		tools = append(tools, dependencies.CcacheTool())
 	}
 
-	if err := dependencies.EnsureAll(ctx, tools, logger); err != nil {
-		return fmt.Errorf("ensure dependencies: %w", err)
+	dir, err := dependencies.EnsureAll(ctx, tools, logger)
+	if err != nil {
+		return "", fmt.Errorf("ensure dependencies: %w", err)
 	}
 
-	return nil
+	return dir, nil
 }
 
 type gradleActivator struct {

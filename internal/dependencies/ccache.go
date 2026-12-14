@@ -21,14 +21,14 @@ func CcacheTool() Tool {
 	return Tool{
 		Name:    ccacheBinaryName,
 		Version: ccacheVersion,
-		Install: func(ctx context.Context, logger log.Logger) error {
+		Install: func(ctx context.Context, dir string, logger log.Logger) error {
 			suffix, err := ccachePlatformSuffix(runtime.GOOS, runtime.GOARCH)
 			if err != nil {
 				return err
 			}
 
 			return installFromMirrors(
-				ctx, logger,
+				ctx, dir, logger,
 				[]string{
 					ccacheGitHubDownloadURL(ccacheVersion, suffix),
 					ccacheGARDownloadURL(ccacheVersion, suffix),
