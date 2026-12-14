@@ -82,7 +82,7 @@ type StorageHelper struct {
 
 	// resolveCredential re-resolves before stats are sent. If nil, the live resolver is used.
 	resolveCredential func(ctx context.Context) (authpkg.Credential, authpkg.Origin, error)
-	// analyticsURL overrides the multiplatform analytics endpoint. If empty, the env-selected one is used.
+	// Test seam; empty in production.
 	analyticsURL string
 
 	// Session state
@@ -295,8 +295,7 @@ func (h *StorageHelper) CollectAndSendStats(ctx context.Context, invocationIDOve
 		return
 	}
 
-	// After the activity check, like the analytics below it: a job that compiled no
-	// C++ has nothing to say on the job page either.
+	// A job that compiled no C++ has nothing to say on the job page either.
 	h.reportAndSummarize(ctx, invocationID, parentID, stats, dl, ul, blobStats)
 }
 
