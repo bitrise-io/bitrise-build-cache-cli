@@ -164,6 +164,41 @@ func TestNewCacheConfigMetadata(t *testing.T) {
 			},
 		},
 		{
+			name: "BuildKite without slugs leaves the app ID empty",
+			envs: map[string]string{
+				"BUILDKITE":       "true",
+				"BUILDKITE_LABEL": ":hammer: Unit tests",
+			},
+			commandFunc: func(_ string, _ ...string) (string, error) {
+				return "", nil
+			},
+			want: CacheConfigMetadata{
+				CIProvider:           CIProviderBuildKite,
+				CLIVersion:           GetCLIVersion(logger),
+				ExternalWorkflowName: ":hammer: Unit tests",
+			},
+		},
+		{
+			name: "BuildKite tag build takes the branch from git",
+			envs: map[string]string{
+				"BUILDKITE":        "true",
+				"BUILDKITE_BRANCH": "v1.2.3",
+				"BUILDKITE_TAG":    "v1.2.3",
+			},
+			commandFunc: func(c string, a ...string) (string, error) {
+				if c == "git" && slices.Contains(a, "--show-current") {
+					return "release", nil
+				}
+
+				return "", nil
+			},
+			want: CacheConfigMetadata{
+				CIProvider:  CIProviderBuildKite,
+				CLIVersion:  GetCLIVersion(logger),
+				GitMetadata: GitMetadata{Branch: "release"},
+			},
+		},
+		{
 			name: "OS",
 			envs: map[string]string{
 				"BITRISE_IO":         "true",

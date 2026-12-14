@@ -124,7 +124,12 @@ func detectExternalIDs(provider string, envs map[string]string) (string, string,
 			workflow = envs["BUILDKITE_LABEL"]
 		}
 
-		return envs["BUILDKITE_ORGANIZATION_SLUG"] + "/" + envs["BUILDKITE_PIPELINE_SLUG"], envs["BUILDKITE_BUILD_ID"], workflow
+		appID := ""
+		if org, pipeline := envs["BUILDKITE_ORGANIZATION_SLUG"], envs["BUILDKITE_PIPELINE_SLUG"]; org != "" && pipeline != "" {
+			appID = org + "/" + pipeline
+		}
+
+		return appID, envs["BUILDKITE_BUILD_ID"], workflow
 	default:
 		return "", "", ""
 	}
@@ -210,7 +215,8 @@ func generateGitMetadata(logger log.Logger, commandFunc CommandFunc, envs map[st
 
 	// Branch
 	branch := envs["BITRISE_GIT_BRANCH"]
-	if branch == "" {
+	// On tag builds BUILDKITE_BRANCH holds the tag name.
+	if branch == "" && envs["BUILDKITE_TAG"] == "" {
 		branch = envs["BUILDKITE_BRANCH"]
 	}
 	if branch == "" {
