@@ -33,6 +33,24 @@ func ranBuild(n int) (Report, builddb.Snapshot) {
 	return report, snap
 }
 
+// driverBuild is one swift driver's n sub-events, all backed by its rule; on Nuke 81 sub-events share a 10,805-byte value.
+func driverBuild(n int) (Report, builddb.Snapshot) {
+	const iteration = 2
+
+	manifestKey := "P0:target-T0:SwiftDriver Compilation"
+	key := builddb.CommandKey(manifestKey)
+	snap := builddb.Snapshot{Iteration: iteration, Rules: map[string]builddb.RuleResult{
+		key: {Key: key, Iteration: iteration, Value: make([]byte, 133*n)},
+	}}
+	report := Report{Tasks: make([]Task, 0, n)}
+
+	for i := range n {
+		report.Tasks = append(report.Tasks, Task{Key: fmt.Sprintf("SwiftCompile %d.swift", i), ManifestKey: manifestKey, Ran: true})
+	}
+
+	return report, snap
+}
+
 // layeredBuild is a build whose layers read the layer before through output nodes, some via a
 // directory listing; a rule changes, reruns keeping its value, or is reused by its index.
 func layeredBuild(layers, width, fanIn int) (Report, builddb.Snapshot) {
@@ -201,6 +219,19 @@ func BenchmarkClassify_CleanBuild(b *testing.B) {
 			for b.Loop() {
 				report := base
 				report.Tasks = append([]Task(nil), base.Tasks...)
+				require.NoError(b, Classify(b.Context(), &report, snap))
+			}
+		})
+	}
+}
+
+func BenchmarkClassify_OneDriversSubEvents(b *testing.B) {
+	for _, n := range []int{100, 2000} {
+		b.Run(fmt.Sprintf("tasks=%d", n), func(b *testing.B) {
+			base, snap := driverBuild(n)
+
+			for b.Loop() {
+				report := base
 				require.NoError(b, Classify(b.Context(), &report, snap))
 			}
 		})

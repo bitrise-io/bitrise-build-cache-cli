@@ -58,6 +58,7 @@ func Classify(ctx context.Context, report *Report, snap builddb.Snapshot) error 
 	}
 
 	tasks := slices.Clone(report.Tasks)
+	hashes := valueHashes{}
 
 	for i := range tasks {
 		if err := ctx.Err(); err != nil {
@@ -86,7 +87,7 @@ func Classify(ctx context.Context, report *Report, snap builddb.Snapshot) error 
 		}
 
 		if len(rule.Value) > 0 {
-			task.ValueHash = valueHash(rule.Value)
+			task.ValueHash = hashes.of(task.ManifestKey, rule.Value)
 		}
 
 		task.ExecutionReason = reasonForRule(rule, snap.Iteration, task.Ran)
@@ -115,6 +116,19 @@ func Classify(ctx context.Context, report *Report, snap builddb.Snapshot) error 
 	report.RootCauseKeys = rootCauseKeys(tasks, report.taskKeys, causes)
 
 	return nil
+}
+
+// valueHashes hashes each rule's value once: a swift driver's large value backs every one of its sub-events.
+type valueHashes map[string]string
+
+func (h valueHashes) of(manifestKey string, value []byte) string {
+	hash, ok := h[manifestKey]
+	if !ok {
+		hash = valueHash(value)
+		h[manifestKey] = hash
+	}
+
+	return hash
 }
 
 func valueHash(value []byte) string {

@@ -422,3 +422,27 @@ func TestClassify_HashesTheValueOfEveryTaskWithARule(t *testing.T) {
 		assert.Empty(t, task.ValueHash, task.Key)
 	}
 }
+
+func TestClassify_HashesASharedRuleOnceForAllItsTasks(t *testing.T) {
+	// The allocations hashing adds to Classify when one rule backs n tasks, as a swift driver's backs its sub-events.
+	hashingAllocs := func(n int) float64 {
+		allocs := func(value []byte) float64 {
+			snap := builddb.Snapshot{Iteration: 2, Rules: map[string]builddb.RuleResult{"CDriver": {Iteration: 2, ComputedAt: 2, Value: value}}}
+			report := &Report{}
+			for i := range n {
+				report.Tasks = append(report.Tasks, Task{Key: fmt.Sprintf("Compile %d.swift", i), ManifestKey: "Driver", Ran: true})
+			}
+
+			return testing.AllocsPerRun(10, func() {
+				if err := Classify(t.Context(), report, snap); err != nil {
+					t.Fatal(err)
+				}
+			})
+		}
+
+		return allocs([]byte{1, 2, 3}) - allocs(nil)
+	}
+
+	assert.Positive(t, hashingAllocs(1))
+	assert.InDelta(t, hashingAllocs(1), hashingAllocs(100), 0, "only the rule's first task hashes its value")
+}
