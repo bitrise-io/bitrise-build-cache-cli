@@ -254,7 +254,6 @@ func linkAfterDriver(t *testing.T, ldValue string) builddb.Snapshot {
 			"CDriver":   {Key: "CDriver", Iteration: 2, ComputedAt: 2, Value: value(failedDriverValue)},
 			"N/obj/a.o": {Key: "N/obj/a.o", Iteration: 2, ComputedAt: 2},
 			"CLd":       {Key: "CLd", Iteration: 2, ComputedAt: 2, Value: value(ldValue)},
-			"CKept":     {Key: "CKept", Iteration: 1, ComputedAt: 1},
 		},
 		Deps: map[string][]string{"N/obj/a.o": {"CDriver"}, "CLd": {"N/obj/a.o"}},
 	}
@@ -305,7 +304,6 @@ func TestClassify_ACommandSwiftBuildDidNotStartDidNotRun(t *testing.T) {
 			"CPhase":   {Key: "CPhase", Iteration: 2, ComputedAt: 2},
 			"N<entry>": {Key: "N<entry>", Iteration: 2, ComputedAt: 2},
 			"CVariant": {Key: "CVariant", Iteration: 2, ComputedAt: 2, Value: decodeValue(t, skippedVariantValue)},
-			"CKept":    {Key: "CKept", Iteration: 1, ComputedAt: 1},
 		},
 		Deps: map[string][]string{"N<entry>": {"CPhase"}, "CVariant": {"N<entry>"}},
 	}

@@ -17,15 +17,16 @@ import (
 func ranBuild(n int) (Report, builddb.Snapshot) {
 	const iteration = 2
 
-	// A full 8-byte signature, so each task pays the hex encoding a real row does.
+	// A full 8-byte signature and a two-output command's 165-byte value: each task pays what a real row does.
 	signature := []byte{0x9f, 0xc2, 0xe7, 0x15, 0x83, 0xcb, 0xe7, 0xbe}
+	value := make([]byte, 165)
 	snap := builddb.Snapshot{Iteration: iteration, Rules: make(map[string]builddb.RuleResult, n)}
 	report := Report{Tasks: make([]Task, 0, n), taskKeys: make(map[string]string, n)}
 
 	for i := range n {
 		manifestKey := fmt.Sprintf("P0:target-T%d:Compile %d", i/100, i)
 		key := builddb.CommandKey(manifestKey)
-		snap.Rules[key] = builddb.RuleResult{Key: key, Iteration: iteration, Signature: signature}
+		snap.Rules[key] = builddb.RuleResult{Key: key, Iteration: iteration, Signature: signature, Value: value}
 		report.Tasks = append(report.Tasks, Task{Key: manifestKey, ManifestKey: manifestKey, Ran: true})
 		report.taskKeys[manifestKey] = manifestKey
 	}
