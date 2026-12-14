@@ -29,7 +29,7 @@ func TestRunner_AStageGetsItsShareOfTheStages(t *testing.T) {
 
 	deadline, ok := stage.Deadline()
 	require.True(t, ok)
-	assert.InDelta(t, (time.Hour * 9 / 10 * 4 / 10).Seconds(), time.Until(deadline).Seconds(), 5)
+	assert.InDelta(t, (time.Hour * 9 / 10 * 3 / 10).Seconds(), time.Until(deadline).Seconds(), 5)
 
 	unbounded, unboundedCancel := newRunner(t.Context(), RunOptions{}).stage(t.Context(), buildDBShare)
 	defer unboundedCancel()

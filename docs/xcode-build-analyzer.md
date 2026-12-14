@@ -94,8 +94,8 @@ against the log's build times, the plan or the dir it looked in).
 ### Budgets
 
 With a ctx deadline, Run keeps 10 % of the time it had at its start in
-reserve and splits the rest: log 20 %, plan 10 %, build.db 40 %
-(`Classify` included), input files 30 %. A stage's share
+reserve and splits the rest: log 20 %, plan 10 %, build.db 30 %
+(`Classify` included), input files 40 %. A stage's share
 counts from when it starts, and no stage runs past the end of the 90 %: a
 stage that overran shortens the ones after it, which run out sooner and
 leave the report partial. The reserve is left for the steps no stage

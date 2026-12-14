@@ -116,8 +116,8 @@ const runReserve = 10
 const (
 	logShare        = 20
 	planShare       = 10
-	buildDBShare    = 40
-	inputFilesShare = 30
+	buildDBShare    = 30
+	inputFilesShare = 40
 )
 
 // pairingSlack covers a build.db or plan write landing just after the log's end, and whole-second mtimes.
