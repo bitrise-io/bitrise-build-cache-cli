@@ -11,6 +11,7 @@ import (
 	"github.com/bitrise-io/go-utils/v2/log"
 
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/auth/live"
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/clibin"
 	configcommon "github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/config/common"
 	gradleconfig "github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/config/gradle"
 	multiplatformconfig "github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/config/multiplatform"
@@ -256,9 +257,15 @@ func exportInstallDirToPath(dir string, logger log.Logger) {
 	newPath := dir + ":" + currentPath
 	exporter := envexport.New(envs, logger)
 	exporter.Export("PATH", newPath)
-	exporter.ExportToShellRC(installDirShellRCBlockName, fmt.Sprintf("export PATH=%s:$PATH", dir))
+	if fallbackDir, err := clibin.UserLocalBinDir(); err == nil && dir == fallbackDir {
+		exporter.ExportToShellRC(installDirShellRCBlockName, "export PATH="+shellQuote(dir)+`:"$PATH"`)
+	}
 
 	logger.TInfof("Added %s to PATH", dir)
+}
+
+func shellQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 func installDeps(ctx context.Context, logger log.Logger, doCpp bool) (string, error) {
