@@ -117,6 +117,53 @@ func TestNewCacheConfigMetadata(t *testing.T) {
 			},
 		},
 		{
+			name: "BuildKite",
+			envs: map[string]string{
+				"BUILDKITE":                         "true",
+				"BUILDKITE_ORGANIZATION_SLUG":       "my-org",
+				"BUILDKITE_PIPELINE_SLUG":           "my-pipeline",
+				"BUILDKITE_BUILD_ID":                "0190-build-id",
+				"BUILDKITE_STEP_KEY":                "unit-tests",
+				"BUILDKITE_LABEL":                   ":hammer: Unit tests",
+				"BUILDKITE_BRANCH":                  "feature/x",
+				"BUILDKITE_PIPELINE_DEFAULT_BRANCH": "trunk",
+			},
+			commandFunc: func(_ string, _ ...string) (string, error) {
+				return "", nil
+			},
+			want: CacheConfigMetadata{
+				CIProvider:           CIProviderBuildKite,
+				CLIVersion:           GetCLIVersion(logger),
+				ExternalAppID:        "my-org/my-pipeline",
+				ExternalBuildID:      "0190-build-id",
+				ExternalWorkflowName: "unit-tests",
+				GitMetadata: GitMetadata{
+					Branch:        "feature/x",
+					DefaultBranch: "trunk",
+				},
+			},
+		},
+		{
+			name: "BuildKite without step key falls back to the label",
+			envs: map[string]string{
+				"BUILDKITE":                   "true",
+				"BUILDKITE_ORGANIZATION_SLUG": "my-org",
+				"BUILDKITE_PIPELINE_SLUG":     "my-pipeline",
+				"BUILDKITE_BUILD_ID":          "0190-build-id",
+				"BUILDKITE_LABEL":             ":hammer: Unit tests",
+			},
+			commandFunc: func(_ string, _ ...string) (string, error) {
+				return "", nil
+			},
+			want: CacheConfigMetadata{
+				CIProvider:           CIProviderBuildKite,
+				CLIVersion:           GetCLIVersion(logger),
+				ExternalAppID:        "my-org/my-pipeline",
+				ExternalBuildID:      "0190-build-id",
+				ExternalWorkflowName: ":hammer: Unit tests",
+			},
+		},
+		{
 			name: "OS",
 			envs: map[string]string{
 				"BITRISE_IO":         "true",
@@ -425,6 +472,44 @@ func TestDetectCIProvider(t *testing.T) {
 			want: "",
 		},
 		{
+			name:       "BuildKite",
+			hostname:   "buildkite-agent-1",
+			hostnameOK: true,
+			envs: map[string]string{
+				"BUILDKITE": "true",
+			},
+			want: CIProviderBuildKite,
+		},
+		{
+			name:       "BuildKite-wins-over-Bitrise-markers",
+			hostname:   "buildkite-agent-1",
+			hostnameOK: true,
+			envs: map[string]string{
+				"BUILDKITE":          "true",
+				"BITRISE_IO":         "true",
+				"BITRISE_BUILD_SLUG": "x",
+			},
+			want: CIProviderBuildKite,
+		},
+		{
+			name:       "BuildKite-not-true",
+			hostname:   "laptop.local",
+			hostnameOK: true,
+			envs: map[string]string{
+				"BUILDKITE": "false",
+			},
+			want: "",
+		},
+		{
+			name:       "BuildKite-in-RDE",
+			hostname:   "vm-standalone-macos-x",
+			hostnameOK: true,
+			envs: map[string]string{
+				"BUILDKITE": "true",
+			},
+			want: "",
+		},
+		{
 			name:       "Local-nothing-set",
 			hostname:   "laptop.local",
 			hostnameOK: true,
@@ -479,6 +564,18 @@ func TestResolveDefaultBranch(t *testing.T) {
 			commandFunc: noRemoteHead,
 			envs:        map[string]string{"GITLAB_CI": "true", "CI_DEFAULT_BRANCH": "develop"},
 			want:        "develop",
+		},
+		{
+			name:        "BuildKite publishes it directly",
+			commandFunc: noRemoteHead,
+			envs:        map[string]string{"BUILDKITE": "true", "BUILDKITE_PIPELINE_DEFAULT_BRANCH": "trunk"},
+			want:        "trunk",
+		},
+		{
+			name:        "BuildKite falls back to remote HEAD without the pipeline default",
+			commandFunc: remoteHead,
+			envs:        map[string]string{"BUILDKITE": "true"},
+			want:        "main",
 		},
 		{
 			name:        "GitHub Actions reads the event payload",
