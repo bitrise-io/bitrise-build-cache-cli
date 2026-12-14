@@ -323,13 +323,13 @@ func (r *runner) joinBuildDB(ctx context.Context, derivedData string, planned bo
 		return builddb.Snapshot{}, false
 	}
 
-	r.report.Build.Iteration = snap.Iteration
 	r.classify(ctx, snap)
 
 	return snap, true
 }
 
 func (r *runner) classify(ctx context.Context, snap builddb.Snapshot) {
+	r.report.Build.Iteration = snap.Iteration
 	if err := Classify(ctx, &r.report, snap); err != nil {
 		r.degrade(PartialBuildDBTimeout, err)
 

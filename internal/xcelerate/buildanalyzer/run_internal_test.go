@@ -173,6 +173,7 @@ func TestRunner_AClassifyThatRanOutLeavesBuildDBUnjoined(t *testing.T) {
 
 			assert.Equal(t, tc.wantPartial, r.report.Partial)
 			assert.Equal(t, tc.wantPartial == "", r.buildDBJoined)
+			assert.Equal(t, int64(2), r.report.Build.Iteration, "a paired build.db's iteration, classified or not")
 			if tc.wantPartial == "" {
 				assert.Equal(t, ReasonSkippedUpToDate, r.report.Tasks[0].ExecutionReason)
 				assert.Empty(t, r.warnings)
