@@ -101,7 +101,7 @@ func (r Redactor) redact(s string, rule func(string) string) string {
 	return scrubHome(strings.ReplaceAll(rule(s), secretMark, redactedValue), r.homes)
 }
 
-// redactArg masks a secret-keyed pair's VALUE to the end of the argument, spaces included, then redacts the argument as text.
+// redactArg masks the VALUE of a leading or joined secret-keyed pair to the end of the argument, spaces included, then redacts the argument as text.
 func redactArg(arg string) string {
 	arg = maskURLUserinfo(arg)
 	if masked, ok := maskPair(arg); ok {

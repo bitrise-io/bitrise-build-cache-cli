@@ -1674,10 +1674,10 @@ key names one task.
 - **Redaction is heuristic (S9).** An undeclared secret is masked only as
   a secret-keyed `KEY=VALUE` or a URL's userinfo; any other form, such as a
   flag and its value as two args, an `Authorization:` header or a quoted
-  value with spaces in `build.command`, is sent. A declared value shorter
-  than 4 characters is sent, and nothing in a key or path is masked; a
-  declared value that is a common word masks every occurrence of it in the
-  redacted fields.
+  value with spaces in `build.command` or after an arg's first pair, is
+  sent. A declared value shorter than 4 characters is sent, and nothing in
+  a key or path is masked; a declared value that is a common word masks
+  every occurrence of it in the redacted fields.
 - **A DerivedData under no root is sent as is (S7).** `build.derivedDataPath`
   maps through home and the project only; one elsewhere, such as a CI dir
   under `/tmp`, keeps its absolute path, as input files outside every root
