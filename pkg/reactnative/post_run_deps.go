@@ -248,7 +248,7 @@ func (d *postRunDeps) sendAndLogInvocation(
 		d.logger.TInfof(MsgRNInvocationSaved, rnInvocationDetailsURL(cred.WorkspaceID, stats.InvocationID))
 	}
 
-	d.appendLocalInvocationLog(stats.InvocationID, stats.Command, metadata, summary, duration, execErr)
+	d.appendLocalInvocationLog(stats.InvocationID, inv.Command, metadata, summary, duration, execErr)
 
 	return sendFailed
 }

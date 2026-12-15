@@ -18,7 +18,7 @@ import (
 type CacheConfigMetadata struct {
 	CIProvider   string
 	CLIVersion   string
-	RedactedEnvs map[string]string
+	Envs         map[string]string
 	HostMetadata HostMetadata
 	GitMetadata  GitMetadata
 	// BitriseCI specific
@@ -35,10 +35,10 @@ type CacheConfigMetadata struct {
 	BenchmarkPhase string
 }
 
-// String omits the envs, which are sent unredacted for the analytics backends to redact on ingest.
+// String omits the envs, which stay raw until an invocation constructor redacts them.
 func (m CacheConfigMetadata) String() string {
 	type plain CacheConfigMetadata
-	m.RedactedEnvs = nil
+	m.Envs = nil
 
 	return fmt.Sprintf("%+v", plain(m))
 }
@@ -146,11 +146,11 @@ func NewMetadata(envs map[string]string, username string, commandFunc CommandFun
 
 	provider := DetectCIProvider(envs, osProxy)
 
-	redactedEnvs := maps.Clone(envs)
+	envsCopy := maps.Clone(envs)
 
 	if provider == CIProviderBitrise {
 		return CacheConfigMetadata{
-			RedactedEnvs:           redactedEnvs,
+			Envs:                   envsCopy,
 			CIProvider:             provider,
 			CLIVersion:             cliVersion,
 			GitMetadata:            git,
@@ -166,7 +166,7 @@ func NewMetadata(envs map[string]string, username string, commandFunc CommandFun
 	externalAppID, externalBuildID, externalWorkflowName := detectExternalIDs(provider, envs)
 
 	return CacheConfigMetadata{
-		RedactedEnvs:         redactedEnvs,
+		Envs:                 envsCopy,
 		CIProvider:           provider,
 		CLIVersion:           cliVersion,
 		GitMetadata:          git,

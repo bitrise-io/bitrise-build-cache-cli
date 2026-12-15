@@ -230,7 +230,7 @@ func (e *Enricher) Enrich(manifestPath string, group ManifestEntryGroup) {
 	logger.Infof("Enriched invocation PUT %s (wrapperless scheme=%s cmd=%s entries=%d)", invocationID, group.SchemeName(), command, len(group.Entries))
 	logger.Infof("Invocation saved. Visit 👉 %s", VisitURL(invocationID))
 
-	e.appendLocalLog(invocationID, command, group, runStats, inv)
+	e.appendLocalLog(invocationID, group, runStats, inv)
 }
 
 // VisitURL is the invocation-detail URL rendered in the Visit line + the
@@ -241,14 +241,14 @@ func VisitURL(invocationID string) string {
 
 // appendLocalLog surfaces the wrapperless row in `bitrise-build-cache invocations
 // list`. Failures are warn-only — the analytics PUT is already durable.
-func (e *Enricher) appendLocalLog(invocationID, command string, group ManifestEntryGroup, runStats analytics.InvocationRunStats, inv *analytics.Invocation) {
+func (e *Enricher) appendLocalLog(invocationID string, group ManifestEntryGroup, runStats analytics.InvocationRunStats, inv *analytics.Invocation) {
 	if e.LocalLogAppender == nil {
 		return
 	}
 
 	rec := invocations.Record{
 		InvocationID: invocationID,
-		Command:      command,
+		Command:      inv.Command,
 		Tool:         invocations.ToolXcode,
 		ToolVersion:  e.XcodeVersion,
 		CLIVersion:   inv.CLIVersion,
