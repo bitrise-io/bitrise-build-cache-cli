@@ -59,8 +59,8 @@ func (r Roots) ClangRules() []Rule {
 func (r Roots) Mapper() Mapper {
 	var rules []Rule
 	for _, rule := range r.ClangRules() {
-		abs := filepath.Clean(rule.Abs)
-		if !filepath.IsAbs(abs) || abs == "/" {
+		abs := CleanRoot(rule.Abs)
+		if abs == "" {
 			continue
 		}
 
@@ -82,6 +82,19 @@ func (r Roots) Mapper() Mapper {
 
 	return Mapper{rules: rules}
 }
+
+// CleanRoot cleans path, or returns "" when it is relative or / and so roots nothing.
+func CleanRoot(path string) string {
+	path = filepath.Clean(path)
+	if !filepath.IsAbs(path) || path == "/" {
+		return ""
+	}
+
+	return path
+}
+
+// EndsTextComponent reports whether c ends a path in free text, as NormalizeText reads it.
+func EndsTextComponent(c byte) bool { return c == '/' || isTextTerminator(c) }
 
 // Mapper is built by Roots.Mapper.
 type Mapper struct {
@@ -126,7 +139,7 @@ func (m Mapper) NormalizeText(text string) string {
 		b.WriteString(text[i : i+next])
 		i += next
 
-		virtual, n := m.match(text[i:], tokenLen(text[i:]), endsTextComponent)
+		virtual, n := m.match(text[i:], tokenLen(text[i:]), EndsTextComponent)
 		b.WriteString(virtual)
 		i += n
 
@@ -174,8 +187,6 @@ func xcodeDeveloperEnd(path string) int {
 }
 
 func isSlash(c byte) bool { return c == '/' }
-
-func endsTextComponent(c byte) bool { return c == '/' || isTextTerminator(c) }
 
 // tokenLen is how far the path s starts with runs in free text.
 func tokenLen(s string) int {

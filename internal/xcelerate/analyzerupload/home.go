@@ -2,20 +2,15 @@ package analyzerupload
 
 import (
 	"net/url"
-	"path/filepath"
 	"strings"
 
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/prefixmap"
 )
 
-// homeForms spells home raw and percent-encoded, as a file:// URL carries it; nil when home names no user dir.
+// homeForms spells home raw and percent-encoded, as a file:// URL carries it; nil when home is relative or /.
 func homeForms(home string) []string {
-	if !filepath.IsAbs(home) {
-		return nil
-	}
-
-	home = filepath.Clean(home)
-	if home == "/" {
+	home = prefixmap.CleanRoot(home)
+	if home == "" {
 		return nil
 	}
 
@@ -52,7 +47,7 @@ func replaceAtBoundary(s, old, replacement string) string {
 
 		end := i + len(old)
 		b.WriteString(s[:i])
-		if end == len(s) || endsComponent(s[end]) {
+		if end == len(s) || prefixmap.EndsTextComponent(s[end]) {
 			b.WriteString(replacement)
 		} else {
 			b.WriteString(old)
@@ -62,13 +57,4 @@ func replaceAtBoundary(s, old, replacement string) string {
 	b.WriteString(s)
 
 	return b.String()
-}
-
-func endsComponent(c byte) bool {
-	switch c {
-	case '/', ' ', '\t', '\n', '\r', '\'', '"', '`', ':', ';', ',', '=', '(', ')', '[', ']', '{', '}', '<', '>', '|':
-		return true
-	}
-
-	return false
 }
