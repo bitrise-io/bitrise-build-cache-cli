@@ -92,7 +92,7 @@ Acceptable carve-outs: paths inside generated artifact bodies the CLI doesn't it
 
 ### Mock generation with moq
 
-This project uses [moq](https://github.com/matryer/moq) for generating mocks. The binary is at `~/.asdf/installs/golang/1.25.4/bin/moq` (v0.6.0). Run `go generate ./...` to regenerate, or invoke moq directly.
+This project uses [moq](https://github.com/matryer/moq) (v0.6.0) for generating mocks. Install it with `go install github.com/matryer/moq@v0.6.0`; it lands in `$(go env GOPATH)/bin`, which must be on `PATH` because `go generate ./...` (and so `make check`) runs `moq` by name. Run `go generate ./...` to regenerate, or invoke moq directly.
 
 **Important:** Generate mocks as `_test.go` files in the same package to avoid import cycles:
 ```
