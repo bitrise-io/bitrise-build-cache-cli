@@ -10,7 +10,7 @@ import (
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/buildanalyzer"
 )
 
-// EnvSecretKeyList names the envs whose values are secrets; it holds env names, not their values.
+// EnvSecretKeyList names the envs whose values are secrets.
 const EnvSecretKeyList = "BITRISE_SECRET_ENV_KEY_LIST"
 
 const redactedValue = "[REDACTED]"
@@ -153,6 +153,7 @@ func maskJoinedPair(pair string) (string, bool) {
 }
 
 func sensitiveKey(key string) bool {
+	// Contains SECRET, but its value is env names.
 	if key == EnvSecretKeyList {
 		return false
 	}

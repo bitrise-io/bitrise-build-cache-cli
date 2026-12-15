@@ -26,7 +26,6 @@ type detailsEnvelope struct {
 func (c *Client) PutInvocationDetails(ctx context.Context, invocationID string, report any) error {
 	requestURL := fmt.Sprintf("%s/invocations/%s/%s", c.baseURL, invocationID, invocationDetailsPath)
 
-	// Built once as bytes, so every retry replays the same body.
 	body, err := gzipDetailsEnvelope(report)
 	if err != nil {
 		return fmt.Errorf("encode invocation details: %w", err)
