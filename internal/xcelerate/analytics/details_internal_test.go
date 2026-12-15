@@ -3,10 +3,13 @@
 package analytics
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -16,44 +19,143 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-type attempt struct {
+type detailsRequest struct {
+	method  string
+	path    string
 	headers http.Header
 	body    []byte
 }
 
-func newRetryingDetailsClient(t *testing.T, respond func(n int, w http.ResponseWriter)) (*Client, func() []attempt) {
+// newDetailsServer records every request, then lets respond answer the n-th.
+func newDetailsServer(t *testing.T, respond func(n int, w http.ResponseWriter, r *http.Request)) (*httptest.Server, func() []detailsRequest) {
 	t.Helper()
 
 	var (
-		mu       sync.Mutex
-		attempts []attempt
+		mu   sync.Mutex
+		reqs []detailsRequest
 	)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, err := io.ReadAll(r.Body)
 		assert.NoError(t, err)
 		mu.Lock()
-		attempts = append(attempts, attempt{headers: r.Header.Clone(), body: raw})
-		n := len(attempts)
+		reqs = append(reqs, detailsRequest{method: r.Method, path: r.URL.Path, headers: r.Header.Clone(), body: raw})
+		n := len(reqs)
 		mu.Unlock()
-		respond(n, w)
+		respond(n, w, r)
 	}))
 	t.Cleanup(srv.Close)
 
-	client, err := NewClient(srv.URL, func() string { return "tok" }, log.NewLogger())
+	return srv, func() []detailsRequest {
+		mu.Lock()
+		defer mu.Unlock()
+
+		return slices.Clone(reqs)
+	}
+}
+
+func respondWith(status int, body string) func(int, http.ResponseWriter, *http.Request) {
+	return func(_ int, w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte(body))
+	}
+}
+
+func newDetailsClient(t *testing.T, baseURL string, tokenSupplier func() string, logger log.Logger) *Client {
+	t.Helper()
+
+	client, err := NewClient(baseURL, tokenSupplier, logger)
 	require.NoError(t, err)
 	client.httpClient.RetryWaitMin = time.Millisecond
 	client.httpClient.RetryWaitMax = 5 * time.Millisecond
 
-	return client, func() []attempt {
-		mu.Lock()
-		defer mu.Unlock()
+	return client
+}
 
-		return append([]attempt(nil), attempts...)
+func gunzipBody(t *testing.T, b []byte) string {
+	t.Helper()
+
+	zr, err := gzip.NewReader(bytes.NewReader(b))
+	require.NoError(t, err)
+	out, err := io.ReadAll(zr)
+	require.NoError(t, err)
+
+	return string(out)
+}
+
+func TestClient_PutInvocationDetails_SendsGzippedVersionedEnvelope(t *testing.T) {
+	srv, requests := newDetailsServer(t, respondWith(http.StatusOK, ""))
+	var logs bytes.Buffer
+	client := newDetailsClient(t, srv.URL, func() string { return "tok" }, log.NewLogger(log.WithOutput(&logs), log.WithDebugLog(true)))
+
+	require.NoError(t, client.PutInvocationDetails(context.Background(), "inv-1", map[string]any{"build": map[string]any{"title": "App"}}))
+
+	reqs := requests()
+	require.Len(t, reqs, 1)
+	got := reqs[0]
+	assert.Equal(t, http.MethodPut, got.method)
+	assert.Equal(t, "/invocations/inv-1/details", got.path)
+	assert.Equal(t, "gzip", got.headers.Get("Content-Encoding"))
+	assert.Equal(t, "application/json", got.headers.Get("Content-Type"))
+	assert.Equal(t, "1", got.headers.Get("Version"))
+	assert.Equal(t, "Bearer tok", got.headers.Get("Authorization"))
+	assert.JSONEq(t, `{"schemaVersion":1,"report":{"build":{"title":"App"}}}`, gunzipBody(t, got.body))
+	assert.Contains(t, logs.String(), srv.URL+"/invocations/inv-1/details")
+	assert.NotContains(t, logs.String(), "App")
+}
+
+func TestClient_PutInvocationDetails_ReadsTheTokenPerCall(t *testing.T) {
+	srv, requests := newDetailsServer(t, respondWith(http.StatusOK, ""))
+	tokens := []string{"first", "second"}
+	next := func() string {
+		tok := tokens[0]
+		tokens = tokens[1:]
+
+		return tok
 	}
+	client := newDetailsClient(t, srv.URL, next, log.NewLogger())
+
+	require.NoError(t, client.PutInvocationDetails(context.Background(), "inv-1", struct{}{}))
+	require.NoError(t, client.PutInvocationDetails(context.Background(), "inv-1", struct{}{}))
+
+	reqs := requests()
+	require.Len(t, reqs, 2)
+	assert.Equal(t, "Bearer first", reqs[0].headers.Get("Authorization"))
+	assert.Equal(t, "Bearer second", reqs[1].headers.Get("Authorization"))
+}
+
+func TestClient_PutInvocationDetails_UnencodableReportSendsNothing(t *testing.T) {
+	srv, requests := newDetailsServer(t, respondWith(http.StatusOK, ""))
+	client := newDetailsClient(t, srv.URL, nil, log.NewLogger())
+
+	require.Error(t, client.PutInvocationDetails(context.Background(), "inv-1", make(chan int)))
+	assert.Empty(t, requests())
+}
+
+func TestClient_PutInvocationDetails_Non2xxIsErrorWithoutRetry(t *testing.T) {
+	srv, requests := newDetailsServer(t, respondWith(http.StatusNotFound, "no such route"))
+	client := newDetailsClient(t, srv.URL, nil, log.NewLogger())
+
+	err := client.PutInvocationDetails(context.Background(), "inv-1", struct{}{})
+
+	require.EqualError(t, err, "HTTP 404: no such route")
+	assert.Len(t, requests(), 1)
+}
+
+func TestClient_PutInvocationDetails_HonorsCanceledContext(t *testing.T) {
+	srv, requests := newDetailsServer(t, respondWith(http.StatusOK, ""))
+	client := newDetailsClient(t, srv.URL, nil, log.NewLogger())
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	err := client.PutInvocationDetails(ctx, "inv-1", struct{}{})
+
+	require.ErrorIs(t, err, context.Canceled)
+	assert.Empty(t, requests())
 }
 
 func TestClient_PutInvocationDetails_RetryReplaysTheSameBytes(t *testing.T) {
-	client, attempts := newRetryingDetailsClient(t, func(n int, w http.ResponseWriter) {
+	srv, requests := newDetailsServer(t, func(n int, w http.ResponseWriter, _ *http.Request) {
 		if n == 1 {
 			w.WriteHeader(http.StatusServiceUnavailable)
 
@@ -61,10 +163,11 @@ func TestClient_PutInvocationDetails_RetryReplaysTheSameBytes(t *testing.T) {
 		}
 		w.WriteHeader(http.StatusOK)
 	})
+	client := newDetailsClient(t, srv.URL, func() string { return "tok" }, log.NewLogger())
 
 	require.NoError(t, client.PutInvocationDetails(context.Background(), "inv-1", map[string]string{"k": "v"}))
 
-	got := attempts()
+	got := requests()
 	require.Len(t, got, 2)
 	assert.Equal(t, got[0].body, got[1].body)
 	for _, h := range []string{"Authorization", "Content-Type", "Content-Encoding", "Version"} {
@@ -73,22 +176,21 @@ func TestClient_PutInvocationDetails_RetryReplaysTheSameBytes(t *testing.T) {
 }
 
 func TestClient_PutInvocationDetails_GivesUpAfterFourAttempts(t *testing.T) {
-	client, attempts := newRetryingDetailsClient(t, func(_ int, w http.ResponseWriter) {
-		w.WriteHeader(http.StatusInternalServerError)
-		_, _ = w.Write([]byte("boom"))
-	})
+	srv, requests := newDetailsServer(t, respondWith(http.StatusInternalServerError, "boom"))
+	client := newDetailsClient(t, srv.URL, nil, log.NewLogger())
 
 	err := client.PutInvocationDetails(context.Background(), "inv-1", struct{}{})
 
 	require.EqualError(t, err, "HTTP 500: boom")
-	assert.Len(t, attempts(), 4)
+	assert.Len(t, requests(), 4)
 }
 
 func TestClient_PutInvocationDetails_DeadlineCutsTheBackoff(t *testing.T) {
-	client, attempts := newRetryingDetailsClient(t, func(_ int, w http.ResponseWriter) {
+	srv, requests := newDetailsServer(t, func(_ int, w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Retry-After", "3600")
 		w.WriteHeader(http.StatusServiceUnavailable)
 	})
+	client := newDetailsClient(t, srv.URL, nil, log.NewLogger())
 
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
@@ -98,5 +200,5 @@ func TestClient_PutInvocationDetails_DeadlineCutsTheBackoff(t *testing.T) {
 
 	require.ErrorIs(t, err, context.DeadlineExceeded)
 	assert.Less(t, time.Since(start), 5*time.Second)
-	assert.Len(t, attempts(), 1)
+	assert.Len(t, requests(), 1)
 }
