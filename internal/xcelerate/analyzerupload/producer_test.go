@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
@@ -337,7 +339,114 @@ func TestProducer_PanicReleasesTheSlot(t *testing.T) {
 	assert.Equal(t, []string{"inv-ok"}, putIDs(putter))
 }
 
+func TestProducer_UsesTheJobsLogPathAsIs(t *testing.T) {
+	run := &fakeRun{}
+	p, _ := newTestProducer(t, okPutter(), Budgets{}, run.run)
+	dd := t.TempDir()
+	writeLogs(t, dd, "newer.xcactivitylog")
+
+	spawnAndWait(t, p, Job{InvocationID: "inv-1", LogPath: "/elsewhere/own.xcactivitylog", NotBefore: time.Now().Add(time.Hour), Roots: prefixmap.Roots{DerivedDataPath: dd}})
+
+	calls := run.recorded()
+	require.Len(t, calls, 1)
+	assert.Equal(t, "/elsewhere/own.xcactivitylog", calls[0].logPath)
+}
+
+func TestProducer_PicksTheNewestLogUnderDerivedData(t *testing.T) {
+	run := &fakeRun{}
+	p, _ := newTestProducer(t, okPutter(), Budgets{}, run.run)
+	dd := t.TempDir()
+	logs := writeLogs(t, dd, "b-older.xcactivitylog", "a-newest.xcactivitylog")
+
+	spawnAndWait(t, p, Job{InvocationID: "inv-1", Roots: prefixmap.Roots{DerivedDataPath: dd}})
+
+	calls := run.recorded()
+	require.Len(t, calls, 1)
+	assert.Equal(t, logs[1], calls[0].logPath)
+	assert.Equal(t, dd, calls[0].opts.Roots.DerivedDataPath)
+}
+
+func TestProducer_SkipsWithoutALog(t *testing.T) {
+	emptyLogs := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(emptyLogs, "Logs", "Build"), 0o755))
+
+	for name, tc := range map[string]struct {
+		dd   string
+		want string
+	}{
+		"no log path or DerivedData": {want: "no build log or DerivedData"},
+		"no Logs/Build":              {dd: t.TempDir(), want: "find the newest build log"},
+		"no log in Logs/Build":       {dd: emptyLogs, want: "no build log under"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			run := &fakeRun{}
+			putter := okPutter()
+			p, logger := newTestProducer(t, putter, Budgets{}, run.run)
+
+			spawnAndWait(t, p, Job{InvocationID: "inv-1", Roots: prefixmap.Roots{DerivedDataPath: tc.dd}})
+
+			assert.Empty(t, run.recorded())
+			assert.Empty(t, putter.PutInvocationDetailsCalls())
+			assert.True(t, logger.debugHas("skipped id=inv-1: "+tc.want))
+		})
+	}
+}
+
+func TestProducer_NotBeforeSkipsAPreviousBuildsLog(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		coarse   bool
+		offset   time.Duration
+		wantRuns int
+	}{
+		{name: "newest log predates the build", offset: time.Second},
+		{name: "newest log sealed just before the build", offset: 300 * time.Millisecond},
+		{name: "newest log written during the build", offset: -time.Second, wantRuns: 1},
+		{name: "whole-second mtime predates the build", coarse: true, offset: time.Second},
+		{name: "whole-second mtime of a log sealed in the build's second", coarse: true, offset: 700 * time.Millisecond, wantRuns: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			run := &fakeRun{}
+			p, logger := newTestProducer(t, okPutter(), Budgets{}, run.run)
+			dd := t.TempDir()
+			logs := writeLogs(t, dd, "previous.xcactivitylog")
+			stamp := time.Now().Add(-time.Hour).Truncate(time.Second)
+			if !tc.coarse {
+				stamp = stamp.Add(500 * time.Millisecond)
+			}
+			require.NoError(t, os.Chtimes(logs[0], stamp, stamp))
+
+			spawnAndWait(t, p, Job{InvocationID: "inv-1", NotBefore: stamp.Add(tc.offset), Roots: prefixmap.Roots{DerivedDataPath: dd}})
+
+			assert.Len(t, run.recorded(), tc.wantRuns)
+			if tc.wantRuns == 0 {
+				assert.True(t, logger.debugHas("the newest build log predates the build"))
+			}
+		})
+	}
+}
+
 // Private — test helpers
+
+// writeLogs creates <dd>/Logs/Build/<name> for each name, a minute apart, oldest first.
+func writeLogs(t *testing.T, dd string, names ...string) []string {
+	t.Helper()
+
+	dir := filepath.Join(dd, "Logs", "Build")
+	require.NoError(t, os.MkdirAll(dir, 0o755))
+
+	base := time.Now().Add(-time.Hour)
+	out := make([]string, 0, len(names))
+	for i, name := range names {
+		path := filepath.Join(dir, name)
+		require.NoError(t, os.WriteFile(path, []byte("x"), 0o600))
+		mtime := base.Add(time.Duration(i) * time.Minute)
+		require.NoError(t, os.Chtimes(path, mtime, mtime))
+		out = append(out, path)
+	}
+
+	return out
+}
 
 type recordedRun struct {
 	logPath string

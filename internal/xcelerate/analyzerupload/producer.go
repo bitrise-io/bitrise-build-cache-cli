@@ -4,6 +4,7 @@ package analyzerupload
 import (
 	"context"
 	"maps"
+	"os"
 	"runtime/debug"
 	"strings"
 	"sync"
@@ -12,6 +13,7 @@ import (
 	"github.com/bitrise-io/go-utils/v2/log"
 
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/buildanalyzer"
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/buildanalyzer/activitylog"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/prefixmap"
 )
 
@@ -32,7 +34,10 @@ type Budgets struct {
 type Job struct {
 	// InvocationID is the invocation the host saved; empty skips the job.
 	InvocationID string
-	LogPath      string
+	// LogPath is the build's xcactivitylog; empty picks the newest under Roots.DerivedDataPath.
+	LogPath string
+	// NotBefore, when LogPath is empty, skips a newest log that predates it: a previous build's.
+	NotBefore time.Time
 	// Roots go to Run as they are; Roots.Home is also the home redaction scrubs.
 	Roots   prefixmap.Roots
 	Scheme  string
@@ -219,12 +224,42 @@ func (p *Producer) recoverPanic(invocationID string) {
 	p.logger.Debugf("Invocation details panic id=%s: %v\n%s", invocationID, r, debug.Stack())
 }
 
+// resolveLog returns the log to analyze, or why the job is skipped.
 func resolveLog(job Job) (string, string) {
-	if job.LogPath == "" {
-		return "", "no build log"
+	dd := job.Roots.DerivedDataPath
+	switch {
+	case job.LogPath != "":
+		return job.LogPath, ""
+	case dd == "":
+		return "", "no build log or DerivedData"
 	}
 
-	return job.LogPath, ""
+	newest, err := activitylog.MostRecent(dd)
+	switch {
+	case err != nil:
+		return "", "find the newest build log: " + err.Error()
+	case newest == "":
+		return "", "no build log under " + dd
+	}
+
+	info, err := os.Stat(newest)
+	switch {
+	case err != nil:
+		return "", "stat the newest build log: " + err.Error()
+	case predates(info.ModTime(), job.NotBefore):
+		return "", "the newest build log predates the build: " + newest
+	}
+
+	return newest, ""
+}
+
+// predates compares a whole-second mtime, as HFS+ stamps, against notBefore's second, and any other mtime exactly.
+func predates(mtime, notBefore time.Time) bool {
+	if mtime.Nanosecond() == 0 {
+		notBefore = notBefore.Truncate(time.Second)
+	}
+
+	return mtime.Before(notBefore)
 }
 
 // describe keeps Go's deadline text out of the logs, where e2e gates read it as a proxy timeout.
