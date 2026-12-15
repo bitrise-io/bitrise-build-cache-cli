@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -20,18 +21,21 @@ import (
 )
 
 func TestClient_RedirectIsReportedNotFollowed(t *testing.T) {
-	sends := map[string]func(*analytics.Client) error{
-		"PutInvocation": func(c *analytics.Client) error {
+	sends := map[string]struct {
+		pathPrefix string
+		send       func(*analytics.Client) error
+	}{
+		"PutInvocation": {"/invocations/x", func(c *analytics.Client) error {
 			inv := analytics.NewInvocation(analytics.InvocationRunStats{InvocationID: "x"}, auth.Credential{}, common.CacheConfigMetadata{})
 
 			return c.PutInvocation(*inv)
-		},
-		"PutCacheOperation": func(c *analytics.Client) error {
+		}},
+		"PutCacheOperation": {"/operations/", func(c *analytics.Client) error {
 			return c.PutCacheOperation(analytics.NewCacheOperation(time.Now(), "download", &common.CacheConfigMetadata{}))
-		},
+		}},
 	}
 
-	for name, send := range sends {
+	for name, tc := range sends {
 		for _, status := range []int{http.StatusOK, http.StatusFound, http.StatusTemporaryRedirect} {
 			t.Run(name+"/"+http.StatusText(status), func(t *testing.T) {
 				var (
@@ -55,17 +59,17 @@ func TestClient_RedirectIsReportedNotFollowed(t *testing.T) {
 				c, err := analytics.NewClient(srv.URL, func() string { return "token" }, log.NewLogger())
 				require.NoError(t, err)
 
-				err = send(c)
+				err = tc.send(c)
 
 				if status == http.StatusOK {
 					require.NoError(t, err)
 				} else {
-					require.ErrorContains(t, err, "HTTP "+strconv.Itoa(status))
+					require.ErrorContains(t, err, "HTTP "+strconv.Itoa(status)+" (Location: /login)")
 				}
 				mu.Lock()
 				defer mu.Unlock()
 				require.Len(t, requests, 1, "the redirect target must not be requested: %v", requests)
-				assert.Contains(t, requests[0], http.MethodPut+" /")
+				assert.True(t, strings.HasPrefix(requests[0], http.MethodPut+" "+tc.pathPrefix), requests[0])
 			})
 		}
 	}
