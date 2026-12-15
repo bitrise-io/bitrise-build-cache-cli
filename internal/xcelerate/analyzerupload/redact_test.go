@@ -1,0 +1,222 @@
+//go:build unit
+
+package analyzerupload
+
+import (
+	"encoding/json"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/buildanalyzer"
+)
+
+func argsReport(args ...string) buildanalyzer.Report {
+	return buildanalyzer.Report{Tasks: []buildanalyzer.Task{{Args: args}}}
+}
+
+func TestRedactor_MasksSecretKeyedValues(t *testing.T) {
+	rep := argsReport(
+		"/usr/bin/tool",
+		"API_TOKEN=abc",
+		"-Dmy_password=hunter 2",
+		"--oauth-client=xyz",
+		"--api-key=k1",
+		"--private-key=k2",
+		"SWIFT_VERSION=5",
+		"BITRISE_SECRET_ENV_KEY_LIST=A,B",
+		"EMPTY_SECRET=",
+		"/Users/me/My-Token/out.o",
+		"ENV=prod API_TOKEN=x ./run",
+	)
+
+	got := Redactor{}.Redact(rep)
+
+	assert.Equal(t, []string{
+		"/usr/bin/tool",
+		"API_TOKEN=[REDACTED]",
+		"-Dmy_password=[REDACTED]",
+		"--oauth-client=[REDACTED]",
+		"--api-key=[REDACTED]",
+		"--private-key=[REDACTED]",
+		"SWIFT_VERSION=5",
+		"BITRISE_SECRET_ENV_KEY_LIST=A,B",
+		"EMPTY_SECRET=",
+		"/Users/me/My-Token/out.o",
+		"ENV=prod API_TOKEN=[REDACTED] ./run",
+	}, got.Tasks[0].Args)
+}
+
+func TestRedactor_MasksDeclaredSecretValues(t *testing.T) {
+	envs := map[string]string{
+		EnvSecretKeyList: "MAPS_SDK_KEY, GH_PAT,KEYCHAIN_PASS,MATCH_PASSWORD,REPO_URL,SHORT,MISSING,EMPTY",
+		"MAPS_SDK_KEY":   "AIzaFAKE123",
+		"KEYCHAIN_PASS":  "password",
+		"MATCH_PASSWORD": "correct horse battery staple",
+		"REPO_URL":       "https://x-access-token:ghs_abc123@github.com/org/private.git",
+		"GH_PAT":         "ghp_fake456\n",
+		"SHORT":          "abc",
+		"EMPTY":          "",
+		"APP_NAME":       "MyApp",
+	}
+	rep := argsReport(
+		`-DMAPS_SDK_KEY=@"AIzaFAKE123"`,
+		"--auth-token",
+		"ghp_fake456",
+		"MATCH_KEYCHAIN_PASSPHRASE=hunter22",
+		"FASTLANE_SESSION=s1",
+		"-DAPP_NAME=MyApp",
+		"-Iabc/include",
+		"-Dmy_password=hunter 2",
+		"-DFOO=1 MATCH_PASSWORD=correct horse battery staple",
+		"https://x-access-token:ghs_abc123@github.com/org/private.git",
+	)
+
+	got := NewRedactor(envs).Redact(rep)
+
+	assert.Equal(t, []string{
+		`-DMAPS_SDK_KEY=@"[REDACTED]"`,
+		"--auth-token",
+		"[REDACTED]",
+		"MATCH_KEYCHAIN_PASSPHRASE=[REDACTED]",
+		"FASTLANE_SESSION=[REDACTED]",
+		"-DAPP_NAME=MyApp",
+		"-Iabc/include",
+		"-Dmy_[REDACTED]=[REDACTED]",
+		"-DFOO=1 MATCH_PASSWORD=[REDACTED]",
+		"[REDACTED]",
+	}, got.Tasks[0].Args)
+}
+
+func TestNewRedactor_ParsesTheDeclaredList(t *testing.T) {
+	for name, tc := range map[string]struct {
+		envs map[string]string
+		want []string
+	}{
+		"no list":                {map[string]string{"A": "aaaa"}, nil},
+		"empty list":             {map[string]string{EnvSecretKeyList: "", "A": "aaaa"}, nil},
+		"spaces around names":    {map[string]string{EnvSecretKeyList: " A , B ", "A": "aaaa", "B": "bbbbb"}, []string{"bbbbb", "aaaa"}},
+		"missing and empty envs": {map[string]string{EnvSecretKeyList: "A,MISSING,EMPTY", "A": "aaaa", "EMPTY": ""}, []string{"aaaa"}},
+		"too short":              {map[string]string{EnvSecretKeyList: "A,B", "A": "abc", "B": "abcd"}, []string{"abcd"}},
+		"trailing newline":       {map[string]string{EnvSecretKeyList: "A", "A": "abcd\n"}, []string{"abcd"}},
+		"duplicate values":       {map[string]string{EnvSecretKeyList: "A,B,A", "A": "same", "B": "same"}, []string{"same"}},
+		"longest first":          {map[string]string{EnvSecretKeyList: "A,B,C", "A": "s3cr3t", "B": "s3cr3t-suffix", "C": "zzzzzz"}, []string{"s3cr3t-suffix", "s3cr3t", "zzzzzz"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			assert.Equal(t, tc.want, NewRedactor(tc.envs).secretValues)
+		})
+	}
+}
+
+func TestRedactor_HoldsWhicheverRuleRunsFirst(t *testing.T) {
+	const passphrase = "correct horse battery staple"
+	const repoURL = "https://x-access-token:ghs_abc123@github.com/org/private.git"
+
+	for name, tc := range map[string]struct {
+		declared string
+		isArg    bool
+		in, want string
+	}{
+		// A key rule masks only part of these, so values must be masked first.
+		"passphrase after a key in the command": {passphrase, false, "build MATCH_PASSWORD=" + passphrase, "build MATCH_PASSWORD=[REDACTED]"},
+		"passphrase in a later argv pair":       {passphrase, true, "-DFOO=1 MATCH_PASSWORD=" + passphrase, "-DFOO=1 MATCH_PASSWORD=[REDACTED]"},
+		"declared URL in the command":           {repoURL, false, "build -clonedSourcePackagesDirPath " + repoURL, "build -clonedSourcePackagesDirPath [REDACTED]"},
+		"declared URL as an argument":           {repoURL, true, repoURL, "[REDACTED]"},
+		// A masked value in a key must keep the key sensitive, so key rules must still see the value.
+		"declared value in an argument's key": {"password", true, "-Dmy_password=hunter 2", "-Dmy_[REDACTED]=[REDACTED]"},
+		"declared value in the command's key": {"password", false, "build -Dmy_password=hunter2", "build -Dmy_[REDACTED]=[REDACTED]"},
+		// NUL in the input only ever masks more.
+		"NUL in the command": {"", false, "build FOO\x00=bar API_TOKEN=a\x00b", "build FOO[REDACTED]=[REDACTED] API_TOKEN=[REDACTED]"},
+		"NUL in an argument": {"", true, "-DX\x00=1", "-DX[REDACTED]=[REDACTED]"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := NewRedactor(map[string]string{EnvSecretKeyList: "S", "S": tc.declared})
+			if tc.isArg {
+				assert.Equal(t, []string{tc.want}, r.Redact(argsReport(tc.in)).Tasks[0].Args)
+
+				return
+			}
+
+			assert.Equal(t, tc.want, r.Redact(buildanalyzer.Report{Build: buildanalyzer.BuildMeta{Command: tc.in}}).Build.Command)
+		})
+	}
+}
+
+func TestRedactor_MasksTheLongerOfOverlappingSecrets(t *testing.T) {
+	envs := map[string]string{
+		EnvSecretKeyList: "PART,WHOLE",
+		"PART":           "s3cr3t",
+		"WHOLE":          "s3cr3t-suffix",
+	}
+
+	assert.Equal(t, []string{"x=[REDACTED]"}, NewRedactor(envs).Redact(argsReport("x=s3cr3t-suffix")).Tasks[0].Args)
+}
+
+func TestRedactor_MasksURLUserinfo(t *testing.T) {
+	rep := argsReport(
+		"https://x-access-token:ghp_xxx@github.com/org/repo.git",
+		"SENTRY_DSN=https://key@o0.ingest.sentry.io/1",
+		"https://user:p@ss@host/x",
+		"https://github.com/org/repo.git",
+		"git@github.com:org/repo.git",
+		"https://x-access-token:ghp_x@github.com/o/r.git?ref=main",
+		"https://x-access-token:QUJDREVG=@github.com/o/r",
+		"jdbc:sqlserver://h;password=p@ss",
+		"https://u:pa;ss@host/x",
+		"smb://DOMAIN;user:pw@host/share",
+	)
+
+	got := Redactor{}.Redact(rep)
+
+	assert.Equal(t, []string{
+		"https://[REDACTED]@github.com/org/repo.git",
+		"SENTRY_DSN=https://[REDACTED]@o0.ingest.sentry.io/1",
+		"https://[REDACTED]@host/x",
+		"https://github.com/org/repo.git",
+		"git@github.com:org/repo.git",
+		"https://[REDACTED]@github.com/o/r.git?ref=main",
+		"https://[REDACTED]@github.com/o/r",
+		"jdbc:sqlserver://h;password=[REDACTED]",
+		"https://[REDACTED]@host/x",
+		"smb://[REDACTED]@host/share",
+	}, got.Tasks[0].Args)
+}
+
+func TestRedactor_RedactsTheBuildText(t *testing.T) {
+	r := NewRedactor(map[string]string{EnvSecretKeyList: "S", "S": "s3cr3tvalue"})
+	rep := buildanalyzer.Report{Build: buildanalyzer.BuildMeta{
+		Title:   "Building project s3cr3tvalue with scheme App",
+		Scheme:  "App-s3cr3tvalue",
+		Command: "build API_TOKEN=abc -scmProvider https://oauth2:glpat-1@gitlab.com/org/repo.git CONFIG=Debug",
+	}}
+
+	got := r.Redact(rep).Build
+
+	assert.Equal(t, "Building project [REDACTED] with scheme App", got.Title)
+	assert.Equal(t, "App-[REDACTED]", got.Scheme)
+	assert.Equal(t, "build API_TOKEN=[REDACTED] -scmProvider https://[REDACTED]@gitlab.com/org/repo.git CONFIG=Debug", got.Command)
+}
+
+func TestRedactor_LeavesTheInputIntact(t *testing.T) {
+	const raw = `{"build":{"title":"API_TOKEN=abc","scheme":"API_TOKEN=abc","command":"API_TOKEN=abc","duration":0},` +
+		`"tasks":[{"key":"k","args":["API_TOKEN=abc","x"],"inputs":["/i"]},{"key":"k2"}]}`
+	var rep, pristine buildanalyzer.Report
+	require.NoError(t, json.Unmarshal([]byte(raw), &rep))
+	require.NoError(t, json.Unmarshal([]byte(raw), &pristine))
+
+	got := Redactor{}.Redact(rep)
+	got.Tasks[0].Args[1] = "changed"
+	got.Tasks[1].Key = "changed"
+
+	assert.Equal(t, pristine, rep)
+	assert.Equal(t, "API_TOKEN=[REDACTED]", got.Tasks[0].Args[0])
+	assert.Equal(t, "API_TOKEN=[REDACTED]", got.Build.Command)
+}
+
+func TestRedactor_KeepsAbsentFieldsAbsent(t *testing.T) {
+	assert.Nil(t, Redactor{}.Redact(buildanalyzer.Report{}).Tasks)
+	assert.Equal(t, []buildanalyzer.Task{}, Redactor{}.Redact(buildanalyzer.Report{Tasks: []buildanalyzer.Task{}}).Tasks)
+	assert.Nil(t, Redactor{}.Redact(buildanalyzer.Report{Tasks: []buildanalyzer.Task{{}}}).Tasks[0].Args)
+	assert.Equal(t, []string{}, Redactor{}.Redact(argsReport([]string{}...)).Tasks[0].Args)
+}
