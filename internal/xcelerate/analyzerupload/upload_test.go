@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -128,6 +129,101 @@ func TestProducer_UploadsThroughTheAnalyticsClient(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestProducer_StopByInThePastStopsBeforeItReturns(t *testing.T) {
+	run := &fakeRun{}
+	putter := okPutter()
+	p, logger := newTestProducer(t, putter, Budgets{}, run.run)
+
+	p.StopBy(time.Now().Add(-time.Second))
+	require.Error(t, p.stopCtx.Err())
+
+	spawnAndWait(t, p, Job{InvocationID: "inv-1", LogPath: "b.xcactivitylog"})
+
+	assert.Empty(t, run.recorded())
+	assert.Empty(t, putter.PutInvocationDetailsCalls())
+	assert.Equal(t, []string{"Invocation details upload skipped id=inv-1: past the exit deadline"}, logger.lines("INFO"))
+}
+
+func TestProducer_StopByCutsOffAnInFlightUpload(t *testing.T) {
+	started := make(chan struct{})
+	putter := &detailsPutterMock{PutInvocationDetailsFunc: func(ctx context.Context, _ string, _ any) error {
+		close(started)
+		<-ctx.Done()
+
+		return fmt.Errorf("failed to perform HTTP request: %w", ctx.Err())
+	}}
+	p, logger := newTestProducer(t, putter, Budgets{}, reportRun(testReport()))
+
+	p.Spawn(Job{InvocationID: "inv-1", LogPath: "b.xcactivitylog"})
+	<-started
+	p.StopBy(time.Now().Add(20 * time.Millisecond))
+
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	require.True(t, p.Wait(ctx), "the upload outlived StopBy's deadline")
+	assert.Equal(t, []string{"Invocation details upload cut off at the exit deadline id=inv-1: failed to perform HTTP request: context canceled"}, logger.lines("WARN"))
+}
+
+func TestProducer_StopByEarliestDeadlineWins(t *testing.T) {
+	for name, offsets := range map[string][]time.Duration{
+		"earlier after later": {time.Hour, 50 * time.Millisecond},
+		"later after earlier": {50 * time.Millisecond, time.Hour},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p, _ := newTestProducer(t, okPutter(), Budgets{}, reportRun(testReport()))
+
+			for _, offset := range offsets {
+				p.StopBy(time.Now().Add(offset))
+			}
+
+			assert.Eventually(t, p.stopped, time.Second, time.Millisecond)
+		})
+	}
+}
+
+func TestProducer_StopByEndsASlotWait(t *testing.T) {
+	gate, release := newGate(t)
+	started := make(chan string, 3)
+	putter := okPutter()
+	p, logger := newTestProducer(t, putter, Budgets{}, gatedRun(gate, started))
+	p.Spawn(Job{InvocationID: "inv-1", LogPath: "b.xcactivitylog"})
+	p.Spawn(Job{InvocationID: "inv-2", LogPath: "b.xcactivitylog"})
+	<-started
+	<-started
+	p.Spawn(Job{InvocationID: "inv-3", LogPath: "b.xcactivitylog"})
+
+	p.StopBy(time.Now().Add(20 * time.Millisecond))
+	assert.Eventually(t, func() bool {
+		return slices.Contains(logger.lines("INFO"), "Invocation details upload skipped id=inv-3: past the exit deadline")
+	}, time.Second, time.Millisecond)
+
+	release()
+	require.True(t, p.Wait(context.Background()))
+	assert.Empty(t, started, "the waiting job never ran")
+	assert.Empty(t, putter.PutInvocationDetailsCalls())
+}
+
+func TestProducer_StopByEndsARunningAnalysis(t *testing.T) {
+	started := make(chan struct{})
+	putter := okPutter()
+	p, logger := newTestProducer(t, putter, Budgets{}, func(ctx context.Context, _ string, _ buildanalyzer.RunOptions) (buildanalyzer.Report, []error, error) {
+		close(started)
+		<-ctx.Done()
+
+		return buildanalyzer.Report{}, nil, fmt.Errorf("buildanalyzer.Run: %w", ctx.Err())
+	})
+
+	p.Spawn(Job{InvocationID: "inv-1", LogPath: "b.xcactivitylog"})
+	<-started
+	p.StopBy(time.Now().Add(20 * time.Millisecond))
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	require.True(t, p.Wait(ctx), "the analysis outlived StopBy's deadline")
+	assert.Empty(t, putter.PutInvocationDetailsCalls())
+	assert.Equal(t, []string{"Invocation details upload skipped id=inv-1: past the exit deadline"}, logger.lines("INFO"))
 }
 
 func TestDescribe_HidesDeadlineText(t *testing.T) {

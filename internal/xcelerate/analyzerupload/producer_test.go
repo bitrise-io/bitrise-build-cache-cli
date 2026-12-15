@@ -159,6 +159,7 @@ func TestProducer_NilIsNoOp(t *testing.T) {
 	before := runtime.NumGoroutine()
 
 	p.Spawn(Job{InvocationID: "inv-1", LogPath: "b.xcactivitylog"})
+	p.StopBy(time.Now())
 	assert.True(t, p.Wait(context.Background()))
 	assert.Equal(t, before, runtime.NumGoroutine())
 }

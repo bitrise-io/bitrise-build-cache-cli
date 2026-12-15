@@ -2,6 +2,7 @@ package analyzerupload
 
 import (
 	"context"
+	"time"
 
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/buildanalyzer"
 )
@@ -12,17 +13,64 @@ type detailsPutter interface {
 	PutInvocationDetails(ctx context.Context, invocationID string, report any) error
 }
 
-func (p *Producer) upload(invocationID string, rep buildanalyzer.Report, r redactor) {
-	redacted := r.Redact(rep)
+// StopBy cuts off every analysis, slot wait and upload still running at deadline and skips the jobs that would start later.
+// A deadline already past stops before StopBy returns; the earliest deadline set wins, and a stop cannot be undone.
+func (p *Producer) StopBy(deadline time.Time) {
+	if p == nil {
+		return
+	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), p.budgets.Upload)
-	defer cancel()
+	p.mu.Lock()
+	defer p.mu.Unlock()
 
-	if err := p.client.PutInvocationDetails(ctx, invocationID, redacted); err != nil {
-		p.logger.Warnf("Invocation details upload failed id=%s: %s", invocationID, describe(err))
+	if p.stopped() || (!p.stopAt.IsZero() && !deadline.Before(p.stopAt)) {
+		return
+	}
+
+	p.stopAt = deadline
+	if p.stopTimer != nil {
+		p.stopTimer.Stop()
+	}
+
+	wait := time.Until(deadline)
+	if wait <= 0 {
+		p.stopCancel()
 
 		return
 	}
 
-	p.logger.Infof("Invocation details uploaded id=%s", invocationID)
+	p.stopTimer = time.AfterFunc(wait, p.stopCancel)
+}
+
+// Private — upload
+
+func (p *Producer) upload(invocationID string, rep buildanalyzer.Report, r redactor) {
+	if p.stopped() {
+		p.logSkippedPastDeadline(invocationID)
+
+		return
+	}
+
+	redacted := r.Redact(rep)
+
+	ctx, cancel := context.WithTimeout(p.stopCtx, p.budgets.Upload)
+	defer cancel()
+
+	err := p.client.PutInvocationDetails(ctx, invocationID, redacted)
+	switch {
+	case err == nil:
+		p.logger.Infof("Invocation details uploaded id=%s", invocationID)
+	case p.stopped():
+		p.logger.Warnf("Invocation details upload cut off at the exit deadline id=%s: %s", invocationID, describe(err))
+	default:
+		p.logger.Warnf("Invocation details upload failed id=%s: %s", invocationID, describe(err))
+	}
+}
+
+func (p *Producer) stopped() bool {
+	return p.stopCtx.Err() != nil
+}
+
+func (p *Producer) logSkippedPastDeadline(invocationID string) {
+	p.logger.Infof("Invocation details upload skipped id=%s: past the exit deadline", invocationID)
 }

@@ -50,9 +50,15 @@ type Producer struct {
 	runFn   runFunc
 	slots   chan struct{}
 
-	mu     sync.Mutex
-	active int
-	idle   chan struct{}
+	// stopCtx ends at StopBy's deadline; every job's analysis, slot wait and upload derive from it.
+	stopCtx    context.Context //nolint:containedctx
+	stopCancel context.CancelFunc
+
+	mu        sync.Mutex
+	active    int
+	idle      chan struct{}
+	stopAt    time.Time
+	stopTimer *time.Timer
 }
 
 // NewProducer masks the values of the envs EnvSecretKeyList names in every upload; client and logger must not be nil.
@@ -64,13 +70,17 @@ func NewProducer(client detailsPutter, envs map[string]string, logger log.Logger
 		budgets.Upload = defaultUploadBudget
 	}
 
+	stopCtx, stopCancel := context.WithCancel(context.Background())
+
 	return &Producer{
-		client:  client,
-		envs:    maps.Clone(envs),
-		logger:  logger,
-		budgets: budgets,
-		runFn:   buildanalyzer.Run,
-		slots:   make(chan struct{}, maxConcurrentJobs),
+		client:     client,
+		envs:       maps.Clone(envs),
+		logger:     logger,
+		budgets:    budgets,
+		runFn:      buildanalyzer.Run,
+		slots:      make(chan struct{}, maxConcurrentJobs),
+		stopCtx:    stopCtx,
+		stopCancel: stopCancel,
 	}
 }
 
@@ -143,6 +153,12 @@ func (p *Producer) run(job Job, analysisDeadline time.Time) {
 		return
 	}
 
+	if p.stopped() {
+		p.logSkippedPastDeadline(id)
+
+		return
+	}
+
 	logPath, skip := resolveLog(job)
 	if skip != "" {
 		p.logger.Debugf("Invocation details skipped id=%s: %s", id, skip)
@@ -150,14 +166,18 @@ func (p *Producer) run(job Job, analysisDeadline time.Time) {
 		return
 	}
 
-	ctx, cancel := context.WithDeadline(context.Background(), analysisDeadline)
+	ctx, cancel := context.WithDeadline(p.stopCtx, analysisDeadline)
 	defer cancel()
 
 	select {
 	case p.slots <- struct{}{}:
 		defer func() { <-p.slots }()
 	case <-ctx.Done():
-		p.logger.Debugf("Invocation details dropped id=%s: no free analysis slot within %s", id, p.budgets.Analysis)
+		if p.stopped() {
+			p.logSkippedPastDeadline(id)
+		} else {
+			p.logger.Debugf("Invocation details dropped id=%s: no free analysis slot within %s", id, p.budgets.Analysis)
+		}
 
 		return
 	}
@@ -167,7 +187,12 @@ func (p *Producer) run(job Job, analysisDeadline time.Time) {
 	for _, w := range warnings {
 		p.logger.Debugf("Invocation details analysis warning id=%s: %s", id, describe(w))
 	}
-	if err != nil {
+	switch {
+	case err != nil && p.stopped():
+		p.logSkippedPastDeadline(id)
+
+		return
+	case err != nil:
 		p.logger.Debugf("Invocation details analysis failed id=%s: %s", id, describe(err))
 
 		return
