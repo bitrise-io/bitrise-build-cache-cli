@@ -37,7 +37,9 @@ func TestRedactor_MasksSecretKeyedValues(t *testing.T) {
 		"-DFOO=1,API_KEY=abc",
 		"-DFOO=1;MY_PASSWORD=p w",
 		"-DFOO=1,EMPTY_SECRET=,BAR=2",
-		"-Wl,-rpath,@loader_path/Frameworks",
+		"-DFOO=1,API_KEY=",
+		"-fsanitize=address,undefined",
+		"-Wl,-dead_strip,-map=/^dd/x.txt",
 	)
 
 	got := Redactor{}.Redact(rep)
@@ -62,7 +64,9 @@ func TestRedactor_MasksSecretKeyedValues(t *testing.T) {
 		"-DFOO=1,API_KEY=[REDACTED]",
 		"-DFOO=1;MY_PASSWORD=[REDACTED]",
 		"-DFOO=1,EMPTY_SECRET=,BAR=2",
-		"-Wl,-rpath,@loader_path/Frameworks",
+		"-DFOO=1,API_KEY=",
+		"-fsanitize=address,undefined",
+		"-Wl,-dead_strip,-map=/^dd/x.txt",
 	}, got.Tasks[0].Args)
 }
 
