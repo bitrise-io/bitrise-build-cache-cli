@@ -180,7 +180,10 @@ func (p *Producer) run(job Job, analysisDeadline time.Time) {
 	case p.slots <- struct{}{}:
 		defer func() { <-p.slots }()
 	case <-ctx.Done():
-		if p.stopped() {
+	}
+	// A slot freeing as the deadline passes can win the select.
+	if err := ctx.Err(); err != nil {
+		if p.cutOff(err) {
 			p.logSkippedPastDeadline(id)
 		} else {
 			p.logger.Debugf("Invocation details dropped id=%s: no free analysis slot within %s", id, p.budgets.Analysis)
@@ -195,7 +198,7 @@ func (p *Producer) run(job Job, analysisDeadline time.Time) {
 		p.logger.Debugf("Invocation details analysis warning id=%s: %s", id, describe(w))
 	}
 	switch {
-	case err != nil && p.stopped():
+	case p.cutOff(err):
 		p.logSkippedPastDeadline(id)
 
 		return

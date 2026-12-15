@@ -2,6 +2,7 @@ package analyzerupload
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/buildanalyzer"
@@ -60,7 +61,7 @@ func (p *Producer) upload(invocationID string, rep buildanalyzer.Report, r redac
 	switch {
 	case err == nil:
 		p.logger.Infof("Invocation details uploaded id=%s", invocationID)
-	case p.stopped():
+	case p.cutOff(err):
 		p.logger.Warnf("Invocation details upload cut off at the exit deadline id=%s: %s", invocationID, describe(err))
 	default:
 		p.logger.Warnf("Invocation details upload failed id=%s: %s", invocationID, describe(err))
@@ -69,6 +70,11 @@ func (p *Producer) upload(invocationID string, rep buildanalyzer.Report, r redac
 
 func (p *Producer) stopped() bool {
 	return p.stopCtx.Err() != nil
+}
+
+// cutOff reports whether err comes from StopBy rather than a budget or the backend.
+func (p *Producer) cutOff(err error) bool {
+	return errors.Is(err, context.Canceled) && p.stopped()
 }
 
 func (p *Producer) logSkippedPastDeadline(invocationID string) {

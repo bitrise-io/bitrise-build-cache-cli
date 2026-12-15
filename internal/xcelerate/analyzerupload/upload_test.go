@@ -226,6 +226,35 @@ func TestProducer_StopByEndsARunningAnalysis(t *testing.T) {
 	assert.Equal(t, []string{"Invocation details upload skipped id=inv-1: past the exit deadline"}, logger.lines("INFO"))
 }
 
+func TestProducer_ARejectionAtTheExitDeadlineIsAFailure(t *testing.T) {
+	var p *Producer
+	putter := &detailsPutterMock{PutInvocationDetailsFunc: func(context.Context, string, any) error {
+		p.StopBy(time.Now().Add(-time.Second))
+
+		return errors.New("HTTP 401: unauthorized")
+	}}
+	p, logger := newTestProducer(t, putter, Budgets{}, reportRun(testReport()))
+
+	spawnAndWait(t, p, Job{InvocationID: "inv-1", LogPath: "b.xcactivitylog"})
+
+	assert.Equal(t, []string{"Invocation details upload failed id=inv-1: HTTP 401: unauthorized"}, logger.lines("WARN"))
+}
+
+func TestProducer_AnAnalysisTimeoutIsNotCutOffByALaterStop(t *testing.T) {
+	var p *Producer
+	p, logger := newTestProducer(t, okPutter(), Budgets{Analysis: 20 * time.Millisecond}, func(ctx context.Context, _ string, _ buildanalyzer.RunOptions) (buildanalyzer.Report, []error, error) {
+		<-ctx.Done()
+		p.StopBy(time.Now().Add(-time.Second))
+
+		return buildanalyzer.Report{}, nil, fmt.Errorf("buildanalyzer.Run: %w", ctx.Err())
+	})
+
+	spawnAndWait(t, p, Job{InvocationID: "inv-1", LogPath: "b.xcactivitylog"})
+
+	assert.True(t, logger.debugHas("analysis failed id=inv-1: buildanalyzer.Run: timed out"))
+	assert.Empty(t, logger.lines("INFO"))
+}
+
 func TestDescribe_HidesDeadlineText(t *testing.T) {
 	assert.Equal(t, "buildanalyzer.Run: timed out", describe(fmt.Errorf("buildanalyzer.Run: %w", context.DeadlineExceeded)))
 }

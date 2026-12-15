@@ -248,6 +248,18 @@ func TestProducer_WaitingJobGivesUpAtItsAnalysisDeadline(t *testing.T) {
 	assert.NotContains(t, putIDs(putter), "inv-3")
 }
 
+func TestProducer_ASpentAnalysisBudgetDropsTheJobEvenWithAFreeSlot(t *testing.T) {
+	run := &fakeRun{}
+	p, logger := newTestProducer(t, okPutter(), Budgets{Analysis: time.Nanosecond}, run.run)
+
+	for i := range 20 {
+		spawnAndWait(t, p, Job{InvocationID: fmt.Sprintf("inv-%d", i), LogPath: "b.xcactivitylog"})
+	}
+
+	assert.Empty(t, run.recorded())
+	assert.True(t, logger.debugHas("dropped id=inv-0: no free analysis slot"))
+}
+
 func TestProducer_AnalysisDeadlineCountsFromSpawn(t *testing.T) {
 	for name, tc := range map[string]struct {
 		budgets  Budgets
