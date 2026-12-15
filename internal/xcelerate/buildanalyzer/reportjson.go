@@ -53,7 +53,7 @@ func (r Report) WriteJSON(w io.Writer) error {
 
 // Private — splice
 
-// splitAtTasks cuts around the nil tasks value; a quote in a JSON string is escaped, so only the key can match.
+// splitAtTasks cuts around the nil tasks value; a quote in a JSON string is escaped, so only a "tasks" key can match, and a nested one is rejected by the count.
 func splitAtTasks(encoded []byte) ([]byte, []byte, error) {
 	if n := bytes.Count(encoded, nullTasks); n != 1 {
 		return nil, nil, fmt.Errorf("encode report: %d %s in the encoded report, want 1", n, nullTasks)

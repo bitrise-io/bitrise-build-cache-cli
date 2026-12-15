@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"math"
 	"testing"
 	"time"
 
@@ -60,9 +61,10 @@ func TestReport_WriteJSON_MatchesMarshal(t *testing.T) {
 	}
 }
 
-type failingWriter struct{ after int }
+type failingWriter struct{ after, writes int }
 
 func (w *failingWriter) Write(p []byte) (int, error) {
+	w.writes++
 	if w.after == 0 {
 		return 0, errors.New("disk full")
 	}
@@ -74,7 +76,11 @@ func (w *failingWriter) Write(p []byte) (int, error) {
 func TestReport_WriteJSON_ReturnsTheWriterError(t *testing.T) {
 	rep := buildanalyzer.Report{Tasks: []buildanalyzer.Task{{Key: "a"}, {Key: "b"}}}
 
-	for after := range 5 {
+	counted := &failingWriter{after: math.MaxInt}
+	require.NoError(t, rep.WriteJSON(counted))
+	require.Equal(t, len(rep.Tasks)+4, counted.writes, "one Write per task, plus before, [, ] and after")
+
+	for after := range counted.writes {
 		require.ErrorContains(t, rep.WriteJSON(&failingWriter{after: after}), "disk full", "failing after %d writes", after)
 	}
 }

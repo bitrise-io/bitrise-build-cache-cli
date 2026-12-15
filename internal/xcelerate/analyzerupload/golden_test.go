@@ -77,7 +77,6 @@ func TestPutInvocationDetails_GoldenV1Body(t *testing.T) {
 	}
 }
 
-// The streamed body must be byte-identical to encoding the whole envelope at once.
 func TestPutInvocationDetails_StreamsWhatEncodingWould(t *testing.T) {
 	for name, tc := range goldenCases {
 		t.Run(name, func(t *testing.T) {
