@@ -25,6 +25,10 @@ type Client struct {
 func NewClient(baseURL string, tokenSupplier func() string, logger log.Logger) (*Client, error) {
 	httpClient := retryhttp.NewClient(logger)
 	httpClient.RetryMax = maxHTTPClientRetries
+	// A followed 3xx turns the PUT into a body-less GET whose 2xx would pass as stored.
+	httpClient.HTTPClient.CheckRedirect = func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}
 
 	if tokenSupplier == nil {
 		tokenSupplier = func() string { return "" }
