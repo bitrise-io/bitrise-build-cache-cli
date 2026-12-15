@@ -44,13 +44,14 @@ type redactor interface {
 
 var _ redactor = Redactor{}
 
-// Redactor masks secrets in the argv and free-text fields of a copy of a Report.
+// Redactor masks secrets in, and scrubs the home dir from, the argv and free-text fields of a copy of a Report.
 type Redactor struct {
 	secretValues []string
+	homes        []string
 }
 
-// NewRedactor masks, besides secret-keyed values and URL userinfo, the values of the envs EnvSecretKeyList names.
-func NewRedactor(envs map[string]string) Redactor {
+// NewRedactor also masks the values of the envs EnvSecretKeyList names, and scrubs home unless it is empty, relative or /.
+func NewRedactor(envs map[string]string, home string) Redactor {
 	var values []string
 	for name := range strings.SplitSeq(envs[EnvSecretKeyList], ",") {
 		if v := strings.TrimSpace(envs[strings.TrimSpace(name)]); len(v) >= minSecretValueLen {
@@ -61,7 +62,7 @@ func NewRedactor(envs map[string]string) Redactor {
 	// Longest first, so a secret containing another is masked whole.
 	slices.SortFunc(values, func(a, b string) int { return cmp.Or(cmp.Compare(len(b), len(a)), strings.Compare(a, b)) })
 
-	return Redactor{secretValues: slices.Compact(values)}
+	return Redactor{secretValues: slices.Compact(values), homes: homeForms(home)}
 }
 
 // Redact returns a redacted copy of rep, leaving rep intact; the copy shares unredacted slices with rep, so treat it as read-only.
@@ -94,7 +95,7 @@ func (r Redactor) redact(s string, rule func(string) string) string {
 		s = strings.ReplaceAll(s, secret, secretMark)
 	}
 
-	return strings.ReplaceAll(rule(s), secretMark, redactedValue)
+	return scrubHome(strings.ReplaceAll(rule(s), secretMark, redactedValue), r.homes)
 }
 
 // redactArg masks a secret-keyed argument's VALUE in full, spaces included, and redacts any other argument as text.

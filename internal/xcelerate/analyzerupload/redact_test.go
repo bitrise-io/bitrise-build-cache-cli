@@ -73,7 +73,7 @@ func TestRedactor_MasksDeclaredSecretValues(t *testing.T) {
 		"https://x-access-token:ghs_abc123@github.com/org/private.git",
 	)
 
-	got := NewRedactor(envs).Redact(rep)
+	got := NewRedactor(envs, "").Redact(rep)
 
 	assert.Equal(t, []string{
 		`-DMAPS_SDK_KEY=@"[REDACTED]"`,
@@ -104,7 +104,7 @@ func TestNewRedactor_ParsesTheDeclaredList(t *testing.T) {
 		"longest first":          {map[string]string{EnvSecretKeyList: "A,B,C", "A": "s3cr3t", "B": "s3cr3t-suffix", "C": "zzzzzz"}, []string{"s3cr3t-suffix", "s3cr3t", "zzzzzz"}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			assert.Equal(t, tc.want, NewRedactor(tc.envs).secretValues)
+			assert.Equal(t, tc.want, NewRedactor(tc.envs, "").secretValues)
 		})
 	}
 }
@@ -131,7 +131,7 @@ func TestRedactor_HoldsWhicheverRuleRunsFirst(t *testing.T) {
 		"NUL in an argument": {"", true, "-DX\x00=1", "-DX[REDACTED]=[REDACTED]"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			r := NewRedactor(map[string]string{EnvSecretKeyList: "S", "S": tc.declared})
+			r := NewRedactor(map[string]string{EnvSecretKeyList: "S", "S": tc.declared}, "")
 			if tc.isArg {
 				assert.Equal(t, []string{tc.want}, r.Redact(argsReport(tc.in)).Tasks[0].Args)
 
@@ -150,7 +150,7 @@ func TestRedactor_MasksTheLongerOfOverlappingSecrets(t *testing.T) {
 		"WHOLE":          "s3cr3t-suffix",
 	}
 
-	assert.Equal(t, []string{"x=[REDACTED]"}, NewRedactor(envs).Redact(argsReport("x=s3cr3t-suffix")).Tasks[0].Args)
+	assert.Equal(t, []string{"x=[REDACTED]"}, NewRedactor(envs, "").Redact(argsReport("x=s3cr3t-suffix")).Tasks[0].Args)
 }
 
 func TestRedactor_MasksURLUserinfo(t *testing.T) {
@@ -184,7 +184,7 @@ func TestRedactor_MasksURLUserinfo(t *testing.T) {
 }
 
 func TestRedactor_RedactsTheBuildText(t *testing.T) {
-	r := NewRedactor(map[string]string{EnvSecretKeyList: "S", "S": "s3cr3tvalue"})
+	r := NewRedactor(map[string]string{EnvSecretKeyList: "S", "S": "s3cr3tvalue"}, "")
 	rep := buildanalyzer.Report{Build: buildanalyzer.BuildMeta{
 		Title:   "Building project s3cr3tvalue with scheme App",
 		Scheme:  "App-s3cr3tvalue",
@@ -219,4 +219,42 @@ func TestRedactor_KeepsAbsentFieldsAbsent(t *testing.T) {
 	assert.Equal(t, []buildanalyzer.Task{}, Redactor{}.Redact(buildanalyzer.Report{Tasks: []buildanalyzer.Task{}}).Tasks)
 	assert.Nil(t, Redactor{}.Redact(buildanalyzer.Report{Tasks: []buildanalyzer.Task{{}}}).Tasks[0].Args)
 	assert.Equal(t, []string{}, Redactor{}.Redact(argsReport([]string{}...)).Tasks[0].Args)
+}
+
+func TestRedactor_ScrubsTheHomeDir(t *testing.T) {
+	for name, tc := range map[string]struct {
+		home, in, want string
+	}{
+		"file URL":                    {"/Users/u", "file:///Users/u/Nuke/x.swift", "file:///^home/Nuke/x.swift"},
+		"percent-encoded file URL":    {"/Users/John Doe", "file:///Users/John%20Doe/Nuke/x", "file:///^home/Nuke/x"},
+		"raw home with a space":       {"/Users/John Doe", "/Users/John Doe/Nuke/x", "/^home/Nuke/x"},
+		"bare path":                   {"/Users/u", "-I/Users/u/inc", "-I/^home/inc"},
+		"home itself":                 {"/Users/u", "/Users/u", "/^home"},
+		"quoted":                      {"/Users/u", "'/Users/u'", "'/^home'"},
+		"trailing slash in home":      {"/Users/u/", "/Users/u/x", "/^home/x"},
+		"every occurrence":            {"/Users/u", "/Users/u/a:/Users/u/b", "/^home/a:/^home/b"},
+		"longer user name untouched":  {"/Users/u", "/Users/u2/x /Users/u.bak", "/Users/u2/x /Users/u.bak"},
+		"empty home is a no-op":       {"", "/Users/u/x", "/Users/u/x"},
+		"root home is a no-op":        {"/", "/Users/u/x", "/Users/u/x"},
+		"relative home is a no-op":    {"Users/u", "/Users/u/x", "/Users/u/x"},
+		"after a redacted secret key": {"/Users/u", "API_TOKEN=/Users/u/t", "API_TOKEN=[REDACTED]"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			assert.Equal(t, []string{tc.want}, NewRedactor(nil, tc.home).Redact(argsReport(tc.in)).Tasks[0].Args)
+		})
+	}
+}
+
+func TestRedactor_ScrubsTheHomeDirFromTheBuildText(t *testing.T) {
+	rep := buildanalyzer.Report{Build: buildanalyzer.BuildMeta{
+		Title:   "Building /Users/John Doe/App",
+		Scheme:  "file:///Users/John%20Doe/App",
+		Command: "build -project /Users/John Doe/App.xcodeproj",
+	}}
+
+	got := NewRedactor(nil, "/Users/John Doe").Redact(rep).Build
+
+	assert.Equal(t, "Building /^home/App", got.Title)
+	assert.Equal(t, "file:///^home/App", got.Scheme)
+	assert.Equal(t, "build -project /^home/App.xcodeproj", got.Command)
 }
