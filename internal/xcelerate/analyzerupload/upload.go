@@ -15,7 +15,7 @@ type detailsPutter interface {
 }
 
 // StopBy cuts off every slot wait, analysis stage, body encode and upload still running at deadline and skips the jobs that would start later;
-// Run's final path normalization and a redaction already started finish first.
+// Run's log parse and final path normalization, and a redaction already started, finish first.
 // A deadline already past stops before StopBy returns; the earliest deadline set wins, and a stop cannot be undone.
 func (p *Producer) StopBy(deadline time.Time) {
 	if p == nil {
