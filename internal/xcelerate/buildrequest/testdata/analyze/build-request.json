@@ -1,0 +1,67 @@
+{
+  "buildCommand" : {
+    "command" : "build",
+    "skipDependencies" : false,
+    "style" : "buildOnly"
+  },
+  "configuredTargets" : [
+    {
+      "guid" : "3bebe025f6553e4f4763e06c2b1fbff0a44a791fbff50acbc3175a13e3689a81"
+    }
+  ],
+  "containerPath" : "/Users/dev/src/Nuke/Nuke.xcodeproj",
+  "continueBuildingAfterErrors" : false,
+  "dependencyScope" : "workspace",
+  "enableIndexBuildArena" : false,
+  "hideShellScriptEnvironment" : false,
+  "parameters" : {
+    "action" : "build",
+    "activeArchitecture" : "undefined_arch",
+    "activeRunDestination" : {
+      "disableOnlyActiveArch" : true,
+      "hostTargetedPlatform" : null,
+      "platform" : "macosx",
+      "sdk" : "macosx27.2",
+      "sdkVariant" : "macos",
+      "supportedArchitectures" : [
+        "arm64",
+        "arm64e",
+        "arm64e.x1",
+        "x86_64",
+        "x86_64h"
+      ],
+      "targetArchitecture" : "undefined_arch"
+    },
+    "arenaInfo" : {
+      "buildIntermediatesPath" : "/Users/dev/Library/Developer/Xcode/DerivedData/Nuke-fixture/Build/Intermediates.noindex",
+      "buildProductsPath" : "/Users/dev/Library/Developer/Xcode/DerivedData/Nuke-fixture/Build/Products",
+      "derivedDataPath" : "/Users/dev/Library/Developer/Xcode/DerivedData/Nuke-fixture",
+      "indexDataStoreFolderPath" : "/Users/dev/Library/Developer/Xcode/DerivedData/Nuke-fixture/Index.noindex/DataStore",
+      "indexEnableDataStore" : true,
+      "indexPCHPath" : "/Users/dev/Library/Developer/Xcode/DerivedData/Nuke-fixture/Index.noindex/PrecompiledHeaders",
+      "pchPath" : "/Users/dev/Library/Developer/Xcode/DerivedData/Nuke-fixture/Build/Intermediates.noindex/PrecompiledHeaders"
+    },
+    "configurationName" : "Debug",
+    "overrides" : {
+      "commandLine" : {
+        "table" : {
+          "CODE_SIGNING_ALLOWED" : "NO",
+          "COMPILATION_CACHE_ENABLE_CACHING" : "NO"
+        }
+      },
+      "synthesized" : {
+        "table" : {
+          "CLANG_STATIC_ANALYZER_MODE" : "$(CLANG_STATIC_ANALYZER_MODE_ON_ANALYZE_ACTION)",
+          "ENABLE_PREVIEWS" : "NO",
+          "RUN_CLANG_STATIC_ANALYZER" : "YES"
+        }
+      }
+    }
+  },
+  "schemeCommand" : "launch",
+  "showNonLoggedProgress" : true,
+  "useDryRun" : false,
+  "useImplicitDependencies" : true,
+  "useLegacyBuildLocations" : false,
+  "useParallelTargets" : true
+}
