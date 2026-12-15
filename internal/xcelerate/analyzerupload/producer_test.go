@@ -70,6 +70,22 @@ func TestProducer_UploadsARedactedCopy(t *testing.T) {
 	assert.Equal(t, []string{home + "/x", "file://" + home + "/y", "--sig=declared-secret"}, rep.Tasks[0].Args, "Run's own report is left as it is")
 }
 
+func TestProducer_ScrubsTheProcessHomeWhenTheJobNamesNone(t *testing.T) {
+	const home = "/Users/some one"
+	t.Setenv("HOME", home)
+	rep := buildanalyzer.Report{Build: buildanalyzer.BuildMeta{Scheme: home + "/App"}, Tasks: []buildanalyzer.Task{{Key: "t", Args: []string{"file:///Users/some%20one/y"}}}}
+	putter, sent := capturingPutter(nil)
+	p, _ := newTestProducer(t, putter, Budgets{}, reportRun(rep))
+
+	spawnAndWait(t, p, Job{InvocationID: "inv-1", LogPath: existingLog(t)})
+
+	require.Len(t, sent(), 1)
+	var got buildanalyzer.Report
+	require.NoError(t, json.Unmarshal([]byte(sent()[0]), &got))
+	assert.Equal(t, "/^home/App", got.Build.Scheme)
+	assert.Equal(t, []string{"file:///^home/y"}, got.Tasks[0].Args)
+}
+
 func TestProducer_UploadsAPartialReportAsIs(t *testing.T) {
 	putter, sent := capturingPutter(nil)
 	p, logger := newTestProducer(t, putter, Budgets{}, reportRun(buildanalyzer.Report{Partial: buildanalyzer.PartialNewerBuildData, Unjoined: []string{"build.db"}}))

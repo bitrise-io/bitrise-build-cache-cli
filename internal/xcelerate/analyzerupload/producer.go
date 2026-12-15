@@ -2,6 +2,7 @@
 package analyzerupload
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"maps"
@@ -39,7 +40,7 @@ type Job struct {
 	LogPath string
 	// NotBefore, when LogPath is empty, skips a newest log that predates it: a previous build's.
 	NotBefore time.Time
-	// Roots go to Run as they are; Roots.Home is also the home redaction scrubs.
+	// Roots go to Run as they are; Roots.Home, or the process's home when empty, is also the home redaction scrubs.
 	Roots   prefixmap.Roots
 	Scheme  string
 	Command string
@@ -51,6 +52,7 @@ type runFunc func(ctx context.Context, logPath string, opts buildanalyzer.RunOpt
 type Producer struct {
 	client  detailsPutter
 	envs    map[string]string
+	home    string
 	logger  log.Logger
 	budgets Budgets
 	runFn   runFunc
@@ -78,11 +80,14 @@ func NewProducer(client detailsPutter, envs map[string]string, logger log.Logger
 
 	logger.Debugf("Invocation details: masking %d declared secret values", NewRedactor(envs, "").SecretValueCount())
 
+	// Run falls back to the same home for a Job without Roots.Home.
+	home, _ := os.UserHomeDir()
 	stopCtx, stopCancel := context.WithCancel(context.Background())
 
 	return &Producer{
 		client:     client,
 		envs:       maps.Clone(envs),
+		home:       home,
 		logger:     logger,
 		budgets:    budgets,
 		runFn:      buildanalyzer.Run,
@@ -224,7 +229,7 @@ func (p *Producer) run(job Job, analysisDeadline time.Time) {
 		p.logger.Debugf("Invocation details analyzed id=%s in %s", id, elapsed)
 	}
 
-	p.upload(id, report, NewRedactor(p.envs, job.Roots.Home))
+	p.upload(id, report, NewRedactor(p.envs, cmp.Or(job.Roots.Home, p.home)))
 }
 
 // recoverPanic keeps the panic value out of the Warn line, as it can hold host paths.
