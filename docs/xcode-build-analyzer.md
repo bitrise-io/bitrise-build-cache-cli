@@ -1788,11 +1788,14 @@ slot included, and its upload's from the upload's start; both end at the
 host's exit deadline (`StopBy`). A successful or skipped upload is logged
 at Info, a failed or cut-off upload and a recovered panic at Warn; the
 rest, Run's warnings included, is at Debug, as it can name host paths. A
-job holds its log, build.db snapshot, Report, the redacted copy and its
-JSON while it is gzipped: one M-series Mac measured a peak heap of ~2 MiB
-for Nuke's edit build (261 KB of JSON, 17 KB gzipped; 4 MiB for two at
-once) and, for a synthetic 15,000-task report (96 MB of JSON, 3.9 MB
-gzipped, 3.5 s), ~350 MiB for one job and ~630 MiB for two.
+job holds its log, build.db snapshot, Report, the redacted copy and the
+gzipped body; tasks reach gzip one at a time, the rest of the JSON whole.
+One M-series Mac measured a peak heap of ~2.5 MiB for Nuke's edit build
+(261 KB of JSON, 17 KB gzipped; ~4 MiB for two at once) and, for a
+synthetic report of 15,000 tasks with 40 args each, 1 dependency edge per
+task and 20,000 input files (99 MB of JSON, 3.2 MB gzipped, 2.6 s), ~215
+MiB for one job and ~425 MiB for two; ~230 and ~470 MiB at 5 edges per
+task (119 MB of JSON).
 
 The proxy re-reads the
 config's switch before every upload, but reads the env override, and the
