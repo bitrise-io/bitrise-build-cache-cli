@@ -21,7 +21,7 @@ import (
 const (
 	defaultAnalysisBudget = 60 * time.Second
 	defaultUploadBudget   = 20 * time.Second
-	// maxConcurrentJobs bounds memory: a job holds its log, build.db snapshot and Report until its upload ends.
+	// maxConcurrentJobs bounds memory: a job holds its Report, the redacted copy and the gzipped body until its upload ends.
 	maxConcurrentJobs = 2
 )
 
@@ -47,7 +47,7 @@ type Job struct {
 
 type runFunc func(ctx context.Context, logPath string, opts buildanalyzer.RunOptions) (buildanalyzer.Report, []error, error)
 
-// Producer analyzes and uploads Jobs off the host's path. A nil Producer runs nothing; a zero Producer is not usable.
+// Producer analyzes and uploads Jobs off the host's path; a process builds one, which its hosts share. A nil Producer runs nothing; a zero Producer is not usable.
 type Producer struct {
 	client  detailsPutter
 	envs    map[string]string

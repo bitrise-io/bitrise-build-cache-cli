@@ -1782,36 +1782,35 @@ copy of the Report:
 - the enricher in the proxy, for IDE builds, on the log its
   `LogStoreManifest.plist` entry names.
 
-A Producer runs at most two jobs at once, each holding its slot through
-the upload. A job's analysis budget counts from its spawn, a wait for a
-slot included, and its upload's from the upload's start; both end at the
-host's exit deadline (`StopBy`), which also ends the body's encode but lets
-Run's final path normalization and a redaction already started finish.
-A successful upload is logged at Info, and so is a skipped job, by its
-reason and without host paths: no build log, build log missing or
-unreadable, build log predates the build, no free analysis slot, analysis
-failed, or past the exit deadline. A failed or cut-off upload and a
-recovered panic are logged at Warn; the rest, a job without an invocation
-ID, the paths and errors behind a skip and Run's warnings included, is at
-Debug, as it can name host paths. A
-job holds its log, build.db snapshot, Report, the redacted copy and the
-gzipped body; tasks reach gzip one at a time, the rest of the JSON whole.
-One M-series Mac measured a peak heap of ~2.5 MiB for Nuke's edit build
-(261 KB of JSON, 17 KB gzipped; ~4 MiB for two at once) and, for a
-synthetic report of 15,000 tasks with 40 args each, 1 dependency edge per
-task and 20,000 input files (99 MB of JSON, 3.2 MB gzipped, 2.6 s), ~215
-MiB for one job and ~425 MiB for two; ~230 and ~470 MiB at 5 edges per
-task (119 MB of JSON).
+A process builds one Producer, which its hosts share; it runs at most two
+jobs at once, each holding its slot through the upload. A job's analysis
+budget counts from its spawn, a wait for a slot included, and its upload's
+from the upload's start; both end at the host's exit deadline (`StopBy`),
+which also ends the body's encode but lets Run's final path normalization
+and a redaction already started finish. A successful upload is logged at
+Info, and so is a skipped job, by its reason and without host paths: no
+build log, build log missing or unreadable, build log predates the build,
+no free analysis slot, analysis failed, or past the exit deadline. A
+failed or cut-off upload and a recovered panic are logged at Warn; the
+rest is at Debug, as it can name host paths: a job without an invocation
+ID, the paths and errors behind a skip, and Run's warnings. While it
+analyzes, a job holds its log and build.db snapshot; through its upload,
+its Report, the redacted copy and the gzipped body. Tasks reach gzip one
+at a time, the rest of the JSON whole. One M-series Mac measured a peak
+heap of ~2.5 MiB for Nuke's edit build (261 KB of JSON, 17 KB gzipped; ~4
+MiB for two at once) and, for a synthetic report of 15,000 tasks with 40
+args each, 1 dependency edge per task and 20,000 input files (99 MB of
+JSON, 3.2 MB gzipped, 2.6 s), ~215 MiB for one job and ~425 MiB for two;
+~230 and ~470 MiB at 5 edges per task (119 MB of JSON).
 
-The proxy re-reads the
-config's switch before every upload, but reads the env override, and the
-secret values it masks, from its own start environment; a later shell
-`export` misses it. On shutdown the proxy has 3 s from the signal for its
-final sweep, analysis and uploads. Uploads still running ~250 ms before
-that deadline are cut off with a Warn, and ones that would start later are
-skipped with an Info line. Analysis still running at the deadline is
-dropped, so details for the last build a proxy handles during shutdown can
-be lost. The wrapper is not bound by this.
+The proxy reads the switch, its env override included, and the secret
+values it masks at its start; a later shell `export` misses them. On
+shutdown the proxy has 3 s from the signal for its final sweep, analysis
+and uploads. Uploads still running ~250 ms before that deadline are cut
+off with a Warn, and ones that would start later are skipped with an Info
+line. Analysis still running at the deadline is dropped, so details for
+the last build a proxy handles during shutdown can be lost. The wrapper is
+not bound by this.
 
 build.db is read without locks, since llbuild holds an exclusive lock for a
 whole build; a read that overlaps a write is dropped and the report marked
