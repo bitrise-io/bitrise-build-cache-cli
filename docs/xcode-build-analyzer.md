@@ -462,8 +462,8 @@ whose key names a secret (`TOKEN`, `SECRET`, `PASS`, `API_KEY`,
 `PRIVATE_KEY`, `AUTH`, `SESSION`, `CREDENTIAL`, …), alone or joined to
 others by `?`, `#`, `&`, `;` or `,`, as in a URL; a URL's userinfo; and
 every value (4+ characters) of the env vars `BITRISE_SECRET_ENV_KEY_LIST`
-names. Each becomes `[REDACTED]`. The home dir left in them, raw or
-percent-encoded, as inside a `file://` URL, becomes `/^home`. Keys and
+names, exactly as declared. Each becomes `[REDACTED]`. The home dir left in
+them, raw or percent-encoded, as inside a `file://` URL, becomes `/^home`. Keys and
 paths are normalized, never masked, as other fields reference them byte for
 byte. Redaction works on a copy; the analysis's own report is unchanged.
 
@@ -1675,7 +1675,8 @@ key names one task.
   a secret-keyed `KEY=VALUE` or a URL's userinfo; any other form, such as a
   flag and its value as two args, an `Authorization:` header or a quoted
   value with spaces in `build.command` or after an arg's first pair, is
-  sent. A declared value shorter than 4 characters is sent, and nothing in
+  sent. A declared value shorter than 4 characters, or a re-encoded copy
+  of any declared value (such as percent-encoded), is sent, and nothing in
   a key or path is masked; a declared value that is a common word masks
   every occurrence of it in the redacted fields.
 - **A DerivedData under no root is sent as is (S7).** `build.derivedDataPath`
