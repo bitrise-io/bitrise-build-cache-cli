@@ -202,11 +202,11 @@ func TestProducer_StopByEndsASlotWait(t *testing.T) {
 	started := make(chan string, 3)
 	putter := okPutter()
 	p, logger := newTestProducer(t, putter, Budgets{}, gatedRun(gate, started))
-	p.Spawn(Job{InvocationID: "inv-1", LogPath: existingLog(t)})
-	p.Spawn(Job{InvocationID: "inv-2", LogPath: existingLog(t)})
+	p.Spawn(Job{InvocationID: "inv-1", LogPath: existingLog(t), Scheme: "inv-1"})
+	p.Spawn(Job{InvocationID: "inv-2", LogPath: existingLog(t), Scheme: "inv-2"})
 	await(t, started)
 	await(t, started)
-	p.Spawn(Job{InvocationID: "inv-3", LogPath: existingLog(t)})
+	p.Spawn(Job{InvocationID: "inv-3", LogPath: existingLog(t), Scheme: "inv-3"})
 
 	p.StopBy(time.Now().Add(20 * time.Millisecond))
 	assert.Eventually(t, func() bool {

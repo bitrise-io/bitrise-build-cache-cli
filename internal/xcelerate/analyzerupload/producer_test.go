@@ -160,12 +160,12 @@ func TestProducer_SpawnNeverBlocks(t *testing.T) {
 	gate, release := newGate(t)
 	started := make(chan string, 3)
 	p, _ := newTestProducer(t, okPutter(), Budgets{}, gatedRun(gate, started))
-	p.Spawn(Job{InvocationID: "inv-1", LogPath: existingLog(t)})
-	p.Spawn(Job{InvocationID: "inv-2", LogPath: existingLog(t)})
+	p.Spawn(Job{InvocationID: "inv-1", LogPath: existingLog(t), Scheme: "inv-1"})
+	p.Spawn(Job{InvocationID: "inv-2", LogPath: existingLog(t), Scheme: "inv-2"})
 	await(t, started)
 	await(t, started)
 
-	job := Job{InvocationID: "inv-3", LogPath: existingLog(t)}
+	job := Job{InvocationID: "inv-3", LogPath: existingLog(t), Scheme: "inv-3"}
 	spawned := make(chan struct{})
 	go func() {
 		p.Spawn(job)
@@ -207,7 +207,8 @@ func TestProducer_RunsAtMostTwoJobsAtOnce(t *testing.T) {
 	})
 
 	for i := range 3 {
-		p.Spawn(Job{InvocationID: fmt.Sprintf("inv-%d", i), LogPath: existingLog(t)})
+		id := fmt.Sprintf("inv-%d", i)
+		p.Spawn(Job{InvocationID: id, LogPath: existingLog(t), Scheme: id})
 	}
 	await(t, started)
 	await(t, started)
@@ -647,7 +648,7 @@ func reportRun(rep buildanalyzer.Report) runFunc {
 	}
 }
 
-// gatedRun reports the job's ID on started, if set, then blocks until gate closes.
+// gatedRun reports the job's Scheme on started, if set, then blocks until gate closes.
 func gatedRun(gate <-chan struct{}, started chan<- string) runFunc {
 	return func(_ context.Context, _ string, opts buildanalyzer.RunOptions) (buildanalyzer.Report, []error, error) {
 		if started != nil {
