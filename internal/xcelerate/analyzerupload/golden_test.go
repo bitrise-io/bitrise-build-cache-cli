@@ -191,7 +191,7 @@ func anyNonZero(v reflect.Value, path []string) bool {
 	name, isSlice := strings.CutSuffix(path[0], "[]")
 	fields := reflect.VisibleFields(v.Type())
 	for _, f := range fields {
-		if !f.IsExported() || jsonName(f) != name {
+		if !hasJSONName(f, name) {
 			continue
 		}
 

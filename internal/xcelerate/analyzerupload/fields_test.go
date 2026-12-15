@@ -3,6 +3,8 @@
 package analyzerupload
 
 import (
+	"encoding"
+	"encoding/json"
 	"maps"
 	"reflect"
 	"slices"
@@ -74,21 +76,37 @@ func TestReportFields_HaveOnlyKindsTheWalkClassifies(t *testing.T) {
 	assert.Empty(t, unsupported, "extend walkFields to the new field's kind, then classify it")
 }
 
+type selfMarshaled struct {
+	Name string `json:"name"`
+}
+
+func (selfMarshaled) MarshalJSON() ([]byte, error) { return []byte(`{}`), nil }
+
 func TestWalkFields_ReportsAnUnsupportedLeaf(t *testing.T) {
 	type nested struct {
 		Envs map[string]string `json:"envs"`
 	}
+	type Embedded struct {
+		Promoted string `json:"promoted"`
+	}
 	type report struct {
-		Name  string        `json:"name"`
-		Ptr   *string       `json:"ptr"`
-		Items []nested      `json:"items"`
-		Wait  time.Duration `json:"wait"`
+		Embedded
+
+		Name     string        `json:"name"`
+		Ptr      *string       `json:"ptr"`
+		Items    []nested      `json:"items"`
+		Wait     time.Duration `json:"wait"`
+		Untagged string
+		Other    string
+		Skipped  string          `json:"-"`
+		Custom   selfMarshaled   `json:"custom"`
+		Customs  []selfMarshaled `json:"customs"`
 	}
 
 	fields, unsupported := walkFields(reflect.TypeFor[report]())
 
-	assert.ElementsMatch(t, []string{"ptr", "items[].envs"}, unsupported)
-	assert.ElementsMatch(t, []string{"name", "wait"}, slices.Collect(maps.Keys(fields)))
+	assert.ElementsMatch(t, []string{"ptr", "items[].envs", "custom", "customs"}, unsupported)
+	assert.ElementsMatch(t, []string{"promoted", "name", "wait", "Untagged", "Other"}, slices.Collect(maps.Keys(fields)))
 }
 
 func TestRedactor_HandlesEachStringFieldByItsClass(t *testing.T) {
@@ -119,7 +137,11 @@ func TestRedactor_HandlesEachStringFieldByItsClass(t *testing.T) {
 
 // Private — reflection over the Report's JSON shape
 
-var timeType = reflect.TypeFor[time.Time]() //nolint:gochecknoglobals
+var (
+	timeType      = reflect.TypeFor[time.Time]()              //nolint:gochecknoglobals
+	jsonMarshaler = reflect.TypeFor[json.Marshaler]()         //nolint:gochecknoglobals
+	textMarshaler = reflect.TypeFor[encoding.TextMarshaler]() //nolint:gochecknoglobals
+)
 
 // reportFields maps the JSON path of every exported leaf field of a Report to its type.
 func reportFields() map[string]reflect.Type {
@@ -139,12 +161,15 @@ func walkFields(typ reflect.Type) (map[string]reflect.Type, []string) {
 
 func collectFields(typ reflect.Type, prefix string, out map[string]reflect.Type, unsupported *[]string) {
 	for _, f := range reflect.VisibleFields(typ) {
-		if !f.IsExported() {
+		name, ok := jsonName(f)
+		if !ok {
 			continue
 		}
 
-		path := prefix + jsonName(f)
+		path := prefix + name
 		switch {
+		case marshalsItself(f.Type):
+			*unsupported = append(*unsupported, path)
 		case f.Type.Kind() == reflect.Struct && f.Type != timeType:
 			collectFields(f.Type, path+".", out, unsupported)
 		case f.Type.Kind() == reflect.Slice && f.Type.Elem().Kind() == reflect.Struct && f.Type.Elem() != timeType:
@@ -168,10 +193,34 @@ func isScalar(typ reflect.Type) bool {
 	return typ == timeType || slices.Contains(scalars, typ.Kind())
 }
 
-func jsonName(f reflect.StructField) string {
-	name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+// jsonName is f's key in encoding/json's output; false for a field it leaves out or, as an embedded struct, flattens.
+func jsonName(f reflect.StructField) (string, bool) {
+	tag := f.Tag.Get("json")
+	if !f.IsExported() || tag == "-" || f.Anonymous && f.Type.Kind() == reflect.Struct {
+		return "", false
+	}
 
-	return name
+	name, _, _ := strings.Cut(tag, ",")
+	if name == "" {
+		name = f.Name
+	}
+
+	return name, true
+}
+
+func hasJSONName(f reflect.StructField, name string) bool {
+	got, ok := jsonName(f)
+
+	return ok && got == name
+}
+
+func marshalsItself(typ reflect.Type) bool {
+	if typ.Kind() == reflect.Slice {
+		typ = typ.Elem()
+	}
+	ptr := reflect.PointerTo(typ)
+
+	return typ != timeType && (ptr.Implements(jsonMarshaler) || ptr.Implements(textMarshaler))
 }
 
 func isStringish(typ reflect.Type) bool {
@@ -191,7 +240,7 @@ func fieldAt(v reflect.Value, path string) reflect.Value {
 	for seg := range strings.SplitSeq(path, ".") {
 		name, isSlice := strings.CutSuffix(seg, "[]")
 		fields := reflect.VisibleFields(v.Type())
-		i := slices.IndexFunc(fields, func(f reflect.StructField) bool { return f.IsExported() && jsonName(f) == name })
+		i := slices.IndexFunc(fields, func(f reflect.StructField) bool { return hasJSONName(f, name) })
 		v = v.FieldByIndex(fields[i].Index)
 		if isSlice {
 			v = v.Index(0)
