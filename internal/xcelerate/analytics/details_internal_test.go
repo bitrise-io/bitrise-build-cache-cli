@@ -218,3 +218,76 @@ func TestClient_PutInvocationDetails_DeadlineCutsTheBackoff(t *testing.T) {
 	require.ErrorIs(t, err, context.DeadlineExceeded)
 	assert.Len(t, requests(), 1)
 }
+
+func TestClient_PutInvocationDetails_RetriesByStatus(t *testing.T) {
+	tests := []struct {
+		name     string
+		first    int
+		wantErr  string
+		attempts int
+	}{
+		{name: "429 then 200", first: http.StatusTooManyRequests, attempts: 2},
+		{name: "502 then 200", first: http.StatusBadGateway, attempts: 2},
+		{name: "501", first: http.StatusNotImplemented, wantErr: "HTTP 501: ", attempts: 1},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			srv, requests := newDetailsServer(t, func(n int, w http.ResponseWriter, _ *http.Request) {
+				if n == 1 {
+					w.WriteHeader(tc.first)
+
+					return
+				}
+				w.WriteHeader(http.StatusOK)
+			})
+			client := newDetailsClient(t, srv.URL, nil, log.NewLogger())
+
+			err := client.PutInvocationDetails(context.Background(), "inv-1", struct{}{})
+
+			if tc.wantErr == "" {
+				require.NoError(t, err)
+			} else {
+				require.EqualError(t, err, tc.wantErr)
+			}
+			assert.Len(t, requests(), tc.attempts)
+		})
+	}
+}
+
+func TestClient_PutInvocationDetails_DeadlineCutsAHangingAttempt(t *testing.T) {
+	release := make(chan struct{})
+	srv, requests := newDetailsServer(t, func(_ int, _ http.ResponseWriter, r *http.Request) {
+		select {
+		case <-r.Context().Done():
+		case <-release:
+		}
+	})
+	t.Cleanup(func() { close(release) })
+	client := newDetailsClient(t, srv.URL, nil, log.NewLogger())
+
+	err := putWithin(t, client, 200*time.Millisecond)
+
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	assert.Len(t, requests(), 1)
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestClient_PutInvocationDetails_RetriesARefusedConnection(t *testing.T) {
+	srv := httptest.NewServer(http.NotFoundHandler())
+	srv.Close()
+	var dials int
+	client := newDetailsClient(t, srv.URL, nil, log.NewLogger())
+	client.httpClient.HTTPClient.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		dials++
+
+		return http.DefaultTransport.RoundTrip(r)
+	})
+
+	err := client.PutInvocationDetails(context.Background(), "inv-1", struct{}{})
+
+	require.ErrorContains(t, err, "failed to perform HTTP request")
+	assert.Equal(t, 4, dials)
+}

@@ -352,8 +352,8 @@ report goes, redacted, to the analytics backend's invocation details
 endpoint (`PUT /invocations/<id>/details`, headers `Authorization: Bearer
 <token>`, `Content-Type: application/json`, `Content-Encoding: gzip`,
 `Version: 1`) as gzipped JSON in an envelope. The body is encoded once, so
-the analytics client's retries (on a connection error, 429 or a 5xx other
-than 501, up to 4 attempts) replay the same bytes, within the caller's
+the analytics client's retries (on a refused or dropped connection, 429
+or a 5xx other than 501, up to 4 attempts) replay the same bytes, within the caller's
 context; a final non-2xx status is an error:
 
 ```jsonc
