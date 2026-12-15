@@ -389,6 +389,24 @@ func TestProducer_SkipsAMissingLogPath(t *testing.T) {
 	assert.True(t, logger.debugHas("skipped id=inv-1: stat the build log: "))
 }
 
+func TestProducer_SkipsALogRunCannotRead(t *testing.T) {
+	putter := okPutter()
+	logPath := existingLog(t)
+	p, logger := newTestProducer(t, putter, Budgets{}, func(_ context.Context, path string, _ buildanalyzer.RunOptions) (buildanalyzer.Report, []error, error) {
+		require.NoError(t, os.Remove(path))
+
+		return buildanalyzer.Report{Tasks: []buildanalyzer.Task{}, Partial: buildanalyzer.PartialLogUnreadable, Unjoined: []string{"manifest", "build.db", "inputFiles"}},
+			[]error{errors.New("open " + path + ": no such file or directory")}, nil
+	})
+
+	spawnAndWait(t, p, Job{InvocationID: "inv-1", LogPath: logPath})
+
+	assert.Empty(t, putter.PutInvocationDetailsCalls())
+	assert.Equal(t, []string{"Invocation details skipped id=inv-1: build log missing or unreadable"}, logger.lines("INFO"))
+	assert.True(t, logger.debugHas("skipped id=inv-1: the analysis could not read the build log "+logPath))
+	assert.True(t, logger.debugHas("analysis warning id=inv-1: open "+logPath))
+}
+
 func TestProducer_PicksTheNewestLogUnderDerivedData(t *testing.T) {
 	run := &fakeRun{}
 	p, _ := newTestProducer(t, okPutter(), Budgets{}, run.run)
@@ -487,6 +505,7 @@ func TestProducer_KeepsHostPathsAtDebug(t *testing.T) {
 			panic("index out of range in " + dd)
 		}},
 		"missing log path":    {job: Job{LogPath: dd + "/gone.xcactivitylog"}, run: reportRun(testReport()), wantInfo: "Invocation details skipped id=inv-1: build log missing or unreadable"},
+		"log Run cannot read": {job: Job{LogPath: dd + "/b.xcactivitylog"}, run: reportRun(buildanalyzer.Report{Partial: buildanalyzer.PartialLogUnreadable}), wantInfo: "Invocation details skipped id=inv-1: build log missing or unreadable"},
 		"no Logs/Build":       {job: Job{Roots: prefixmap.Roots{DerivedDataPath: dd}}, run: reportRun(testReport()), wantInfo: "Invocation details skipped id=inv-1: no build log"},
 		"predated newest log": {job: Job{NotBefore: time.Now(), Roots: prefixmap.Roots{DerivedDataPath: predated}}, run: reportRun(testReport()), hostPath: predated, wantInfo: "Invocation details skipped id=inv-1: build log predates the build"},
 	} {

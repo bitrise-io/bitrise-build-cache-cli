@@ -35,7 +35,7 @@ type Budgets struct {
 type Job struct {
 	// InvocationID is the invocation the host saved; empty skips the job.
 	InvocationID string
-	// LogPath is the build's xcactivitylog, skipped when missing; empty picks the newest under Roots.DerivedDataPath.
+	// LogPath is the build's xcactivitylog, skipped when missing or Run cannot read it; empty picks the newest under Roots.DerivedDataPath.
 	LogPath string
 	// NotBefore, when LogPath is empty, skips a newest log that predates it: a previous build's.
 	NotBefore time.Time
@@ -205,6 +205,10 @@ func (p *Producer) run(job Job, analysisDeadline time.Time) {
 		return
 	case err != nil:
 		p.logSkipped(id, skipReason{"analysis failed", "analysis failed: " + describe(err)})
+
+		return
+	case report.Partial == buildanalyzer.PartialLogUnreadable:
+		p.logSkipped(id, skipReason{skipUnreadable, "the analysis could not read the build log " + logPath})
 
 		return
 	}
