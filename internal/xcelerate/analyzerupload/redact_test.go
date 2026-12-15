@@ -38,8 +38,15 @@ func TestRedactor_MasksSecretKeyedValues(t *testing.T) {
 		"-DFOO=1;MY_PASSWORD=p w",
 		"-DFOO=1,EMPTY_SECRET=,BAR=2",
 		"-DFOO=1,API_KEY=",
+		"-DFOO=1;MY_PASSWORD=#hunter2",
+		"-DFOO=1,API_KEY=?abc",
+		"-DFOO=1&AUTH=#x",
+		"-DFOO=1,API_KEY=&abc",
 		"-fsanitize=address,undefined",
 		"-Wl,-dead_strip,-map=/^dd/x.txt",
+		"-fdebug-prefix-map=/x/AuthKit=/^src",
+		"-DCHARS=a#b",
+		"-DX=a?b=c",
 	)
 
 	got := Redactor{}.Redact(rep)
@@ -63,10 +70,17 @@ func TestRedactor_MasksSecretKeyedValues(t *testing.T) {
 		"https://h/cb?state=x#access_token=[REDACTED]",
 		"-DFOO=1,API_KEY=[REDACTED]",
 		"-DFOO=1;MY_PASSWORD=[REDACTED]",
-		"-DFOO=1,EMPTY_SECRET=,BAR=2",
-		"-DFOO=1,API_KEY=",
+		"-DFOO=1,EMPTY_SECRET=[REDACTED]",
+		"-DFOO=1,API_KEY=[REDACTED]",
+		"-DFOO=1;MY_PASSWORD=[REDACTED]",
+		"-DFOO=1,API_KEY=[REDACTED]",
+		"-DFOO=1&AUTH=[REDACTED]",
+		"-DFOO=1,API_KEY=[REDACTED]",
 		"-fsanitize=address,undefined",
 		"-Wl,-dead_strip,-map=/^dd/x.txt",
+		"-fdebug-prefix-map=/x/AuthKit=/^src",
+		"-DCHARS=a#b",
+		"-DX=a?b=c",
 	}, got.Tasks[0].Args)
 }
 
@@ -229,14 +243,14 @@ func TestRedactor_RedactsTheBuildText(t *testing.T) {
 	rep := buildanalyzer.Report{Build: buildanalyzer.BuildMeta{
 		Title:   "Building project s3cr3tvalue with scheme App",
 		Scheme:  "App-s3cr3tvalue",
-		Command: "build API_TOKEN=abc -scmProvider https://oauth2:glpat-1@gitlab.com/org/repo.git CONFIG=Debug FLAGS=-DA=1,AUTH_KEY=k2",
+		Command: "build API_TOKEN=abc -scmProvider https://oauth2:glpat-1@gitlab.com/org/repo.git CONFIG=Debug FLAGS=-DA=1,AUTH_KEY=k2 LDFLAGS=-DA=1,AUTH_KEY=#k2",
 	}}
 
 	got := r.Redact(rep).Build
 
 	assert.Equal(t, "Building project [REDACTED] with scheme App", got.Title)
 	assert.Equal(t, "App-[REDACTED]", got.Scheme)
-	assert.Equal(t, "build API_TOKEN=[REDACTED] -scmProvider https://[REDACTED]@gitlab.com/org/repo.git CONFIG=Debug FLAGS=-DA=1,AUTH_KEY=[REDACTED]", got.Command)
+	assert.Equal(t, "build API_TOKEN=[REDACTED] -scmProvider https://[REDACTED]@gitlab.com/org/repo.git CONFIG=Debug FLAGS=-DA=1,AUTH_KEY=[REDACTED] LDFLAGS=-DA=1,AUTH_KEY=[REDACTED]", got.Command)
 }
 
 func TestRedactor_LeavesTheInputIntact(t *testing.T) {
