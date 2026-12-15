@@ -4,12 +4,14 @@
 # one PR per branch: staging first, then production. Each PR is merged as bitrise-ip-bot once its checks pass;
 # Terraform applies the ConfigMap on merge and Reloader rolls the instance-manager pods.
 #
-# Run AFTER verify-release so a bump never points at a broken release. Retry-safe: a branch already at the tag is skipped.
+# Run AFTER verify-release so a bump never points at a broken release. A branch already at the tag is skipped;
+# before a retry, close any bump PR left open and delete its branch, since the push is not forced.
 #
 # Required env:
 #   BITRISE_GIT_TAG   — release tag (e.g. "v3.18.0"); the pin holds bare semver.
 #   IPS_BOT_TOKEN     — GH PAT for bitrise-ip-bot on bitrise-io/internal-platform-services: contents:write,
-#                       pull_requests:write, and admin on the repo: production requires 1 review, which
+#                       pull_requests:write, statuses:read + checks:read (for `gh pr checks`),
+#                       and admin on the repo: production requires 1 review, which
 #                       admins may bypass (enforce_admins is off), hence `gh pr merge --admin`.
 # Optional env:
 #   IPS_BUMP_BRANCHES — space-separated, default "staging production".

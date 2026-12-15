@@ -19,7 +19,7 @@ When you report status, report it **per channel**, and state what you actually c
 1. **CLI GitHub release** — promoted out of prerelease, all expected assets present (Step 6).
 2. **`verify-release`** — green (Step 6).
 3. **`bump-prefix` PRs** (VM startup prefix: Build Hub, Bitrise CI, RDE) — **merged on both `staging` and `production`** (Step 6c).
-4. **Step auto-update PRs in all FIVE consumer repos** — **merged** (Step 7).
+4. **Step auto-update PRs in all SIX consumer repos** — **merged** (Step 7).
 5. **Step GitHub releases** — cut for the scoped steps (Step 8), **and for the two dual-line repos, BOTH lines cut and each tag asserted to sit on the branch it names** (Step 8). A `0.x` tag accidentally cut from `main` passes every other check in this list.
 6. **Steplib PRs** — merged (Step 9).
 7. **Steplib version published** — the new version is actually in the published StepLib API (Step 10). A merged steplib PR does NOT mean the step shipped. ⚠ This check reads the published version numbers only, so it **cannot** detect a `0.x` tag cut from `main` — it reports such a release as healthy. Channel 5's branch assertion is the only thing that catches it.
@@ -35,21 +35,34 @@ That failure mode caused the [2026-04-28 Maven Central rate-limit incident](http
 Concrete rules:
 
 - **Always create the CLI GitHub release as `--prerelease`** (see step 6). The installer ignores prereleases when resolving `latest`, so an empty / half-uploaded release cannot poison builds.
-- **Never let an empty release be marked `latest`.** If goreleaser fails midway, leave the release as prerelease until you have manually verified the assets list is complete.
-- **Treat any failure of the CLI `release` workflow as a drop-everything-and-fix incident.** Don't move on to step releases until the CLI release workflow is green AND the v2.6.x release has all 8 expected assets (6 platform tarballs, checksums.txt, both verification XMLs).
+- **Never let an empty release be marked `latest`.** If goreleaser fails midway, it may already have taken the release out of prerelease (see step 6). Put it back with `gh release edit vX.Y.Z --prerelease` until you have manually verified the assets list is complete.
+- **Treat any failure of the CLI `release` workflow as a drop-everything-and-fix incident.** Don't move on to step releases until the CLI release workflow is green AND the release has all 8 expected assets (5 platform tarballs, `bitrise-build-cache_<ver>_checksums.txt`, both verification XMLs).
+- **Never rerun `release` on an existing tag.** goreleaser (`replace_existing_artifacts: true`) rebuilds and replaces the GitHub assets, while the GAR and R2 mirrors are describe-or-upload and keep the first build, so the checksums split between channels (v3.20.2 was lost this way). Fix the cause and cut the next patch tag. Downstream workflows can be rerun alone; see "Rerunning one workflow for an existing tag".
 - **Smoke-test installer.sh edits on a real Bitrise build before merging.** The release flow does not regenerate this file. PR CI does exercise it (see `pr-release-check-{linux,mac}` workflows) but a real Bitrise build is still the canonical smoke test.
 - **The release workflow mirrors `install/installer.sh` to GAR** twice: once as `installer.sh:<tag>:installer.sh` (immutable, audit trail) and once as `installer.sh:latest-pointer:installer.sh` + `installer.sh:latest-pointer:VERSION` (mutable pointer + bare semver, refreshed via delete-then-upload each release). GAR rejects the literal `latest` as a reserved version_id, so the mutable view uses `latest-pointer`. The `latest-pointer` view is the documented carve-out from the `#327` immutability rule — safe because it's only consulted when the primary GitHub path is already failing. After every release, the **`verify-release` workflow** runs (chained after `release` via the `release-and-verify` pipeline) and executes `scripts/verify_release.sh` to assert the GH happy path and the GAR-only fallback both work end-to-end. Verification failures post to Slack and can be retried independently of `release` without re-cutting the tag.
 
 ### Brew tap is best-effort, NOT critical path
 
-`bitrise-io/homebrew-bitrise-build-cache` is a nice-to-have publication target, not part of the install flow used by Bitrise builds. The "Publish Homebrew formula" step in `bitrise.yml`'s `release` workflow runs goreleaser with only the brew publisher and is marked `is_skippable: true`, so a tap-permission failure (e.g. 404 from `PUT /Formula/bitrise-build-cache.rb`) won't break the release.
+`bitrise-io/homebrew-bitrise-build-cache` is a nice-to-have publication target, not part of the install flow used by Bitrise builds. The "Publish Homebrew formula (non-fatal)" step in `bitrise.yml`'s `release` workflow runs `scripts/publish_homebrew_formula.sh`, which templates `Formula/bitrise-build-cache.rb` from the release's checksums file and pushes it to the tap. It is marked `is_skippable: true`, so a tap-permission failure (e.g. a 403 on push) won't break the release.
 
 If the brew step fails:
 
 - Confirm the release workflow's overall status is still green.
-- Verify the GitHub release has all 8 expected assets, the GAR mirror uploads (binaries + checksums + `installer.sh:<tag>` + `installer.sh:latest-pointer:{installer.sh,VERSION}`) succeeded, and the chained `verify-release` workflow (running `scripts/verify_release.sh`) passed — all critical. A `verify-release` failure does NOT mean re-cut the tag — fix the underlying issue and re-run the `verify-release` workflow alone via the Bitrise UI.
+- Verify the GitHub release has all 8 expected assets, the GAR mirror uploads (binaries + checksums + `installer.sh:<tag>` + `installer.sh:latest-pointer:{installer.sh,VERSION}`) succeeded, and the chained `verify-release` workflow (running `scripts/verify_release.sh`) passed — all critical. A `verify-release` failure does NOT mean re-cut the tag — fix the underlying issue and re-run the `verify-release` workflow alone (see below).
 - Fix the tap separately. The most common cause is the bot user behind `GIT_BOT_USER_ACCESS_TOKEN` not being a collaborator with push access on `bitrise-io/homebrew-bitrise-build-cache`. Add them in the tap repo's settings.
-- Do NOT block other step releases on this — re-running the brew publish is a separate concern.
+- Do NOT block other step releases on this. Once the tap is fixed, republish with the `publish-homebrew` workflow (see below), which reads the checksums from the GitHub release and never reruns goreleaser. Use it for the latest release only: it overwrites the tap's formula, so an older tag rolls the tap back.
+
+### Rerunning one workflow for an existing tag
+
+Start the workflow through the API with an explicit `workflow_id`. A bare tag trigger matches the `release-and-verify` pipeline and reruns `release` (see the rule above).
+
+```bash
+curl -sS -X POST "https://api.bitrise.io/v0.1/apps/1a2ddc0a-bab0-4db1-9b78-4c13aae180ba/builds" \
+  -H "Authorization: $BITRISE_PAT" -H "Content-Type: application/json" \
+  -d '{"hook_info":{"type":"bitrise"},"build_params":{"tag":"vX.Y.Z","workflow_id":"<workflow>","commit_hash":"<main sha>"}}'
+```
+
+This works for `verify-release`, `bump-prefix`, `update-steps` and `publish-homebrew`. `commit_hash` is optional; Bitrise then uses that commit's `bitrise.yml` and scripts, so pass a `main` commit when the fix you are retrying with, or the workflow itself, landed after the tag.
 
 ## Two Entry Points
 
@@ -69,7 +82,9 @@ A release can be triggered by:
 | Gradle features step (unified CI) | `48fa8fbee698622c` | `bitrise-steplib/bitrise-step-activate-gradle-features` |
 | React Native features step (unified CI) | `48fa8fbee698622c` | `bitrise-steplib/bitrise-step-activate-react-native-features` |
 | Gradle mirrors step (unified CI) | `48fa8fbee698622c` | `bitrise-steplib/bitrise-step-activate-gradle-mirrors` |
+| Bazel step (unified CI) | `48fa8fbee698622c` | `bitrise-steplib/bitrise-step-activate-build-cache-for-bazel` |
 | Steplib | — | `bitrise-io/bitrise-steplib` |
+| Steplib controller | `4320df4cdbe4bf24` | — |
 
 ## Steps
 
@@ -106,7 +121,7 @@ gh pr merge --merge --auto --repo bitrise-io/bitrise-build-cache-cli <PR_NUMBER>
 
 Create a GitHub release in `bitrise-build-cache-cli`.
 
-- **MUST mark it as `--prerelease`.** The release workflow uploads the binaries asynchronously; until those land, the release is empty. Marking it as latest (or as a regular release) at create-time makes a binary-less release "current," which breaks any consumer that downloads the latest asset. A separate CI job promotes the release out of prerelease once the binaries are appended.
+- **MUST mark it as `--prerelease`.** The release workflow uploads the binaries asynchronously; until those land, the release is empty. Marking it as latest (or as a regular release) at create-time makes a binary-less release "current," which breaks any consumer that downloads the latest asset. goreleaser in the `release` workflow then takes it out of prerelease and marks it latest itself (`make_latest: true` in `.goreleaser.yaml`), so the flag only guards the time before that step runs.
 - **Do NOT pass `--latest`.** Without `--latest`, GitHub will not auto-promote a prerelease; with `--latest` it would, defeating the prerelease gate.
 - Example: `gh release create vX.Y.Z --repo bitrise-io/bitrise-build-cache-cli --title vX.Y.Z --prerelease --notes "..."`
 - Follow the format of existing releases for release notes
@@ -121,18 +136,23 @@ Create a GitHub release in `bitrise-build-cache-cli`.
 
 The `release-and-verify` pipeline also chains `bump-prefix` after `verify-release`. `scripts/prefix_pr_bump.sh` opens a PR in `bitrise-io/internal-platform-services` bumping the three pinned lines (`BITRISE_BUILD_CACHE_CLI_VERSION` and the linux_amd64 / darwin_arm64 sha256) in `systems/instance-management/nomad_startup_script_prefix_build_cache.sh`, first against `staging`, then against `production`. Each PR is merged as `bitrise-ip-bot` once its checks pass; Terraform applies the ConfigMap on merge and Reloader rolls the instance-manager pods.
 
-- **Confirm both PRs MERGED.** A branch where the pin file does not exist yet is skipped with a message, and a branch already at the tag is skipped; a failing check leaves the PR open and the workflow red (Slack alert). Retry the workflow after fixing, no need to re-cut the tag.
-- Needs the `IPS_BOT_TOKEN` secret (PAT for the `bitrise-ip-bot` user on internal-platform-services; the bot is a repo admin; `production` requires 1 review that admins may bypass, so the script merges with `--admin`).
+- **Confirm both PRs MERGED.** A branch where the pin file does not exist yet is skipped with a message, and a branch already at the tag is skipped; a failing check leaves the PR open and the workflow red (Slack alert). Retry the workflow alone after fixing, no need to re-cut the tag. Before retrying, close any bump PR the failed run left open and delete its branch: the script's push is not forced, so a leftover branch fails the retry.
+- Needs the `IPS_BOT_TOKEN` secret (PAT for the `bitrise-ip-bot` user on internal-platform-services with contents and pull requests write, plus commit statuses and checks read for `gh pr checks`; the bot is a repo admin; `production` requires 1 review that admins may bypass, so the script merges with `--admin`).
 
 ### 7. Wait for step auto-update PRs
 
-The CLI release triggers auto-update PRs in **five** consumer repos. Monitor CI, then approve and merge each. All five are bumped by `bundle::update-step` in the `release` workflow (push-based, after the binaries publish), use unified CI app `48fa8fbee698622c`, and the PR title "feat: Release new CLI":
+The CLI release triggers auto-update PRs in **six** consumer repos. Monitor CI, then approve and merge each. All six are bumped by `bundle::update-step` in the `release` workflow (push-based, after the binaries publish), use unified CI app `48fa8fbee698622c`, and the PR title "feat: Release new CLI vX.Y.Z":
 
 1. **Gradle step:** `bitrise-steplib/bitrise-step-activate-gradle-remote-cache` — released for every CLI version.
 2. **Xcode step:** `bitrise-steplib/bitrise-step-activate-build-cache-for-xcode` — released for every CLI version.
 3. **React Native features step:** `bitrise-steplib/bitrise-step-activate-react-native-features` — released, but releases are **not 1:1 with CLI releases** (each step release usually catches up across several intervening CLI patch versions; release when CLI changes matter for RN, e.g. an Xcode or Gradle-side improvement that RN builds benefit from).
 4. **Gradle features step:** `bitrise-steplib/bitrise-step-activate-gradle-features` — truly experimental, no GitHub release flow yet (only a single early steplib PR exists). Merge the auto-update PR but do not cut a GitHub release until that changes.
 5. **Gradle mirrors step:** `bitrise-steplib/bitrise-step-activate-gradle-mirrors` — used by customers who **pin a specific CLI version** (the default fleet gets the mirror init script via provisioning/preboot instead, so this step is the delivery channel only for pinned-version builds). It's a Go-module consumer (bumped via `go get`/`go mod tidy`/`go mod vendor`, same as the gradle features step). Now push-bumped by the `release` workflow like the others — historically it lagged badly (stuck at v2.6.1 / release 0.2.1 while the CLI was at v2.8.x) because it relied only on Renovate polling; the `bundle::update-step` push removes that lag. It uses 0.x step versioning, so cut a `0.x` GitHub release when you ship it.
+6. **Bazel step:** `bitrise-steplib/bitrise-step-activate-build-cache-for-bazel` — single `1.x` line from `main`. Like the RN step, releases are not 1:1 with CLI releases; the notes name the CLI range being caught up.
+
+The pushes run as `bitrise-coresteps-bot` through the `STEPLIB_BOT_ACCESS_TOKEN` secret, set on the `update-step` bundle (`GIT_BOT_USER_ACCESS_TOKEN` covers only the bitrise-io repos). A 403 on a push means that token does not cover the repo. Once access is fixed, rerun `update-steps` alone (see "Rerunning one workflow for an existing tag"); repos that already have an open PR with this title, or already pin the tag, are skipped.
+
+**Check each PR's title names the new tag.** `scripts/update_step.sh` force-pushes the `update-cli` branch, so an older `update-cli` PR that is still open gets the new bump under its old title. Retitle it before merging.
 
 ```bash
 # For each step repo:
@@ -144,7 +164,7 @@ Always wait for CI to pass. Use `--squash` (merge commits are not allowed on the
 
 ### 8. Create step GitHub releases
 
-Create GitHub releases for whichever of the five step repos the user actually wants to release (default: **Gradle step** + **Xcode step**; **React Native features step** when the CLI change is RN-relevant; **Gradle mirrors step** when its CLI bump matters for pinned-version users or it has fallen behind). The **Gradle features step** does not have a GitHub release flow yet — skip it. The **Gradle mirrors step** has its own 0.x release flow — cut a 0.x release after its bump PR merges.
+Create GitHub releases for whichever of the six step repos the user actually wants to release (default: **Gradle step** + **Xcode step**; **React Native features step** when the CLI change is RN-relevant; **Bazel step** when the CLI change is Bazel-relevant or it has fallen behind; **Gradle mirrors step** when its CLI bump matters for pinned-version users or it has fallen behind). The **Gradle features step** does not have a GitHub release flow yet — skip it. The **Gradle mirrors step** has its own 0.x release flow — cut a 0.x release after its bump PR merges.
 
 - These **can** be marked as "latest"
 - Follow the format of existing releases for release notes — only include "## What's Changed" with bullet points (changelog is added automatically)
@@ -219,7 +239,7 @@ Both lines produce their own steplib PR (e.g. `activate-build-cache-for-xcode-1.
 
 After the step releases, PRs appear in `bitrise-io/bitrise-steplib` for each released step. They may need a rebase.
 
-⚠ **steplib PR titles use the step's steplib ID, NOT its GitHub repo name — and TWO steps' names differ.** The steplib PR title is `<steplib-id>-<version>`. For most steps the id matches the repo, but two do NOT: the Gradle step's repo is `bitrise-step-activate-gradle-remote-cache` while its steplib id is **`activate-build-cache-for-gradle`**, and the React Native step's repo is `bitrise-step-activate-react-native-features` while its steplib id is **`activate-build-cache-for-react-native`**. So their steplib PRs are titled `activate-build-cache-for-gradle-<version>` and `activate-build-cache-for-react-native-<version>` — NOT `activate-gradle-remote-cache-…` / `activate-react-native-features-…`. If you search/poll for the wrong name the PR looks "missing" when it is in fact open (this cost ~40 min on the v3.2.2 release). To get a step's true steplib id, read the `Step id found:` line in its `release` build log (the `step-id-finder` step). The five repo → steplib-id mappings:
+⚠ **steplib PR titles use the step's steplib ID, NOT its GitHub repo name — and TWO steps' names differ.** The steplib PR title is `<steplib-id>-<version>`. For most steps the id matches the repo, but two do NOT: the Gradle step's repo is `bitrise-step-activate-gradle-remote-cache` while its steplib id is **`activate-build-cache-for-gradle`**, and the React Native step's repo is `bitrise-step-activate-react-native-features` while its steplib id is **`activate-build-cache-for-react-native`**. So their steplib PRs are titled `activate-build-cache-for-gradle-<version>` and `activate-build-cache-for-react-native-<version>` — NOT `activate-gradle-remote-cache-…` / `activate-react-native-features-…`. If you search/poll for the wrong name the PR looks "missing" when it is in fact open (this cost ~40 min on the v3.2.2 release). To get a step's true steplib id, read the `Step id found:` line in its `release` build log (the `step-id-finder` step). The six repo → steplib-id mappings:
 
 | GitHub repo | steplib PR id |
 |---|---|
@@ -228,6 +248,18 @@ After the step releases, PRs appear in `bitrise-io/bitrise-steplib` for each rel
 | `bitrise-step-activate-gradle-mirrors` | `activate-gradle-mirrors` |
 | `bitrise-step-activate-react-native-features` | **`activate-build-cache-for-react-native`** |
 | `bitrise-step-activate-gradle-features` | `activate-gradle-features` |
+| `bitrise-step-activate-build-cache-for-bazel` | `activate-build-cache-for-bazel` |
+
+⚠ **Steplib PRs opened by `bitrise-coresteps-bot` wait for a build-request approval** on the steplib controller app; until then their CI sits at "Waiting for approval" and the PR never becomes mergeable. List the pending requests and approve only this release's PRs (the list also holds other people's):
+
+```bash
+curl -sS -H "Authorization: $BITRISE_PAT" \
+  "https://api.bitrise.io/v0.1/apps/4320df4cdbe4bf24/build-requests" | python3 -c "
+import sys,json
+for r in json.load(sys.stdin)['data']: print(r['slug'], r['pull_request_url'])"
+curl -sS -X PATCH -H "Authorization: $BITRISE_PAT" -H "Content-Type: application/json" \
+  -d '{"is_approved":true}' "https://api.bitrise.io/v0.1/apps/4320df4cdbe4bf24/build-requests/<slug>"
+```
 
 **Merge each steplib PR as soon as it is individually MERGEABLE — do not batch-wait for all of them.** They appear and become mergeable at different times; gating on "all N present" stalls the whole release behind the slowest one (and behind any name-matching mistake above).
 
@@ -262,7 +294,7 @@ for b in sorted(json.load(sys.stdin)['data'], key=lambda b: b['build_number']):
 Then verify the published artifact — this is the only check that proves delivery. Read the StepLib API (`steplib.bitrise.io/api/v2`): it is the last thing `deploy` uploads, after the spec files, so a new version there means the whole deploy ran.
 
 ```bash
-for id in activate-build-cache-for-gradle activate-build-cache-for-xcode activate-build-cache-for-react-native activate-gradle-mirrors; do
+for id in activate-build-cache-for-gradle activate-build-cache-for-xcode activate-build-cache-for-react-native activate-gradle-mirrors activate-build-cache-for-bazel; do
   curl -fsS https://steplib.bitrise.io/api/v2/index/steps/$id/latest.json | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["step_id"], "latest="+d["latest"], "by_major="+json.dumps(d["latest_by_major"]))'
 done
 ```

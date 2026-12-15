@@ -68,11 +68,7 @@ workflows:
             #!/usr/bin/env bash
             set -ex
 
-            # Homebrew formula generation has been removed from .goreleaser.yaml
-            # and moved to a dedicated, non-fatal shell step further down that
-            # writes Formula/bitrise-build-cache.rb directly to the tap repo
-            # from dist/checksums.txt. This keeps the GH release + GAR mirror
-            # (the critical path) free of any brew-related work.
+            # Homebrew is published by the non-fatal step below, keeping brew off the critical path.
             goreleaser release
     - script:
         title: Authenticate to GCP
