@@ -158,17 +158,14 @@ func collectFields(typ reflect.Type, prefix string, out map[string]reflect.Type,
 }
 
 func isScalar(typ reflect.Type) bool {
-	switch typ.Kind() {
-	case reflect.Bool,
+	scalars := []reflect.Kind{
+		reflect.Bool,
 		reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
 		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64,
-		reflect.Float32, reflect.Float64:
-		return true
-	case reflect.Struct:
-		return typ == timeType
-	default:
-		return false
+		reflect.Float32, reflect.Float64,
 	}
+
+	return typ == timeType || slices.Contains(scalars, typ.Kind())
 }
 
 func jsonName(f reflect.StructField) string {

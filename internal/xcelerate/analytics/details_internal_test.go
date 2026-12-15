@@ -294,6 +294,7 @@ func TestClient_PutInvocationDetails_RetriesARefusedConnection(t *testing.T) {
 
 type closeRecorder struct {
 	io.Reader
+
 	closed bool
 }
 
