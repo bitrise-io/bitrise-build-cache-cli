@@ -410,7 +410,7 @@ func TestProducer_SkipsALogRunCannotRead(t *testing.T) {
 	putter := okPutter()
 	logPath := existingLog(t)
 	p, logger := newTestProducer(t, putter, Budgets{}, func(_ context.Context, path string, _ buildanalyzer.RunOptions) (buildanalyzer.Report, []error, error) {
-		assert.NoError(t, os.Remove(path))
+		assert.NoError(t, os.Remove(path)) //nolint:testifylint // on the job goroutine, where FailNow is unsupported
 
 		return buildanalyzer.Report{Tasks: []buildanalyzer.Task{}, Partial: buildanalyzer.PartialLogUnreadable, Unjoined: []string{"manifest", "build.db", "inputFiles"}},
 			[]error{errors.New("open " + path + ": no such file or directory")}, nil
