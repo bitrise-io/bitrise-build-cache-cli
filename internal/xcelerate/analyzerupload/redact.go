@@ -28,6 +28,7 @@ var sensitiveKeySubstrings = []string{ //nolint:gochecknoglobals
 	"API_KEY",
 	"APIKEY",
 	"PRIVATE_KEY",
+	"PRIVATEKEY",
 	"AUTH",
 	"SESSION",
 	"CREDENTIAL",
