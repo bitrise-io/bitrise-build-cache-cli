@@ -460,7 +460,7 @@ until the backend consumes it.
 `build.scheme` and `build.command`, lose: the value of a `KEY=VALUE` pair
 whose key names a secret (`TOKEN`, `SECRET`, `PASS`, `API_KEY`,
 `PRIVATE_KEY`, `AUTH`, `SESSION`, `CREDENTIAL`, …), alone or joined to
-others by `&`, `;` or `,`, as in a query string; a URL's userinfo; and
+others by `?`, `#`, `&`, `;` or `,`, as in a URL; a URL's userinfo; and
 every value (4+ characters) of the env vars `BITRISE_SECRET_ENV_KEY_LIST`
 names. Each becomes `[REDACTED]`. The home dir left in them, raw or
 percent-encoded, as inside a `file://` URL, becomes `/^home`. Keys and
