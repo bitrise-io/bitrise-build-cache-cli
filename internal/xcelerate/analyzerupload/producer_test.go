@@ -407,6 +407,20 @@ func TestProducer_SkipsALogRunCannotRead(t *testing.T) {
 	assert.True(t, logger.debugHas("analysis warning id=inv-1: open "+logPath))
 }
 
+func TestProducer_SkipsALogRunRanOutOfTimeReading(t *testing.T) {
+	putter := okPutter()
+	logPath := existingLog(t)
+	p, logger := newTestProducer(t, putter, Budgets{}, reportRun(buildanalyzer.Report{
+		Tasks: []buildanalyzer.Task{}, Partial: buildanalyzer.PartialLogTimeout, Unjoined: []string{"manifest", "build.db", "inputFiles"},
+	}))
+
+	spawnAndWait(t, p, Job{InvocationID: "inv-1", LogPath: logPath})
+
+	assert.Empty(t, putter.PutInvocationDetailsCalls())
+	assert.Equal(t, []string{"Invocation details skipped id=inv-1: analysis failed"}, logger.lines("INFO"))
+	assert.True(t, logger.debugHas("skipped id=inv-1: the analysis ran out of time reading the build log "+logPath))
+}
+
 func TestProducer_PicksTheNewestLogUnderDerivedData(t *testing.T) {
 	run := &fakeRun{}
 	p, _ := newTestProducer(t, okPutter(), Budgets{}, run.run)
@@ -506,6 +520,7 @@ func TestProducer_KeepsHostPathsAtDebug(t *testing.T) {
 		}},
 		"missing log path":    {job: Job{LogPath: dd + "/gone.xcactivitylog"}, run: reportRun(testReport()), wantInfo: "Invocation details skipped id=inv-1: build log missing or unreadable"},
 		"log Run cannot read": {job: Job{LogPath: dd + "/b.xcactivitylog"}, run: reportRun(buildanalyzer.Report{Partial: buildanalyzer.PartialLogUnreadable}), wantInfo: "Invocation details skipped id=inv-1: build log missing or unreadable"},
+		"log read timed out":  {job: Job{LogPath: dd + "/b.xcactivitylog"}, run: reportRun(buildanalyzer.Report{Partial: buildanalyzer.PartialLogTimeout}), wantInfo: "Invocation details skipped id=inv-1: analysis failed"},
 		"no Logs/Build":       {job: Job{Roots: prefixmap.Roots{DerivedDataPath: dd}}, run: reportRun(testReport()), wantInfo: "Invocation details skipped id=inv-1: no build log"},
 		"predated newest log": {job: Job{NotBefore: time.Now(), Roots: prefixmap.Roots{DerivedDataPath: predated}}, run: reportRun(testReport()), hostPath: predated, wantInfo: "Invocation details skipped id=inv-1: build log predates the build"},
 	} {

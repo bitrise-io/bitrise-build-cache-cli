@@ -211,6 +211,10 @@ func (p *Producer) run(job Job, analysisDeadline time.Time) {
 		p.logSkipped(id, skipReason{skipUnreadable, "the analysis could not read the build log " + logPath})
 
 		return
+	case report.Partial == buildanalyzer.PartialLogTimeout:
+		p.logSkipped(id, skipReason{"analysis failed", "the analysis ran out of time reading the build log " + logPath})
+
+		return
 	}
 
 	elapsed := time.Since(start).Round(time.Millisecond)

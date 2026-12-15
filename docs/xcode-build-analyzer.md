@@ -1817,9 +1817,11 @@ build.db is read without locks, since llbuild holds an exclusive lock for a
 whole build; a read that overlaps a write is dropped and the report marked
 `build-db-in-flux`. Each of Run's stages gets a share of the analysis's
 deadline (see [Budgets](#budgets)); a stage past its share leaves the
-report partial, and it is uploaded so. A `log-unreadable` report is not:
-its log was gone by the read, or is not one Run reads, and the job is
-skipped as build log missing or unreadable.
+report partial, and it is uploaded so. A `log-unreadable` or `log-timeout`
+report is not, as it carries no tasks: the first's log was gone by the
+read, or is not one Run reads, and the job is skipped as build log missing
+or unreadable; the second's read ran out of time, and the job is skipped
+as analysis failed.
 
 ## Tradeoffs considered
 
