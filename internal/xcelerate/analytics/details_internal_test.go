@@ -291,3 +291,30 @@ func TestClient_PutInvocationDetails_RetriesARefusedConnection(t *testing.T) {
 	require.ErrorContains(t, err, "failed to perform HTTP request")
 	assert.Equal(t, 4, dials)
 }
+
+type closeRecorder struct {
+	io.Reader
+	closed bool
+}
+
+func (c *closeRecorder) Close() error {
+	c.closed = true
+
+	return nil
+}
+
+func TestClient_PutInvocationDetails_ClosesTheBodyOfAResponseItErrsOn(t *testing.T) {
+	body := &closeRecorder{Reader: bytes.NewReader(nil)}
+	client := newDetailsClient(t, "http://details.invalid", nil, log.NewLogger())
+	client.httpClient.HTTPClient.Transport = roundTripFunc(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusOK, Body: body}, nil
+	})
+	client.httpClient.CheckRetry = func(context.Context, *http.Response, error) (bool, error) {
+		return false, context.Canceled
+	}
+
+	err := client.PutInvocationDetails(context.Background(), "inv-1", struct{}{})
+
+	require.ErrorIs(t, err, context.Canceled)
+	assert.True(t, body.closed)
+}

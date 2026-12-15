@@ -44,10 +44,13 @@ func (c *Client) PutInvocationDetails(ctx context.Context, invocationID string, 
 	req.Header.Set("Version", detailsAPIVersion)
 
 	resp, err := c.httpClient.Do(req)
+	// A ctx ending after the response arrives returns it with the error.
+	if resp != nil {
+		defer resp.Body.Close()
+	}
 	if err != nil {
 		return fmt.Errorf("failed to perform HTTP request: %w", err)
 	}
-	defer resp.Body.Close()
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return unwrapError(resp)
