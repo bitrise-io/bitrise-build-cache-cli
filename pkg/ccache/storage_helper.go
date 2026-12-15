@@ -19,6 +19,7 @@ import (
 	authpkg "github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/auth"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/auth/live"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/blobstats"
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/browse"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/build_cache/kv"
 	iccache "github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/ccache"
 	ccacheanalytics "github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/ccache/analytics"
@@ -81,6 +82,8 @@ type StorageHelper struct {
 
 	// resolveCredential re-resolves before stats are sent. If nil, the live resolver is used.
 	resolveCredential func(ctx context.Context) (authpkg.Credential, authpkg.Origin, error)
+	// Test seam; empty in production.
+	analyticsURL string
 
 	// Session state
 	sessionMu    sync.RWMutex
@@ -292,38 +295,48 @@ func (h *StorageHelper) CollectAndSendStats(ctx context.Context, invocationIDOve
 		return
 	}
 
-	// After the activity check, like the analytics below it: a job that compiled no
-	// C++ has nothing to say on the job page either.
-	h.writeJobSummary(dl, ul, invocationID, stats)
+	// A job that compiled no C++ has nothing to say on the job page either.
+	h.reportAndSummarize(ctx, invocationID, parentID, stats, dl, ul, blobStats)
+}
 
+func (h *StorageHelper) reportAndSummarize(ctx context.Context, invocationID, parentID string, stats ccacheanalytics.CcacheStats, dl, ul int64, blobStats *blobstats.Snapshot) {
+	sent := false
 	if invocationID == "" {
 		h.logger.TWarnf("No invocation ID available for ccache stats, skipping analytics")
+	} else {
+		h.logger.TInfof("Ccache invocation ID: %s", invocationID)
+		h.logger.TInfof("Parent invocation ID: %s", parentID)
 
-		return
+		sent = h.report(ctx, invocationID, parentID, stats, dl, ul, blobStats)
 	}
 
-	h.logger.TInfof("Ccache invocation ID: %s", invocationID)
-	h.logger.TInfof("Parent invocation ID: %s", parentID)
-
-	h.report(ctx, invocationID, parentID, stats, dl, ul, blobStats)
+	// After report: the link's workspace comes from the credential the invocation was sent with.
+	h.writeJobSummary(dl, ul, invocationID, sent, stats)
 }
 
 // The ledger is local, so it is written even when the invocation cannot be sent.
-func (h *StorageHelper) report(ctx context.Context, invocationID, parentID string, stats ccacheanalytics.CcacheStats, dl, ul int64, blobStats *blobstats.Snapshot) {
-	h.sendInvocation(ctx, invocationID, parentID, stats, dl, ul, blobStats)
+func (h *StorageHelper) report(ctx context.Context, invocationID, parentID string, stats ccacheanalytics.CcacheStats, dl, ul int64, blobStats *blobstats.Snapshot) bool {
+	sent := h.sendInvocation(ctx, invocationID, parentID, stats, dl, ul, blobStats)
 	h.writeChildStatsLedger(invocationID, parentID, stats)
+
+	return sent
 }
 
-func (h *StorageHelper) sendInvocation(ctx context.Context, invocationID, parentID string, stats ccacheanalytics.CcacheStats, dl, ul int64, blobStats *blobstats.Snapshot) {
+func (h *StorageHelper) sendInvocation(ctx context.Context, invocationID, parentID string, stats ccacheanalytics.CcacheStats, dl, ul int64, blobStats *blobstats.Snapshot) bool {
 	if !h.refreshAuth(ctx) {
-		return
+		return false
 	}
 
-	client, err := ccacheanalytics.NewClient(configcommon.MultiplatformAnalyticsURL(h.params.Envs), authpkg.GradleToken(h.config.AuthConfig, h.config.AuthOrigin), h.logger)
+	analyticsURL := h.analyticsURL
+	if analyticsURL == "" {
+		analyticsURL = configcommon.MultiplatformAnalyticsURL(h.params.Envs)
+	}
+
+	client, err := ccacheanalytics.NewClient(analyticsURL, authpkg.GradleToken(h.config.AuthConfig, h.config.AuthOrigin), h.logger)
 	if err != nil {
 		h.logger.TWarnf("Failed to create analytics client for ccache stats: %v", err)
 
-		return
+		return false
 	}
 
 	h.registerInvocationRelation(ctx)
@@ -333,12 +346,16 @@ func (h *StorageHelper) sendInvocation(ctx context.Context, invocationID, parent
 	inv := ccacheanalytics.NewCcacheInvocation(invocationID, parentID, time.Now(), stats, dl, ul, blobStats, h.config.AuthConfig, metadata)
 	if err := client.PutCcacheInvocation(*inv); err != nil {
 		h.logger.TWarnf("Failed to send ccache invocation: %v", err)
+
+		return false
 	}
+
+	return true
 }
 
 // The same figures as the stats lines above, on the GitHub Actions job page. No
 // duration: a ccache session spans the build rather than one command.
-func (h *StorageHelper) writeJobSummary(downloaded, uploaded int64, invocationID string, stats ccacheanalytics.CcacheStats) {
+func (h *StorageHelper) writeJobSummary(downloaded, uploaded int64, invocationID string, sent bool, stats ccacheanalytics.CcacheStats) {
 	invocation := jobsummary.Invocation{
 		// ccache's own health, not the compile's exit code: a failed build whose
 		// ccache behaved is a ✅ here, which is what this row is about.
@@ -348,8 +365,17 @@ func (h *StorageHelper) writeJobSummary(downloaded, uploaded int64, invocationID
 		UploadedBytes:   &uploaded,
 	}
 
-	if invocationID != "" {
-		invocation.InvocationURL = "https://app.bitrise.io/build-cache/invocations/ccache/" + invocationID
+	if sent {
+		link, err := browse.BuildURL(browse.BuildURLParams{
+			WorkspaceID:  h.config.AuthConfig.WorkspaceID,
+			InvocationID: invocationID,
+			BuildTool:    "ccache",
+			BaseURL:      configcommon.SelectWebsiteBaseURL(h.params.Envs),
+		})
+		if err != nil {
+			h.logger.Debugf("No invocation link in the GitHub Actions job summary: %v", err)
+		}
+		invocation.InvocationURL = link
 	}
 
 	jobsummary.WriteAnnotation(invocation)
