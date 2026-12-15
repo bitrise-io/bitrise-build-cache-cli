@@ -214,7 +214,7 @@ func TestProducer_StopByEndsASlotWait(t *testing.T) {
 	}, time.Second, time.Millisecond)
 
 	release()
-	require.True(t, p.Wait(context.Background()))
+	waitIdle(t, p)
 	assert.Empty(t, started, "the waiting job never ran")
 	assert.Empty(t, putter.PutInvocationDetailsCalls())
 }

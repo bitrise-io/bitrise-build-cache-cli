@@ -122,7 +122,7 @@ func TestProducer_WaitCoversRunningAndSlotWaitingJobs(t *testing.T) {
 	assert.False(t, p.Wait(ctx), "jobs still running: the wait must end at its deadline")
 
 	release()
-	assert.True(t, p.Wait(context.Background()))
+	waitIdle(t, p)
 }
 
 func TestProducer_WaitCoversAJobSpawnedWhileAnotherRuns(t *testing.T) {
@@ -136,7 +136,7 @@ func TestProducer_WaitCoversAJobSpawnedWhileAnotherRuns(t *testing.T) {
 	p.Spawn(Job{InvocationID: "inv-2", LogPath: existingLog(t)})
 	release()
 
-	assert.True(t, <-waited)
+	assert.True(t, await(t, waited))
 	assert.Len(t, putter.PutInvocationDetailsCalls(), 2)
 }
 
@@ -158,7 +158,7 @@ func TestProducer_SpawnNeverBlocks(t *testing.T) {
 	await(t, spawned)
 
 	release()
-	assert.True(t, p.Wait(context.Background()))
+	waitIdle(t, p)
 }
 
 func TestProducer_NilIsNoOp(t *testing.T) {
@@ -202,7 +202,7 @@ func TestProducer_RunsAtMostTwoJobsAtOnce(t *testing.T) {
 	}
 
 	release()
-	assert.True(t, p.Wait(context.Background()))
+	waitIdle(t, p)
 	assert.Len(t, started, 1, "the third job runs once a slot frees")
 	assert.Equal(t, 2, peak)
 }
@@ -225,7 +225,7 @@ func TestProducer_SlotHeldThroughUpload(t *testing.T) {
 	assert.Len(t, run.recorded(), 2, "a third analysis must not start while two uploads hold the slots")
 
 	release()
-	assert.True(t, p.Wait(context.Background()))
+	waitIdle(t, p)
 	assert.Len(t, run.recorded(), 3)
 }
 
@@ -299,9 +299,9 @@ func TestProducer_AnalysisDeadlineCountsFromSpawn(t *testing.T) {
 				time.Sleep(300 * time.Millisecond)
 			}
 			release()
-			require.True(t, p.Wait(context.Background()))
+			waitIdle(t, p)
 
-			deadline := <-deadlines
+			deadline := await(t, deadlines)
 			assert.LessOrEqual(t, deadline.Sub(returned), tc.want)
 			assert.Greater(t, deadline.Sub(spawned), tc.want-time.Second)
 		})
@@ -344,7 +344,7 @@ func TestProducer_PanicReleasesTheSlot(t *testing.T) {
 	for i := range 3 {
 		p.Spawn(Job{InvocationID: fmt.Sprintf("inv-%d", i), LogPath: existingLog(t), Scheme: "panic"})
 	}
-	require.True(t, p.Wait(context.Background()))
+	waitIdle(t, p)
 	p.Spawn(Job{InvocationID: "inv-ok", LogPath: existingLog(t)})
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -658,6 +658,13 @@ func spawnAndWait(t *testing.T, p *Producer, job Job) {
 	t.Helper()
 
 	p.Spawn(job)
+	waitIdle(t, p)
+}
+
+// waitIdle fails the test rather than hang when a job never ends.
+func waitIdle(t *testing.T, p *Producer) {
+	t.Helper()
+
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	require.True(t, p.Wait(ctx))
