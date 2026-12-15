@@ -190,6 +190,7 @@ func TestClient_PutInvocationDetails_RetryReplaysTheSameBytes(t *testing.T) {
 	got := requests()
 	require.Len(t, got, 2)
 	assert.Equal(t, got[0].body, got[1].body)
+	assert.JSONEq(t, `{"schemaVersion":1,"report":{"k":"v"}}`, gunzipBody(t, got[1].body))
 	for _, h := range []string{"Authorization", "Content-Type", "Content-Encoding", "Version"} {
 		assert.Equal(t, got[0].headers.Get(h), got[1].headers.Get(h), h)
 	}
