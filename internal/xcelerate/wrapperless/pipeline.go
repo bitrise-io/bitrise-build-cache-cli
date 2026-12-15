@@ -326,7 +326,7 @@ func (p *Pipeline) FlushParent(ctx context.Context, parentInvocationID string) b
 
 // Child stats go before the PUT so the parent can aggregate them right away.
 func (p *Pipeline) onBucketReady(b Bucket) {
-	logMetrics := readBucketLog(b)
+	logMetrics := readBucketLog(b, p.Logger)
 	switch {
 	case logMetrics.Cancel == xcactivitylog.CancelCancelled:
 		b.Cancelled = true

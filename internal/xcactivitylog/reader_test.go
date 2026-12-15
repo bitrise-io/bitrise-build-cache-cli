@@ -67,6 +67,17 @@ func TestReadCompilationCacheMetrics_SingularHit(t *testing.T) {
 	assert.InDelta(t, float32(0.5), m.HitRate, 0.001)
 }
 
+func TestReadCompilationCacheMetrics_SingularTask(t *testing.T) {
+	dir := t.TempDir()
+	path := writeGzipped(t, dir, "singular-task.xcactivitylog", []byte("note: 1 hit / 1 cacheable task (100%)"))
+
+	m, err := xcactivitylog.ReadCompilationCacheMetrics(path)
+	require.NoError(t, err)
+	assert.Equal(t, xcactivitylog.OutcomeOK, m.Outcome)
+	assert.Equal(t, 1, m.Hits)
+	assert.Equal(t, 1, m.Total)
+}
+
 func TestReadCompilationCacheMetrics_WhitespaceVariations(t *testing.T) {
 	dir := t.TempDir()
 	// Multi-space / tab separators seen in live SLF samples.
@@ -155,7 +166,7 @@ func TestReadCompilationCacheMetrics_TruncatedGzip(t *testing.T) {
 }
 
 func TestReadCompilationCacheMetrics_RealSample(t *testing.T) {
-	// Fixture: CasProbe build (Xcode 26.x, logFormatVersion 11), ~405KB decompressed.
+	// Fixture: CasProbe build (Xcode 27.0, iPhoneSimulator27.0 SDK, SLF v13), ~405KB decompressed.
 	path := filepath.Join("testdata", "sample.xcactivitylog")
 
 	if _, err := os.Stat(path); os.IsNotExist(err) {
@@ -191,7 +202,7 @@ func TestReadHitRateFromManifest_OK(t *testing.T) {
 	rate, outcome, _ := xcactivitylog.ReadHitRateFromManifest(manifestPath, "AAAA.xcactivitylog", logger)
 	assert.Equal(t, xcactivitylog.OutcomeOK, outcome)
 	assert.InDelta(t, float32(0.7), rate, 0.001)
-	assert.NotContains(t, buf.String(), "[WARN]")
+	assert.Empty(t, buf.String())
 }
 
 func TestReadHitRateFromManifest_FileMissing_Debug(t *testing.T) {
@@ -204,7 +215,7 @@ func TestReadHitRateFromManifest_FileMissing_Debug(t *testing.T) {
 	rate, outcome, _ := xcactivitylog.ReadHitRateFromManifest(manifestPath, "AAAA.xcactivitylog", logger)
 	assert.Equal(t, xcactivitylog.OutcomeFileMissing, outcome)
 	assert.Zero(t, rate)
-	assert.NotContains(t, buf.String(), "[WARN]")
+	assert.Empty(t, buf.String())
 }
 
 func TestReadHitRateFromManifest_Empty_Debug(t *testing.T) {
@@ -217,7 +228,7 @@ func TestReadHitRateFromManifest_Empty_Debug(t *testing.T) {
 	rate, outcome, _ := xcactivitylog.ReadHitRateFromManifest(manifestPath, "AAAA.xcactivitylog", logger)
 	assert.Equal(t, xcactivitylog.OutcomeEmpty, outcome)
 	assert.Zero(t, rate)
-	assert.NotContains(t, buf.String(), "[WARN]")
+	assert.Empty(t, buf.String())
 }
 
 func TestReadHitRateFromManifest_Unparsed_Warn(t *testing.T) {
@@ -267,6 +278,24 @@ func TestReadCompilationCacheMetrics_BuildDescriptionHash(t *testing.T) {
 			name:        "with hit rate and hash",
 			body:        "header\nBuild description path: /Users/x/DD/Build/Intermediates.noindex/XCBuildData/ea6297e079ee1683905d008d83044b10.xcbuilddata\nnote: 7 hits / 10 cacheable tasks (70%)\n",
 			wantHash:    "ea6297e079ee1683905d008d83044b10",
+			wantOutcome: xcactivitylog.OutcomeOK,
+		},
+		{
+			name:        "same hash repeated",
+			body:        "Build description path: /DD/XCBuildData/ea6297e079ee1683905d008d83044b10.xcbuilddata\nnote: 7 hits / 10 cacheable tasks (70%)\nBuild description path: /DD/XCBuildData/ea6297e079ee1683905d008d83044b10.xcbuilddata\n",
+			wantHash:    "ea6297e079ee1683905d008d83044b10",
+			wantOutcome: xcactivitylog.OutcomeOK,
+		},
+		{
+			name:        "two build descriptions leave the hash empty",
+			body:        "Build description path: /DD/XCBuildData/ea6297e079ee1683905d008d83044b10.xcbuilddata\nnote: 7 hits / 10 cacheable tasks (70%)\nBuild description path: /DD/XCBuildData/0123456789abcdef0123456789abcdef.xcbuilddata\n",
+			wantHash:    "",
+			wantOutcome: xcactivitylog.OutcomeOK,
+		},
+		{
+			name:        "two build descriptions on one line leave the hash empty",
+			body:        "Build description path: /DD/XCBuildData/ea6297e079ee1683905d008d83044b10.xcbuilddata\rBuild description path: /DD/XCBuildData/0123456789abcdef0123456789abcdef.xcbuilddata\rnote: 7 hits / 10 cacheable tasks (70%)\n",
+			wantHash:    "",
 			wantOutcome: xcactivitylog.OutcomeOK,
 		},
 		{
