@@ -9,7 +9,7 @@
 | `report_edges.json` | Synthetic report (modelled on the doc's Output example) setting what Nuke does not: `sha256`, `missing`, a 0-reader row, the truncation and incomplete flags, 10 cause keys; with secrets and `/Users/fixture-user` paths planted |
 | `details_v1_edges.json` | `report_edges.json` redacted, in its envelope |
 
-The full and partial bodies' reports are also the test's input, so redaction must leave real args as they are.
+The full and partial bodies' reports are also the test's input, so redaction must leave their args as they are. None of those args holds a `=` or `,`, as a plan's `shell` commands are the only ones with args; `TestRedactor_KeepsRealCompilerArgs` keeps real ones that do.
 
 ## Regenerating full and partial
 

@@ -70,6 +70,25 @@ func TestRedactor_MasksSecretKeyedValues(t *testing.T) {
 	}, got.Tasks[0].Args)
 }
 
+func TestRedactor_KeepsRealCompilerArgs(t *testing.T) {
+	// From the Nuke B1 build's compile and codesign command lines.
+	args := []string{
+		"-DDEBUG=1",
+		"-D_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_DEBUG",
+		"-fmodules-prune-interval=86400",
+		"-fmodules-prune-after=345600",
+		"-Werror=return-type",
+		"-Werror=objc-root-class",
+		"-Werror=non-modular-include-in-framework-module",
+		"-Werror=deprecated-objc-isa-usage",
+		"-fmessage-length=0",
+		"-fmacro-backtrace-limit=0",
+		"--timestamp=none",
+	}
+
+	assert.Equal(t, args, Redactor{}.Redact(argsReport(args...)).Tasks[0].Args)
+}
+
 func TestRedactor_MasksDeclaredSecretValues(t *testing.T) {
 	envs := map[string]string{
 		EnvSecretKeyList: "MAPS_SDK_KEY, GH_PAT,KEYCHAIN_PASS,MATCH_PASSWORD,REPO_URL,SHORT,MISSING,EMPTY",
