@@ -226,7 +226,7 @@ func (p *Producer) recoverPanic(invocationID string) {
 		return
 	}
 
-	p.logger.Warnf("Invocation details analysis panicked id=%s", invocationID)
+	p.logger.Warnf("Invocation details job panicked id=%s", invocationID)
 	p.logger.Debugf("Invocation details panic id=%s: %v\n%s", invocationID, r, debug.Stack())
 }
 

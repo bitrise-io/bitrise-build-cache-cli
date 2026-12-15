@@ -326,7 +326,7 @@ func TestProducer_RecoversAPanic(t *testing.T) {
 
 			spawnAndWait(t, p, Job{InvocationID: "inv-1", LogPath: existingLog(t)})
 
-			assert.Equal(t, []string{"Invocation details analysis panicked id=inv-1"}, logger.lines("WARN"))
+			assert.Equal(t, []string{"Invocation details job panicked id=inv-1"}, logger.lines("WARN"))
 			assert.True(t, logger.debugHas("boom at /Users/someone/x"))
 		})
 	}
