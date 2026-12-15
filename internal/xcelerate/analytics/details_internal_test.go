@@ -71,6 +71,26 @@ func newDetailsClient(t *testing.T, baseURL string, tokenSupplier func() string,
 	return client
 }
 
+// putWithin puts under a ctx of timeout, failing the test rather than hanging when the call outlives it.
+func putWithin(t *testing.T, client *Client, timeout time.Duration) error {
+	t.Helper()
+
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+
+	done := make(chan error, 1)
+	go func() { done <- client.PutInvocationDetails(ctx, "inv-1", struct{}{}) }()
+
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(timeout + 2*time.Second):
+		t.Fatal("PutInvocationDetails outlived its ctx")
+
+		return nil
+	}
+}
+
 func gunzipBody(t *testing.T, b []byte) string {
 	t.Helper()
 
@@ -192,13 +212,8 @@ func TestClient_PutInvocationDetails_DeadlineCutsTheBackoff(t *testing.T) {
 	})
 	client := newDetailsClient(t, srv.URL, nil, log.NewLogger())
 
-	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
-	defer cancel()
-
-	start := time.Now()
-	err := client.PutInvocationDetails(ctx, "inv-1", struct{}{})
+	err := putWithin(t, client, 200*time.Millisecond)
 
 	require.ErrorIs(t, err, context.DeadlineExceeded)
-	assert.Less(t, time.Since(start), 5*time.Second)
 	assert.Len(t, requests(), 1)
 }
