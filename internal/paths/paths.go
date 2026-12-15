@@ -21,6 +21,9 @@ const (
 	// SystemdUserDirRelative is Linux's per-user systemd unit dir.
 	SystemdUserDirRelative = ".config/systemd/user"
 
+	// LocalBinRelative is the persistent, user-writable install dir.
+	LocalBinRelative = ".local/bin"
+
 	// BitriseRootRelative is the shared per-user dir under $HOME holding the cache root + stable CLI binary.
 	BitriseRootRelative = ".bitrise"
 
@@ -41,6 +44,9 @@ const (
 
 	// XcodeSelectLinkPath is the active-Xcode anchor symlink `xcode-select -s` maintains.
 	XcodeSelectLinkPath = "/var/db/xcode_select_link"
+
+	// SystemLocalBinDir is the system-wide install dir.
+	SystemLocalBinDir = "/usr/local/bin"
 
 	// AppleCASPluginRelative is the stock CAS plugin's position inside a developer dir.
 	AppleCASPluginRelative = "usr/lib/libToolchainCASPlugin.dylib"

@@ -11,6 +11,7 @@ import (
 	"github.com/bitrise-io/go-utils/v2/log"
 
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/auth/live"
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/clibin"
 	configcommon "github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/config/common"
 	gradleconfig "github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/config/gradle"
 	multiplatformconfig "github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/config/multiplatform"
@@ -110,11 +111,12 @@ func (a *Activator) Activate(ctx context.Context) error {
 	configcommon.LogCLIVersion(a.logger)
 	a.logger.TInfof("Activate Bitrise Build Cache for React Native")
 
-	if err := installDeps(ctx, a.logger, a.cpp != nil); err != nil {
+	installDir, err := installDeps(ctx, a.logger, a.cpp != nil)
+	if err != nil {
 		return fmt.Errorf("install dependencies: %w", err)
 	}
 
-	exportInstallDirToPath(a.logger) //nolint:contextcheck // envman export inside is fire-and-forget
+	exportInstallDirToPath(installDir, a.logger) //nolint:contextcheck // envman export inside is fire-and-forget
 
 	if a.gradle != nil {
 		a.logger.TInfof("Activating Gradle build cache...")
@@ -237,8 +239,14 @@ func (a *Activator) saveReactNativeMarker() error {
 // Private — sub-system activation
 // ---------------------------------------------------------------------------
 
-func exportInstallDirToPath(logger log.Logger) {
-	dir := dependencies.InstallDir
+// installDirShellRCBlockName is distinct from the xcelerate block so neither clobbers the other.
+const installDirShellRCBlockName = "Bitrise Build Cache install dir"
+
+func exportInstallDirToPath(dir string, logger log.Logger) {
+	if dir == "" {
+		return
+	}
+
 	envs := utils.AllEnvs()
 
 	currentPath := envs["PATH"]
@@ -249,16 +257,23 @@ func exportInstallDirToPath(logger log.Logger) {
 	newPath := dir + ":" + currentPath
 	exporter := envexport.New(envs, logger)
 	exporter.Export("PATH", newPath)
+	if fallbackDir, err := clibin.UserLocalBinDir(); err == nil && dir == fallbackDir {
+		exporter.ExportToShellRC(installDirShellRCBlockName, "export PATH="+shellQuote(dir)+`:"$PATH"`)
+	}
 
 	logger.TInfof("Added %s to PATH", dir)
 }
 
-func installDeps(ctx context.Context, logger log.Logger, doCpp bool) error {
+func shellQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+func installDeps(ctx context.Context, logger log.Logger, doCpp bool) (string, error) {
 	var tools []dependencies.Tool
 
 	cliTool, err := dependencies.CLITool()
 	if err != nil {
-		return fmt.Errorf("determine CLI tool: %w", err)
+		return "", fmt.Errorf("determine CLI tool: %w", err)
 	}
 
 	tools = append(tools, cliTool)
@@ -267,11 +282,12 @@ func installDeps(ctx context.Context, logger log.Logger, doCpp bool) error {
 		tools = append(tools, dependencies.CcacheTool())
 	}
 
-	if err := dependencies.EnsureAll(ctx, tools, logger); err != nil {
-		return fmt.Errorf("ensure dependencies: %w", err)
+	dir, err := dependencies.EnsureAll(ctx, tools, logger)
+	if err != nil {
+		return "", fmt.Errorf("ensure dependencies: %w", err)
 	}
 
-	return nil
+	return dir, nil
 }
 
 type gradleActivator struct {

@@ -15,10 +15,6 @@ import (
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/utils"
 )
 
-// LocalBinRelative is the $HOME-relative canonical persistent, on-PATH (once
-// the user opts in) install location shared by the CI and dev flows.
-const LocalBinRelative = ".local/bin"
-
 // InstallOpts controls how InstallCLIAt places the CLI.
 type InstallOpts struct {
 	// OsProxy is used for MkdirAll; nil falls back to os.MkdirAll.
@@ -38,7 +34,7 @@ func UserLocalBinDir() (string, error) {
 		return "", fmt.Errorf("resolve home dir: %w", err)
 	}
 
-	return filepath.Join(home, LocalBinRelative), nil
+	return filepath.Join(home, paths.LocalBinRelative), nil
 }
 
 // EnsureInstalledInUserLocalBin copies the running CLI to

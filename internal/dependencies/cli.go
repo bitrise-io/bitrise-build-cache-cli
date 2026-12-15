@@ -14,44 +14,44 @@ import (
 	"strings"
 
 	"github.com/bitrise-io/go-utils/v2/log"
+
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/clibin"
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/paths"
 )
 
-const (
-	cliBinaryName = "bitrise-build-cache"
-	cliModulePath = "github.com/bitrise-io/bitrise-build-cache-cli/v3"
-	// InstallDir is the directory where dependency binaries (CLI, ccache) are installed.
-	InstallDir = "/usr/local/bin"
-)
+const cliModulePath = "github.com/bitrise-io/bitrise-build-cache-cli/v3"
 
 // CLITool returns a Tool that installs the bitrise-build-cache binary
 // matching the version embedded in the current binary's module dependencies.
 // When the current process IS the CLI binary (e.g. dev builds via `go run`),
-// it self-installs by copying the running executable to InstallDir.
+// it self-installs by copying the running executable to the install dir.
 func CLITool() (Tool, error) {
 	version, err := cliVersion()
 	if err != nil {
 		return Tool{}, fmt.Errorf("determine CLI version: %w", err)
 	}
 
-	install := func(ctx context.Context, logger log.Logger) error {
+	install := func(ctx context.Context, dir string, logger log.Logger) error {
 		return installFromMirrors(
-			ctx, logger,
+			ctx, dir, logger,
 			[]string{
 				cliGitHubDownloadURL(version, runtime.GOOS, runtime.GOARCH),
 				cliGARDownloadURL(version, runtime.GOOS, runtime.GOARCH),
 			},
-			cliBinaryName,
+			paths.CLIBinaryName,
 		)
 	}
 
 	if isMainCLIBinary() {
-		install = func(_ context.Context, logger log.Logger) error {
-			return selfInstall(logger)
+		install = func(ctx context.Context, dir string, logger log.Logger) error {
+			_, _, err := clibin.InstallCLIAt(ctx, dir, clibin.InstallOpts{}, logger)
+
+			return err //nolint:wrapcheck
 		}
 	}
 
 	return Tool{
-		Name:    cliBinaryName,
+		Name:    paths.CLIBinaryName,
 		Version: version,
 		Install: install,
 	}, nil
@@ -66,47 +66,6 @@ func isMainCLIBinary() bool {
 	}
 
 	return info.Main.Path == cliModulePath
-}
-
-// selfInstall copies the running executable to InstallDir.
-// Used when the CLI is already running but not on PATH (e.g. `go run` dev builds).
-func selfInstall(logger log.Logger) error {
-	exePath, err := os.Executable()
-	if err != nil {
-		return fmt.Errorf("find current executable: %w", err)
-	}
-
-	exePath, err = filepath.EvalSymlinks(exePath)
-	if err != nil {
-		return fmt.Errorf("resolve executable symlinks: %w", err)
-	}
-
-	destPath := filepath.Join(InstallDir, cliBinaryName)
-	logger.Debugf("Self-installing: copying %s to %s", exePath, destPath)
-
-	src, err := os.Open(exePath)
-	if err != nil {
-		return fmt.Errorf("open current executable: %w", err)
-	}
-	defer src.Close()
-
-	dst, err := os.Create(destPath)
-	if err != nil {
-		return fmt.Errorf("create destination: %w", err)
-	}
-	defer dst.Close()
-
-	if _, err := io.Copy(dst, src); err != nil {
-		os.Remove(destPath)
-
-		return fmt.Errorf("copy executable: %w", err)
-	}
-
-	if err := os.Chmod(destPath, 0o755); err != nil {
-		return fmt.Errorf("chmod: %w", err)
-	}
-
-	return nil
 }
 
 func cliVersion() (string, error) {
@@ -135,20 +94,20 @@ func cliVersion() (string, error) {
 func cliGitHubDownloadURL(version, goos, goarch string) string {
 	return fmt.Sprintf(
 		"https://github.com/bitrise-io/bitrise-build-cache-cli/releases/download/v%s/%s_%s_%s_%s.tar.gz",
-		version, cliBinaryName, version, goos, goarch,
+		version, paths.CLIBinaryName, version, goos, goarch,
 	)
 }
 
 func cliGARDownloadURL(version, goos, goarch string) string {
-	pkg := fmt.Sprintf("%s_%s_%s.tar.gz", cliBinaryName, goos, goarch)
-	filename := fmt.Sprintf("%s_%s_%s_%s.tar.gz", cliBinaryName, version, goos, goarch)
+	pkg := fmt.Sprintf("%s_%s_%s.tar.gz", paths.CLIBinaryName, goos, goarch)
+	filename := fmt.Sprintf("%s_%s_%s_%s.tar.gz", paths.CLIBinaryName, version, goos, goarch)
 
 	return garDownloadURL(pkg, version, filename)
 }
 
 // installFromMirrors tries each URL in order; returns once one succeeds.
 // On total failure the joined error chain is returned.
-func installFromMirrors(ctx context.Context, logger log.Logger, urls []string, binaryName string) error {
+func installFromMirrors(ctx context.Context, dir string, logger log.Logger, urls []string, binaryName string) error {
 	if len(urls) == 0 {
 		return fmt.Errorf("no download URLs provided for %s", binaryName)
 	}
@@ -158,7 +117,7 @@ func installFromMirrors(ctx context.Context, logger log.Logger, urls []string, b
 	for i, url := range urls {
 		logger.Debugf("Trying mirror %d/%d: %s", i+1, len(urls), url)
 
-		err := downloadAndExtract(ctx, url, binaryName)
+		err := downloadAndExtract(ctx, url, dir, binaryName)
 		if err == nil {
 			if i > 0 {
 				logger.Infof("Installed %s from fallback mirror %d/%d", binaryName, i+1, len(urls))
@@ -174,14 +133,14 @@ func installFromMirrors(ctx context.Context, logger log.Logger, urls []string, b
 	return fmt.Errorf("all %d mirrors failed for %s: %w", len(urls), binaryName, errors.Join(errs...))
 }
 
-func downloadAndExtract(ctx context.Context, url, binaryName string) error {
+func downloadAndExtract(ctx context.Context, url, dir, binaryName string) error {
 	resp, err := downloadFile(ctx, url)
 	if err != nil {
 		return fmt.Errorf("download: %w", err)
 	}
 	defer resp.Close()
 
-	destPath := filepath.Join(InstallDir, binaryName)
+	destPath := filepath.Join(dir, binaryName)
 	if err := extractBinaryFromTarGz(resp, binaryName, destPath); err != nil {
 		return fmt.Errorf("extract binary: %w", err)
 	}
