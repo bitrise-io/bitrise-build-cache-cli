@@ -82,6 +82,16 @@ type selfMarshaled struct {
 
 func (selfMarshaled) MarshalJSON() ([]byte, error) { return []byte(`{}`), nil }
 
+type ptrTextMarshaled struct {
+	Name string `json:"name"`
+}
+
+func (*ptrTextMarshaled) MarshalText() ([]byte, error) { return nil, nil }
+
+type selfMarshaledArgs []string
+
+func (selfMarshaledArgs) MarshalJSON() ([]byte, error) { return []byte(`[]`), nil }
+
 func TestWalkFields_ReportsAnUnsupportedLeaf(t *testing.T) {
 	type nested struct {
 		Envs map[string]string `json:"envs"`
@@ -89,8 +99,10 @@ func TestWalkFields_ReportsAnUnsupportedLeaf(t *testing.T) {
 	type Embedded struct {
 		Promoted string `json:"promoted"`
 	}
+	type Tagged struct{}
 	type report struct {
 		Embedded
+		Tagged `json:"tagged"`
 
 		Name     string        `json:"name"`
 		Ptr      *string       `json:"ptr"`
@@ -98,15 +110,20 @@ func TestWalkFields_ReportsAnUnsupportedLeaf(t *testing.T) {
 		Wait     time.Duration `json:"wait"`
 		Untagged string
 		Other    string
-		Skipped  string          `json:"-"`
-		Custom   selfMarshaled   `json:"custom"`
-		Customs  []selfMarshaled `json:"customs"`
+		Skipped  string            `json:"-"`
+		Custom   selfMarshaled     `json:"custom"`
+		Customs  []selfMarshaled   `json:"customs"`
+		Text     ptrTextMarshaled  `json:"text"`
+		Args     selfMarshaledArgs `json:"args"`
 	}
 
 	fields, unsupported := walkFields(reflect.TypeFor[report]())
 
-	assert.ElementsMatch(t, []string{"ptr", "items[].envs", "custom", "customs"}, unsupported)
+	assert.ElementsMatch(t, []string{"tagged", "ptr", "items[].envs", "custom", "customs", "text", "args"}, unsupported)
 	assert.ElementsMatch(t, []string{"promoted", "name", "wait", "Untagged", "Other"}, slices.Collect(maps.Keys(fields)))
+
+	_, unsupported = walkFields(reflect.TypeFor[selfMarshaled]())
+	assert.Equal(t, []string{""}, unsupported)
 }
 
 func TestRedactor_HandlesEachStringFieldByItsClass(t *testing.T) {
@@ -153,6 +170,10 @@ func reportFields() map[string]reflect.Type {
 // walkFields also returns the leaves whose kind it can't tell holds no string, so none goes unclassified.
 func walkFields(typ reflect.Type) (map[string]reflect.Type, []string) {
 	fields := map[string]reflect.Type{}
+	if marshalsItself(typ) {
+		return fields, []string{""}
+	}
+
 	var unsupported []string
 	collectFields(typ, "", fields, &unsupported)
 
@@ -168,7 +189,7 @@ func collectFields(typ reflect.Type, prefix string, out map[string]reflect.Type,
 
 		path := prefix + name
 		switch {
-		case marshalsItself(f.Type):
+		case f.Anonymous && f.Type.Kind() == reflect.Struct, marshalsItself(f.Type):
 			*unsupported = append(*unsupported, path)
 		case f.Type.Kind() == reflect.Struct && f.Type != timeType:
 			collectFields(f.Type, path+".", out, unsupported)
@@ -193,16 +214,19 @@ func isScalar(typ reflect.Type) bool {
 	return typ == timeType || slices.Contains(scalars, typ.Kind())
 }
 
-// jsonName is f's key in encoding/json's output; false for a field it leaves out or, as an embedded struct, flattens.
+// jsonName is f's key in encoding/json's output; false for a field it leaves out or, as an untagged embedded struct, flattens.
 func jsonName(f reflect.StructField) (string, bool) {
 	tag := f.Tag.Get("json")
-	if !f.IsExported() || tag == "-" || f.Anonymous && f.Type.Kind() == reflect.Struct {
-		return "", false
-	}
-
 	name, _, _ := strings.Cut(tag, ",")
-	if name == "" {
-		name = f.Name
+	switch {
+	case tag == "-":
+		return "", false
+	case f.Anonymous && f.Type.Kind() == reflect.Struct:
+		return name, name != ""
+	case !f.IsExported():
+		return "", false
+	case name == "":
+		return f.Name, true
 	}
 
 	return name, true
@@ -215,9 +239,10 @@ func hasJSONName(f reflect.StructField, name string) bool {
 }
 
 func marshalsItself(typ reflect.Type) bool {
-	if typ.Kind() == reflect.Slice {
-		typ = typ.Elem()
-	}
+	return implementsMarshaler(typ) || typ.Kind() == reflect.Slice && implementsMarshaler(typ.Elem())
+}
+
+func implementsMarshaler(typ reflect.Type) bool {
 	ptr := reflect.PointerTo(typ)
 
 	return typ != timeType && (ptr.Implements(jsonMarshaler) || ptr.Implements(textMarshaler))
