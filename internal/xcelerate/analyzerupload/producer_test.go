@@ -3,6 +3,7 @@
 package analyzerupload
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -429,6 +430,45 @@ func TestProducer_NotBeforeSkipsAPreviousBuildsLog(t *testing.T) {
 			assert.Len(t, run.recorded(), tc.wantRuns)
 			if tc.wantRuns == 0 {
 				assert.True(t, logger.debugHas("the newest build log predates the build"))
+			}
+		})
+	}
+}
+
+func TestProducer_KeepsHostPathsAtDebug(t *testing.T) {
+	dd := t.TempDir()
+	predated := t.TempDir()
+	writeLogs(t, predated, "previous.xcactivitylog")
+
+	for name, tc := range map[string]struct {
+		job      Job
+		run      runFunc
+		hostPath string
+	}{
+		"Run warnings": {job: Job{LogPath: dd + "/b.xcactivitylog"}, run: func(context.Context, string, buildanalyzer.RunOptions) (buildanalyzer.Report, []error, error) {
+			return testReport(), []error{errors.New("read " + dd + "/build.db: in flux")}, nil
+		}},
+		"Run error": {job: Job{LogPath: dd + "/b.xcactivitylog"}, run: func(context.Context, string, buildanalyzer.RunOptions) (buildanalyzer.Report, []error, error) {
+			return buildanalyzer.Report{}, nil, errors.New("buildanalyzer.Run: open " + dd)
+		}},
+		"panic value": {job: Job{LogPath: dd + "/b.xcactivitylog"}, run: func(context.Context, string, buildanalyzer.RunOptions) (buildanalyzer.Report, []error, error) {
+			panic("index out of range in " + dd)
+		}},
+		"no Logs/Build":       {job: Job{Roots: prefixmap.Roots{DerivedDataPath: dd}}, run: reportRun(testReport())},
+		"predated newest log": {job: Job{NotBefore: time.Now(), Roots: prefixmap.Roots{DerivedDataPath: predated}}, run: reportRun(testReport()), hostPath: predated},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p, logger := newTestProducer(t, okPutter(), Budgets{}, tc.run)
+			tc.job.InvocationID = "inv-1"
+
+			spawnAndWait(t, p, tc.job)
+
+			hostPath := cmp.Or(tc.hostPath, dd)
+			assert.True(t, logger.debugHas(hostPath), "the path is still logged at Debug")
+			for _, e := range logger.all() {
+				if e.level != "DEBUG" {
+					assert.NotContains(t, e.line, hostPath, e.level)
+				}
 			}
 		})
 	}
