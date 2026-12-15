@@ -52,6 +52,8 @@ const (
 	CIProviderGitHubActions = "github-actions"
 	// CIProviderGitLabCI ...
 	CIProviderGitLabCI = "gitlab-ci"
+	// CIProviderBuildKite ...
+	CIProviderBuildKite = "buildkite"
 )
 
 type CommandFunc func(string, ...string) (string, error)
@@ -95,6 +97,10 @@ func DetectCIProvider(envs map[string]string, osProxy utils.OsProxy) string {
 		// https://docs.gitlab.com/ci/variables/predefined_variables/
 		return CIProviderGitLabCI
 	}
+	if envs["BUILDKITE"] == "true" {
+		// https://buildkite.com/docs/pipelines/configure/environment-variables
+		return CIProviderBuildKite
+	}
 	if envs["BITRISE_IO"] != "" && envs["BITRISE_BUILD_SLUG"] != "" {
 		// https://devcenter.bitrise.io/en/references/available-environment-variables.html
 		// Build Hub sets BITRISE_IO but not BITRISE_BUILD_SLUG
@@ -112,6 +118,18 @@ func detectExternalIDs(provider string, envs map[string]string) (string, string,
 		return envs["GITHUB_REPOSITORY"], envs["GITHUB_RUN_ID"], envs["GITHUB_JOB"]
 	case CIProviderGitLabCI:
 		return envs["CI_PROJECT_PATH"], envs["CI_PIPELINE_ID"], envs["CI_JOB_NAME"]
+	case CIProviderBuildKite:
+		workflow := envs["BUILDKITE_STEP_KEY"]
+		if workflow == "" {
+			workflow = envs["BUILDKITE_LABEL"]
+		}
+
+		appID := ""
+		if org, pipeline := envs["BUILDKITE_ORGANIZATION_SLUG"], envs["BUILDKITE_PIPELINE_SLUG"]; org != "" && pipeline != "" {
+			appID = org + "/" + pipeline
+		}
+
+		return appID, envs["BUILDKITE_BUILD_ID"], workflow
 	default:
 		return "", "", ""
 	}
@@ -197,6 +215,10 @@ func generateGitMetadata(logger log.Logger, commandFunc CommandFunc, envs map[st
 
 	// Branch
 	branch := envs["BITRISE_GIT_BRANCH"]
+	// Tag builds can set BUILDKITE_BRANCH to the tag name.
+	if branch == "" && envs["BUILDKITE_TAG"] == "" {
+		branch = envs["BUILDKITE_BRANCH"]
+	}
 	if branch == "" {
 		branch, err = commandFunc("git", "branch", "--show-current")
 		if err != nil {
@@ -245,6 +267,10 @@ func resolveDefaultBranch(logger log.Logger, commandFunc CommandFunc, envs map[s
 		return ""
 	case CIProviderGitLabCI:
 		if branch := envs["CI_DEFAULT_BRANCH"]; branch != "" {
+			return branch
+		}
+	case CIProviderBuildKite:
+		if branch := envs["BUILDKITE_PIPELINE_DEFAULT_BRANCH"]; branch != "" {
 			return branch
 		}
 	case CIProviderGitHubActions:

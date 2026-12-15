@@ -46,6 +46,7 @@ func Setup() func() {
 		"CIRCLECI",
 		"GITHUB_ACTIONS",
 		"GITLAB_CI",
+		"BUILDKITE",
 		"BITRISE_IO",
 		"BITRISE_BUILD_SLUG",
 		"GITHUB_ENV",
