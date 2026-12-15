@@ -166,6 +166,24 @@ func TestProducer_StopByCutsOffAnInFlightUpload(t *testing.T) {
 	assert.Equal(t, []string{"Invocation details upload cut off at the exit deadline id=inv-1: failed to perform HTTP request: context canceled"}, logger.lines("WARN"))
 }
 
+type redactFunc func(buildanalyzer.Report) buildanalyzer.Report
+
+func (f redactFunc) Redact(rep buildanalyzer.Report) buildanalyzer.Report { return f(rep) }
+
+func TestProducer_StopDuringRedactionSkipsTheUpload(t *testing.T) {
+	putter := okPutter()
+	p, logger := newTestProducer(t, putter, Budgets{}, reportRun(testReport()))
+
+	p.upload("inv-1", testReport(), redactFunc(func(rep buildanalyzer.Report) buildanalyzer.Report {
+		p.StopBy(time.Now().Add(-time.Second))
+
+		return rep
+	}))
+
+	assert.Empty(t, putter.PutInvocationDetailsCalls())
+	assert.Equal(t, []string{"Invocation details upload skipped id=inv-1: past the exit deadline"}, logger.lines("INFO"))
+}
+
 func TestProducer_StopByEarliestDeadlineWins(t *testing.T) {
 	for name, offsets := range map[string][]time.Duration{
 		"earlier after later": {time.Hour, 50 * time.Millisecond},

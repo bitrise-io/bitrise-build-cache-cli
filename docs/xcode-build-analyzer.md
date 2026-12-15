@@ -1785,7 +1785,9 @@ copy of the Report:
 A Producer runs at most two jobs at once, each holding its slot through
 the upload. A job's analysis budget counts from its spawn, a wait for a
 slot included, and its upload's from the upload's start; both end at the
-host's exit deadline (`StopBy`). A successful or skipped upload is logged
+host's exit deadline (`StopBy`), which also ends the body's encode but lets
+Run's final path normalization and a redaction already started finish. A
+successful or skipped upload is logged
 at Info, a failed or cut-off upload and a recovered panic at Warn; the
 rest, Run's warnings included, is at Debug, as it can name host paths. A
 job holds its log, build.db snapshot, Report, the redacted copy and the

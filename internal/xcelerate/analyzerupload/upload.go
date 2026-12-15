@@ -14,7 +14,8 @@ type detailsPutter interface {
 	PutInvocationDetails(ctx context.Context, invocationID string, report any) error
 }
 
-// StopBy cuts off every analysis, slot wait and upload still running at deadline and skips the jobs that would start later.
+// StopBy cuts off every slot wait, analysis stage, body encode and upload still running at deadline and skips the jobs that would start later;
+// Run's final path normalization and a redaction already started finish first.
 // A deadline already past stops before StopBy returns; the earliest deadline set wins, and a stop cannot be undone.
 func (p *Producer) StopBy(deadline time.Time) {
 	if p == nil {
@@ -53,6 +54,11 @@ func (p *Producer) upload(invocationID string, rep buildanalyzer.Report, r redac
 	}
 
 	redacted := r.Redact(rep)
+	if p.stopped() {
+		p.logSkippedPastDeadline(invocationID)
+
+		return
+	}
 
 	ctx, cancel := context.WithTimeout(p.stopCtx, p.budgets.Upload)
 	defer cancel()

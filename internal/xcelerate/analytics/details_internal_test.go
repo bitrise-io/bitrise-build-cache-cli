@@ -380,6 +380,33 @@ func TestClient_PutInvocationDetails_StreamsTheBytesEncodeWould(t *testing.T) {
 	assert.Equal(t, want.String(), gunzipBody(t, reqs[0].body))
 }
 
+type cancelMidStream struct{ cancel context.CancelFunc }
+
+func (c cancelMidStream) WriteJSON(w io.Writer) error {
+	if _, err := io.WriteString(w, "["); err != nil {
+		return fmt.Errorf("write: %w", err)
+	}
+	c.cancel()
+	if _, err := io.WriteString(w, "]"); err != nil {
+		return fmt.Errorf("write: %w", err)
+	}
+
+	return nil
+}
+
+func TestClient_PutInvocationDetails_ContextEndsTheEncode(t *testing.T) {
+	srv, requests := newDetailsServer(t, respondWith(http.StatusOK, ""))
+	client := newDetailsClient(t, srv.URL, nil, log.NewLogger())
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	err := client.PutInvocationDetails(ctx, "inv-1", cancelMidStream{cancel: cancel})
+
+	require.ErrorIs(t, err, context.Canceled)
+	require.ErrorContains(t, err, "encode invocation details")
+	assert.Empty(t, requests())
+}
+
 func TestClient_PutInvocationDetails_StreamErrorSendsNothing(t *testing.T) {
 	srv, requests := newDetailsServer(t, respondWith(http.StatusOK, ""))
 	client := newDetailsClient(t, srv.URL, nil, log.NewLogger())
