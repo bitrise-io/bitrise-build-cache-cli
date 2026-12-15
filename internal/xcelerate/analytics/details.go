@@ -29,7 +29,7 @@ type detailsEnvelope struct {
 	Report        any `json:"report"`
 }
 
-// PutInvocationDetails sends report as the invocation's details; ctx bounds every attempt and the waits between them.
+// PutInvocationDetails sends report as the invocation's details; ctx bounds the encode, every attempt and the waits between them.
 func (c *Client) PutInvocationDetails(ctx context.Context, invocationID string, report any) error {
 	requestURL := fmt.Sprintf("%s/invocations/%s/%s", c.baseURL, invocationID, invocationDetailsPath)
 
