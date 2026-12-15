@@ -3,6 +3,7 @@ package analyzerupload
 
 import (
 	"context"
+	"fmt"
 	"maps"
 	"os"
 	"runtime/debug"
@@ -167,8 +168,8 @@ func (p *Producer) run(job Job, analysisDeadline time.Time) {
 	}
 
 	logPath, skip := resolveLog(job)
-	if skip != "" {
-		p.logger.Debugf("Invocation details skipped id=%s: %s", id, skip)
+	if skip.class != "" {
+		p.logSkipped(id, skip)
 
 		return
 	}
@@ -186,7 +187,7 @@ func (p *Producer) run(job Job, analysisDeadline time.Time) {
 		if p.cutOff(err) {
 			p.logSkippedPastDeadline(id)
 		} else {
-			p.logger.Debugf("Invocation details dropped id=%s: no free analysis slot within %s", id, p.budgets.Analysis)
+			p.logSkipped(id, skipReason{"no free analysis slot", fmt.Sprintf("no free analysis slot within %s", p.budgets.Analysis)})
 		}
 
 		return
@@ -203,7 +204,7 @@ func (p *Producer) run(job Job, analysisDeadline time.Time) {
 
 		return
 	case err != nil:
-		p.logger.Debugf("Invocation details analysis failed id=%s: %s", id, describe(err))
+		p.logSkipped(id, skipReason{"analysis failed", "analysis failed: " + describe(err)})
 
 		return
 	}
@@ -229,33 +230,48 @@ func (p *Producer) recoverPanic(invocationID string) {
 	p.logger.Debugf("Invocation details panic id=%s: %v\n%s", invocationID, r, debug.Stack())
 }
 
+// skipReason's class is logged at Info, so it must not name a host path; detail goes to Debug.
+type skipReason struct {
+	class, detail string
+}
+
+func (p *Producer) logSkipped(invocationID string, skip skipReason) {
+	p.logger.Infof("Invocation details skipped id=%s: %s", invocationID, skip.class)
+	p.logger.Debugf("Invocation details skipped id=%s: %s", invocationID, skip.detail)
+}
+
+const (
+	skipNoLog      = "no build log"
+	skipUnreadable = "build log missing or unreadable"
+)
+
 // resolveLog returns the log to analyze, or why the job is skipped.
-func resolveLog(job Job) (string, string) {
+func resolveLog(job Job) (string, skipReason) {
 	dd := job.Roots.DerivedDataPath
 	switch {
 	case job.LogPath != "":
-		return job.LogPath, ""
+		return job.LogPath, skipReason{}
 	case dd == "":
-		return "", "no build log or DerivedData"
+		return "", skipReason{skipNoLog, "no build log or DerivedData"}
 	}
 
 	newest, err := activitylog.MostRecent(dd)
 	switch {
 	case err != nil:
-		return "", "find the newest build log: " + err.Error()
+		return "", skipReason{skipNoLog, "find the newest build log: " + err.Error()}
 	case newest == "":
-		return "", "no build log under " + dd
+		return "", skipReason{skipNoLog, "no build log under " + dd}
 	}
 
 	info, err := os.Stat(newest)
 	switch {
 	case err != nil:
-		return "", "stat the newest build log: " + err.Error()
+		return "", skipReason{skipUnreadable, "stat the newest build log: " + err.Error()}
 	case predates(info.ModTime(), job.NotBefore):
-		return "", "the newest build log predates the build: " + newest
+		return "", skipReason{"build log predates the build", "the newest build log predates the build: " + newest}
 	}
 
-	return newest, ""
+	return newest, skipReason{}
 }
 
 // predates compares a whole-second mtime, as HFS+ stamps, against notBefore's second, and any other mtime exactly.

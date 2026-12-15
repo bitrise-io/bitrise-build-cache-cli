@@ -269,8 +269,8 @@ func TestProducer_AnAnalysisTimeoutIsNotCutOffByALaterStop(t *testing.T) {
 
 	spawnAndWait(t, p, Job{InvocationID: "inv-1", LogPath: "b.xcactivitylog"})
 
-	assert.True(t, logger.debugHas("analysis failed id=inv-1: buildanalyzer.Run: timed out"))
-	assert.Empty(t, logger.lines("INFO"))
+	assert.True(t, logger.debugHas("skipped id=inv-1: analysis failed: buildanalyzer.Run: timed out"))
+	assert.Equal(t, []string{"Invocation details skipped id=inv-1: analysis failed"}, logger.lines("INFO"))
 }
 
 func TestDescribe_HidesDeadlineText(t *testing.T) {

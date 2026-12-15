@@ -94,7 +94,7 @@ func TestProducer_SkipsAJobWithoutInvocationID(t *testing.T) {
 	assert.True(t, logger.debugHas("no invocation ID"))
 }
 
-func TestProducer_RunFailureIsDebugOnly(t *testing.T) {
+func TestProducer_RunFailureIsASkip(t *testing.T) {
 	putter := okPutter()
 	p, logger := newTestProducer(t, putter, Budgets{}, func(context.Context, string, buildanalyzer.RunOptions) (buildanalyzer.Report, []error, error) {
 		return buildanalyzer.Report{}, []error{errors.New("read build.db: in flux")}, fmt.Errorf("buildanalyzer.Run: %w", context.DeadlineExceeded)
@@ -103,9 +103,9 @@ func TestProducer_RunFailureIsDebugOnly(t *testing.T) {
 	spawnAndWait(t, p, Job{InvocationID: "inv-1", LogPath: "b.xcactivitylog"})
 
 	assert.Empty(t, putter.PutInvocationDetailsCalls())
-	assert.True(t, logger.debugHas("analysis failed id=inv-1: buildanalyzer.Run: timed out"))
+	assert.True(t, logger.debugHas("skipped id=inv-1: analysis failed: buildanalyzer.Run: timed out"))
 	assert.True(t, logger.debugHas("analysis warning id=inv-1: read build.db: in flux"))
-	assert.Empty(t, logger.lines("INFO"))
+	assert.Equal(t, []string{"Invocation details skipped id=inv-1: analysis failed"}, logger.lines("INFO"))
 	assert.Empty(t, logger.lines("WARN"))
 }
 
@@ -238,7 +238,7 @@ func TestProducer_WaitingJobGivesUpAtItsAnalysisDeadline(t *testing.T) {
 	<-started
 	<-started
 	p.Spawn(Job{InvocationID: "inv-3", LogPath: "b.xcactivitylog"})
-	assert.Eventually(t, func() bool { return logger.debugHas("dropped id=inv-3: no free analysis slot within 50ms") }, 2*time.Second, time.Millisecond)
+	assert.Eventually(t, func() bool { return logger.debugHas("skipped id=inv-3: no free analysis slot within 50ms") }, 2*time.Second, time.Millisecond)
 
 	release()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -246,6 +246,7 @@ func TestProducer_WaitingJobGivesUpAtItsAnalysisDeadline(t *testing.T) {
 	require.True(t, p.Wait(ctx))
 	assert.Empty(t, started, "the dropped job never ran")
 	assert.NotContains(t, putIDs(putter), "inv-3")
+	assert.Contains(t, logger.lines("INFO"), "Invocation details skipped id=inv-3: no free analysis slot")
 }
 
 func TestProducer_ASpentAnalysisBudgetDropsTheJobEvenWithAFreeSlot(t *testing.T) {
@@ -257,7 +258,7 @@ func TestProducer_ASpentAnalysisBudgetDropsTheJobEvenWithAFreeSlot(t *testing.T)
 	}
 
 	assert.Empty(t, run.recorded())
-	assert.True(t, logger.debugHas("dropped id=inv-0: no free analysis slot"))
+	assert.True(t, logger.debugHas("skipped id=inv-0: no free analysis slot"))
 }
 
 func TestProducer_AnalysisDeadlineCountsFromSpawn(t *testing.T) {
@@ -409,6 +410,7 @@ func TestProducer_SkipsWithoutALog(t *testing.T) {
 			assert.Empty(t, run.recorded())
 			assert.Empty(t, putter.PutInvocationDetailsCalls())
 			assert.True(t, logger.debugHas("skipped id=inv-1: "+tc.want))
+			assert.Equal(t, []string{"Invocation details skipped id=inv-1: no build log"}, logger.lines("INFO"))
 		})
 	}
 }
@@ -442,6 +444,7 @@ func TestProducer_NotBeforeSkipsAPreviousBuildsLog(t *testing.T) {
 			assert.Len(t, run.recorded(), tc.wantRuns)
 			if tc.wantRuns == 0 {
 				assert.True(t, logger.debugHas("the newest build log predates the build"))
+				assert.Equal(t, []string{"Invocation details skipped id=inv-1: build log predates the build"}, logger.lines("INFO"))
 			}
 		})
 	}
@@ -456,18 +459,19 @@ func TestProducer_KeepsHostPathsAtDebug(t *testing.T) {
 		job      Job
 		run      runFunc
 		hostPath string
+		wantInfo string
 	}{
 		"Run warnings": {job: Job{LogPath: dd + "/b.xcactivitylog"}, run: func(context.Context, string, buildanalyzer.RunOptions) (buildanalyzer.Report, []error, error) {
 			return testReport(), []error{errors.New("read " + dd + "/build.db: in flux")}, nil
-		}},
+		}, wantInfo: "Invocation details uploaded id=inv-1"},
 		"Run error": {job: Job{LogPath: dd + "/b.xcactivitylog"}, run: func(context.Context, string, buildanalyzer.RunOptions) (buildanalyzer.Report, []error, error) {
 			return buildanalyzer.Report{}, nil, errors.New("buildanalyzer.Run: open " + dd)
-		}},
+		}, wantInfo: "Invocation details skipped id=inv-1: analysis failed"},
 		"panic value": {job: Job{LogPath: dd + "/b.xcactivitylog"}, run: func(context.Context, string, buildanalyzer.RunOptions) (buildanalyzer.Report, []error, error) {
 			panic("index out of range in " + dd)
 		}},
-		"no Logs/Build":       {job: Job{Roots: prefixmap.Roots{DerivedDataPath: dd}}, run: reportRun(testReport())},
-		"predated newest log": {job: Job{NotBefore: time.Now(), Roots: prefixmap.Roots{DerivedDataPath: predated}}, run: reportRun(testReport()), hostPath: predated},
+		"no Logs/Build":       {job: Job{Roots: prefixmap.Roots{DerivedDataPath: dd}}, run: reportRun(testReport()), wantInfo: "Invocation details skipped id=inv-1: no build log"},
+		"predated newest log": {job: Job{NotBefore: time.Now(), Roots: prefixmap.Roots{DerivedDataPath: predated}}, run: reportRun(testReport()), hostPath: predated, wantInfo: "Invocation details skipped id=inv-1: build log predates the build"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			p, logger := newTestProducer(t, okPutter(), Budgets{}, tc.run)
@@ -477,6 +481,9 @@ func TestProducer_KeepsHostPathsAtDebug(t *testing.T) {
 
 			hostPath := cmp.Or(tc.hostPath, dd)
 			assert.True(t, logger.debugHas(hostPath), "the path is still logged at Debug")
+			if tc.wantInfo != "" {
+				assert.Equal(t, []string{tc.wantInfo}, logger.lines("INFO"))
+			}
 			for _, e := range logger.all() {
 				if e.level != "DEBUG" {
 					assert.NotContains(t, e.line, hostPath, e.level)

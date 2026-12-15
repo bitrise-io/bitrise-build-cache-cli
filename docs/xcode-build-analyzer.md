@@ -1786,10 +1786,14 @@ A Producer runs at most two jobs at once, each holding its slot through
 the upload. A job's analysis budget counts from its spawn, a wait for a
 slot included, and its upload's from the upload's start; both end at the
 host's exit deadline (`StopBy`), which also ends the body's encode but lets
-Run's final path normalization and a redaction already started finish. A
-successful or skipped upload is logged
-at Info, a failed or cut-off upload and a recovered panic at Warn; the
-rest, Run's warnings included, is at Debug, as it can name host paths. A
+Run's final path normalization and a redaction already started finish.
+A successful upload is logged at Info, and so is a skipped job, by its
+reason and without host paths: no build log, build log missing or
+unreadable, build log predates the build, no free analysis slot, analysis
+failed, or past the exit deadline. A failed or cut-off upload and a
+recovered panic are logged at Warn; the rest, a job without an invocation
+ID, the paths and errors behind a skip and Run's warnings included, is at
+Debug, as it can name host paths. A
 job holds its log, build.db snapshot, Report, the redacted copy and the
 gzipped body; tasks reach gzip one at a time, the rest of the JSON whole.
 One M-series Mac measured a peak heap of ~2.5 MiB for Nuke's edit build
