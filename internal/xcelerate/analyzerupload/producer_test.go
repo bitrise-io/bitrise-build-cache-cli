@@ -339,6 +339,14 @@ func TestProducer_PanicReleasesTheSlot(t *testing.T) {
 	assert.Equal(t, []string{"inv-ok"}, putIDs(putter))
 }
 
+func TestNewProducer_LogsTheMaskedSecretCount(t *testing.T) {
+	logger := &recordingLogger{}
+
+	NewProducer(okPutter(), map[string]string{EnvSecretKeyList: "A,B", "A": "secret-one", "B": "secret-two"}, logger, Budgets{})
+
+	assert.Equal(t, []string{"Invocation details: masking 2 declared secret values"}, logger.lines("DEBUG"))
+}
+
 func TestProducer_UsesTheJobsLogPathAsIs(t *testing.T) {
 	run := &fakeRun{}
 	p, _ := newTestProducer(t, okPutter(), Budgets{}, run.run)

@@ -377,3 +377,14 @@ func TestRedactor_ScrubsTheHomeDirFromTheBuildText(t *testing.T) {
 	assert.Equal(t, "file:///^home/App", got.Scheme)
 	assert.Equal(t, "build -project /^home/App.xcodeproj", got.Command)
 }
+
+func TestRedactor_SecretValueCount(t *testing.T) {
+	assert.Zero(t, NewRedactor(nil, "").SecretValueCount())
+	assert.Equal(t, 2, NewRedactor(map[string]string{
+		EnvSecretKeyList: "A, B,C,D,MISSING",
+		"A":              "secret-one",
+		"B":              "secret-two",
+		"C":              "secret-one",
+		"D":              "abc",
+	}, "").SecretValueCount(), "distinct values of 4+ characters")
+}

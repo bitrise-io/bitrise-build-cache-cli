@@ -75,6 +75,8 @@ func NewProducer(client detailsPutter, envs map[string]string, logger log.Logger
 		budgets.Upload = defaultUploadBudget
 	}
 
+	logger.Debugf("Invocation details: masking %d declared secret values", NewRedactor(envs, "").SecretValueCount())
+
 	stopCtx, stopCancel := context.WithCancel(context.Background())
 
 	return &Producer{

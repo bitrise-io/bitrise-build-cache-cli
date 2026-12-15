@@ -99,6 +99,11 @@ func (r Redactor) Redact(rep buildanalyzer.Report) buildanalyzer.Report {
 	return rep
 }
 
+// SecretValueCount is how many distinct declared secret values the Redactor masks.
+func (r Redactor) SecretValueCount() int {
+	return len(r.secretValues)
+}
+
 // Private — rules
 
 func (r Redactor) redact(s string, rule func(string) string) string {
