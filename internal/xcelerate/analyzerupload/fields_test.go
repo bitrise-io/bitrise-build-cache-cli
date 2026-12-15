@@ -68,6 +68,29 @@ func TestReportStringFields_AreAllClassified(t *testing.T) {
 	assert.ElementsMatch(t, want, got, "classify the new string field in stringFieldClasses, or drop the removed one")
 }
 
+func TestReportFields_HaveOnlyKindsTheWalkClassifies(t *testing.T) {
+	_, unsupported := walkFields(reflect.TypeFor[buildanalyzer.Report]())
+
+	assert.Empty(t, unsupported, "extend walkFields to the new field's kind, then classify it")
+}
+
+func TestWalkFields_ReportsAnUnsupportedLeaf(t *testing.T) {
+	type nested struct {
+		Envs map[string]string `json:"envs"`
+	}
+	type report struct {
+		Name  string        `json:"name"`
+		Ptr   *string       `json:"ptr"`
+		Items []nested      `json:"items"`
+		Wait  time.Duration `json:"wait"`
+	}
+
+	fields, unsupported := walkFields(reflect.TypeFor[report]())
+
+	assert.ElementsMatch(t, []string{"ptr", "items[].envs"}, unsupported)
+	assert.ElementsMatch(t, []string{"name", "wait"}, slices.Collect(maps.Keys(fields)))
+}
+
 func TestRedactor_HandlesEachStringFieldByItsClass(t *testing.T) {
 	const (
 		secret = "CANARYSECRETVALUE"
@@ -100,13 +123,21 @@ var timeType = reflect.TypeFor[time.Time]() //nolint:gochecknoglobals
 
 // reportFields maps the JSON path of every exported leaf field of a Report to its type.
 func reportFields() map[string]reflect.Type {
-	fields := map[string]reflect.Type{}
-	collectFields(reflect.TypeFor[buildanalyzer.Report](), "", fields)
+	fields, _ := walkFields(reflect.TypeFor[buildanalyzer.Report]())
 
 	return fields
 }
 
-func collectFields(typ reflect.Type, prefix string, out map[string]reflect.Type) {
+// walkFields also returns the leaves whose kind it can't tell holds no string, so none goes unclassified.
+func walkFields(typ reflect.Type) (map[string]reflect.Type, []string) {
+	fields := map[string]reflect.Type{}
+	var unsupported []string
+	collectFields(typ, "", fields, &unsupported)
+
+	return fields, unsupported
+}
+
+func collectFields(typ reflect.Type, prefix string, out map[string]reflect.Type, unsupported *[]string) {
 	for _, f := range reflect.VisibleFields(typ) {
 		if !f.IsExported() {
 			continue
@@ -115,12 +146,28 @@ func collectFields(typ reflect.Type, prefix string, out map[string]reflect.Type)
 		path := prefix + jsonName(f)
 		switch {
 		case f.Type.Kind() == reflect.Struct && f.Type != timeType:
-			collectFields(f.Type, path+".", out)
-		case f.Type.Kind() == reflect.Slice && f.Type.Elem().Kind() == reflect.Struct:
-			collectFields(f.Type.Elem(), path+"[].", out)
-		default:
+			collectFields(f.Type, path+".", out, unsupported)
+		case f.Type.Kind() == reflect.Slice && f.Type.Elem().Kind() == reflect.Struct && f.Type.Elem() != timeType:
+			collectFields(f.Type.Elem(), path+"[].", out, unsupported)
+		case isScalar(f.Type) || isStringish(f.Type):
 			out[path] = f.Type
+		default:
+			*unsupported = append(*unsupported, path)
 		}
+	}
+}
+
+func isScalar(typ reflect.Type) bool {
+	switch typ.Kind() {
+	case reflect.Bool,
+		reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64,
+		reflect.Float32, reflect.Float64:
+		return true
+	case reflect.Struct:
+		return typ == timeType
+	default:
+		return false
 	}
 }
 
