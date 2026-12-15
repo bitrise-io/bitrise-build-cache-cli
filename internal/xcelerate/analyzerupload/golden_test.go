@@ -77,6 +77,27 @@ func TestPutInvocationDetails_GoldenV1Body(t *testing.T) {
 	}
 }
 
+// The streamed body must be byte-identical to encoding the whole envelope at once.
+func TestPutInvocationDetails_StreamsWhatEncodingWould(t *testing.T) {
+	for name, tc := range goldenCases {
+		t.Run(name, func(t *testing.T) {
+			rep := readGoldenBody(t, tc.body).Report
+			require.Implements(t, (*interface{ WriteJSON(w io.Writer) error })(nil), rep)
+			srv, reqs := newGoldenServer(t)
+			client, err := analytics.NewClient(srv.URL, nil, log.NewLogger())
+			require.NoError(t, err)
+
+			require.NoError(t, client.PutInvocationDetails(context.Background(), "inv-golden", rep))
+
+			var want bytes.Buffer
+			require.NoError(t, json.NewEncoder(&want).Encode(goldenBody{SchemaVersion: 1, Report: rep}))
+			sent := reqs()
+			require.Len(t, sent, 1)
+			assert.Equal(t, want.String(), gunzip(t, sent[0].body))
+		})
+	}
+}
+
 func TestGoldenBodies_SetEveryReportField(t *testing.T) {
 	reports := make([]reflect.Value, 0, len(goldenCases))
 	for _, tc := range goldenCases {

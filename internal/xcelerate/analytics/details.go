@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 
 	"github.com/hashicorp/go-retryablehttp"
@@ -16,6 +17,11 @@ const (
 	detailsAPIVersion     = "1"
 	detailsSchemaVersion  = 1
 )
+
+// jsonStreamer writes the bytes json.Marshal would without holding them all.
+type jsonStreamer interface {
+	WriteJSON(w io.Writer) error
+}
 
 type detailsEnvelope struct {
 	SchemaVersion int `json:"schemaVersion"`
@@ -62,8 +68,8 @@ func gzipDetailsEnvelope(report any) ([]byte, error) {
 	var buf bytes.Buffer
 	zw := gzip.NewWriter(&buf)
 
-	if err := json.NewEncoder(zw).Encode(detailsEnvelope{SchemaVersion: detailsSchemaVersion, Report: report}); err != nil {
-		return nil, fmt.Errorf("encode: %w", err)
+	if err := writeDetailsEnvelope(zw, report); err != nil {
+		return nil, err
 	}
 
 	if err := zw.Close(); err != nil {
@@ -71,4 +77,28 @@ func gzipDetailsEnvelope(report any) ([]byte, error) {
 	}
 
 	return buf.Bytes(), nil
+}
+
+// writeDetailsEnvelope writes what json.NewEncoder(w).Encode(detailsEnvelope{…}) would.
+func writeDetailsEnvelope(w io.Writer, report any) error {
+	streamer, ok := report.(jsonStreamer)
+	if !ok {
+		if err := json.NewEncoder(w).Encode(detailsEnvelope{SchemaVersion: detailsSchemaVersion, Report: report}); err != nil {
+			return fmt.Errorf("encode: %w", err)
+		}
+
+		return nil
+	}
+
+	if _, err := fmt.Fprintf(w, `{"schemaVersion":%d,"report":`, detailsSchemaVersion); err != nil {
+		return fmt.Errorf("encode: %w", err)
+	}
+	if err := streamer.WriteJSON(w); err != nil {
+		return fmt.Errorf("encode: %w", err)
+	}
+	if _, err := io.WriteString(w, "}\n"); err != nil {
+		return fmt.Errorf("encode: %w", err)
+	}
+
+	return nil
 }

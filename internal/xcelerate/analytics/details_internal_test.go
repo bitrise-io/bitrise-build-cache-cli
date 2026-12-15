@@ -6,6 +6,9 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -339,4 +342,48 @@ func TestClient_PutInvocationDetails_FollowsAFoundAsGet(t *testing.T) {
 	assert.Equal(t, http.MethodGet, reqs[1].method)
 	assert.Equal(t, "/login", reqs[1].path)
 	assert.Empty(t, reqs[1].body)
+}
+
+type streamedReport struct {
+	v   any
+	err error
+}
+
+func (s streamedReport) WriteJSON(w io.Writer) error {
+	if s.err != nil {
+		return s.err
+	}
+	b, err := json.Marshal(s.v)
+	if err != nil {
+		return fmt.Errorf("marshal: %w", err)
+	}
+	if _, err := w.Write(b); err != nil {
+		return fmt.Errorf("write: %w", err)
+	}
+
+	return nil
+}
+
+func TestClient_PutInvocationDetails_StreamsTheBytesEncodeWould(t *testing.T) {
+	srv, requests := newDetailsServer(t, respondWith(http.StatusOK, ""))
+	client := newDetailsClient(t, srv.URL, nil, log.NewLogger())
+	report := map[string]any{"title": "<App> & \u2028", "tasks": []int{1, 2}}
+
+	require.NoError(t, client.PutInvocationDetails(context.Background(), "inv-1", streamedReport{v: report}))
+
+	var want bytes.Buffer
+	require.NoError(t, json.NewEncoder(&want).Encode(detailsEnvelope{SchemaVersion: detailsSchemaVersion, Report: report}))
+	reqs := requests()
+	require.Len(t, reqs, 1)
+	assert.Equal(t, want.String(), gunzipBody(t, reqs[0].body))
+}
+
+func TestClient_PutInvocationDetails_StreamErrorSendsNothing(t *testing.T) {
+	srv, requests := newDetailsServer(t, respondWith(http.StatusOK, ""))
+	client := newDetailsClient(t, srv.URL, nil, log.NewLogger())
+
+	err := client.PutInvocationDetails(context.Background(), "inv-1", streamedReport{err: errors.New("boom")})
+
+	require.ErrorContains(t, err, "boom")
+	assert.Empty(t, requests())
 }
