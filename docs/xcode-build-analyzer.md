@@ -1669,9 +1669,13 @@ key names one task.
   log naming none takes the newest regular plan only if a build used it
   within the archive's times, else `build-plan-missing` or
   `newer-build-data`.
-- **Redaction is heuristic (S9).** A declared secret value inside a key or
-  path, or one shorter than 4 characters, is sent; a declared value that is
-  a common word masks every occurrence of it in the redacted fields.
+- **Redaction is heuristic (S9).** An undeclared secret is masked only as
+  a secret-keyed `KEY=VALUE` or a URL's userinfo; any other form, such as a
+  flag and its value as two args, an `Authorization:` header or a quoted
+  value with spaces in `build.command`, is sent. A declared value shorter
+  than 4 characters is sent, and nothing in a key or path is masked; a
+  declared value that is a common word masks every occurrence of it in the
+  redacted fields.
 - **A DerivedData under no root is sent as is (S7).** `build.derivedDataPath`
   maps through home and the project only; one elsewhere, such as a CI dir
   under `/tmp`, keeps its absolute path, as input files outside every root
