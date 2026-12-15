@@ -320,7 +320,7 @@ func TestClient_PutInvocationDetails_ClosesTheBodyOfAResponseItErrsOn(t *testing
 	assert.True(t, body.closed)
 }
 
-// Pins the shared client's redirect policy: a 302 is followed as a bodiless GET whose 2xx passes.
+// Pins the shared client's redirect policy.
 func TestClient_PutInvocationDetails_FollowsAFoundAsGet(t *testing.T) {
 	srv, requests := newDetailsServer(t, func(n int, w http.ResponseWriter, r *http.Request) {
 		if n == 1 {

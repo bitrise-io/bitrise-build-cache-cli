@@ -463,9 +463,10 @@ whose key names a secret (`TOKEN`, `SECRET`, `PASS`, `API_KEY`,
 others by `?`, `#`, `&`, `;` or `,`, as in a URL; a URL's userinfo; and
 every value (4+ characters) of the env vars `BITRISE_SECRET_ENV_KEY_LIST`
 names, exactly as declared. Each becomes `[REDACTED]`. The home dir left in
-them, raw or percent-encoded, as inside a `file://` URL, becomes `/^home`. Keys and
-paths are normalized, never masked, as other fields reference them byte for
-byte. Redaction works on a copy; the analysis's own report is unchanged.
+them, raw or percent-encoded, as inside a `file://` URL, becomes `/^home`.
+Keys and paths are normalized, never masked, as other fields reference them
+byte for byte. Redaction works on a copy; the analysis's own report is
+unchanged.
 
 **Switch.** Off by default. `activate xcode --details-upload` turns it on
 in the xcelerate config; `BITRISE_BUILD_CACHE_XCODE_DETAILS_UPLOAD`
@@ -1695,7 +1696,7 @@ key names one task.
 | S6 | `Task.ValueChanged` from `computed_at` == `info.iteration`, none on a build.db's first build; `skipped-failed-input` and `skipped-not-started` from the value's kind (`builddb.IsPropagatedFailure`, `builddb.IsSkippedCommand`), with no `ValueChanged`, root cause or attribution of their own. `Task.ValueHash`, a SHA-256 prefix of the value, on every task whose rule matched, for the server to compare two builds' reports. |
 | S6b | `Report.InputFiles` from build.db: the plan's Commands' input file nodes, directory trees expanded through their `S` and `D` rules, Xcode and toolchain files left out, and the container's `Package.resolved`, which no Command reads, capped at 20,000 by class; project regular files hashed (`filehash.HashAll`) while their stat matches llbuild's, within `HashBudget`; `InputFilesTruncated`, `InputFileHashesIncomplete`. `PlanRoots`, and `Report.NormalizePaths` over every path in the report, one key space kept, through the new `prefixmap` package the wrapper's prefix maps also use. |
 | S7 | `Run`, one entry point: a share of the deadline per stage with a 10 % reserve, `partial` and `unjoined`, a warning for each, build.db paired with the log by its mtime and a plan standing in for an unnamed one by its dir's, `build.planHash`, `build.derivedDataPath`, `build.iteration`, `build.scheme`, `build.command`. |
-| S9 (ACI-5714) | The wire contract: `analytics.PutInvocationDetails` (`{schemaVersion, report}` envelope, gzipped, `Version: 1`); `analyzerupload.Redactor`; golden v1 bodies (full, partial, synthetic edges), a field-classification guard and a field-coverage guard. |
+| S9 | The wire contract: `analytics.PutInvocationDetails` (`{schemaVersion, report}` envelope, gzipped, `Version: 1`); `analyzerupload.Redactor`; golden v1 bodies (full, partial, synthetic edges), a field-classification guard and a field-coverage guard. |
 | S10 | Producer: analyze, then upload, off the build's path; uploader with a deadline (`StopBy`); switch-gated spawn. |
 | S11 | The details-upload switch and the wrapper host. |
 | S12 | The proxy hosts (enricher, wrapperless emitter) with the shutdown budget. |
@@ -1770,7 +1771,7 @@ in `buildanalyzer`, which nothing under it imports.
 The analyzer only reads what Xcode already wrote, and runs only when the
 details upload is switched on. A host spawns the Producer after the
 invocation PUT; it analyzes off the build's path and uploads a redacted
-copy of the Report; the analysis's own report is unchanged:
+copy of the Report:
 
 - the xcodebuild wrapper, on the `-derivedDataPath` it gave xcodebuild
   (skipped when Xcode picked its own). Its exit waits up to 30 s for the

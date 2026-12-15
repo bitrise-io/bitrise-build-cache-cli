@@ -48,7 +48,7 @@ type redactor interface {
 
 var _ redactor = Redactor{}
 
-// Redactor masks secrets in, and scrubs the home dir from, the argv and free-text fields of a copy of a Report.
+// Redactor masks secrets in, and scrubs the home dir from, a Report's argv and free-text fields.
 type Redactor struct {
 	secretValues []string
 	homes        []string

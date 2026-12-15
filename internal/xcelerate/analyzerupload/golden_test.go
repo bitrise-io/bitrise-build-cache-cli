@@ -44,7 +44,7 @@ var goldenCases = map[string]goldenCase{ //nolint:gochecknoglobals
 	"edges":   {input: "testdata/report_edges.json", body: "testdata/details_v1_edges.json"},
 }
 
-// Pins the v1 wire shape, as a change detector until the backend consumes it: a renamed Report JSON tag or a changed envelope fails here.
+// Pins the v1 wire shape, as a change detector until the backend consumes it.
 func TestPutInvocationDetails_GoldenV1Body(t *testing.T) {
 	for name, tc := range goldenCases {
 		t.Run(name, func(t *testing.T) {
