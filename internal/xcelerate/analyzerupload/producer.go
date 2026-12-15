@@ -1,0 +1,208 @@
+// Package analyzerupload analyzes an invocation's build and uploads its redacted Report as the invocation's details — see docs/xcode-build-analyzer.md.
+package analyzerupload
+
+import (
+	"context"
+	"maps"
+	"runtime/debug"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/bitrise-io/go-utils/v2/log"
+
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/buildanalyzer"
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/prefixmap"
+)
+
+const (
+	defaultAnalysisBudget = 60 * time.Second
+	defaultUploadBudget   = 20 * time.Second
+	// maxConcurrentJobs bounds memory: a job holds its log, build.db snapshot and Report until its upload ends.
+	maxConcurrentJobs = 2
+)
+
+// Budgets bound a job's analysis, counted from Spawn, and its upload, counted from the upload's start; zero or less is 60 s and 20 s.
+type Budgets struct {
+	Analysis time.Duration
+	Upload   time.Duration
+}
+
+// Job is one invocation's build to analyze and upload as that invocation's details.
+type Job struct {
+	// InvocationID is the invocation the host saved; empty skips the job.
+	InvocationID string
+	LogPath      string
+	// Roots go to Run as they are; Roots.Home is also the home redaction scrubs.
+	Roots   prefixmap.Roots
+	Scheme  string
+	Command string
+}
+
+type runFunc func(ctx context.Context, logPath string, opts buildanalyzer.RunOptions) (buildanalyzer.Report, []error, error)
+
+// Producer analyzes and uploads Jobs off the host's path. A nil Producer runs nothing; a zero Producer is not usable.
+type Producer struct {
+	client  detailsPutter
+	envs    map[string]string
+	logger  log.Logger
+	budgets Budgets
+	runFn   runFunc
+	slots   chan struct{}
+
+	mu     sync.Mutex
+	active int
+	idle   chan struct{}
+}
+
+// NewProducer masks the values of the envs EnvSecretKeyList names in every upload; client and logger must not be nil.
+func NewProducer(client detailsPutter, envs map[string]string, logger log.Logger, budgets Budgets) *Producer {
+	if budgets.Analysis <= 0 {
+		budgets.Analysis = defaultAnalysisBudget
+	}
+	if budgets.Upload <= 0 {
+		budgets.Upload = defaultUploadBudget
+	}
+
+	return &Producer{
+		client:  client,
+		envs:    maps.Clone(envs),
+		logger:  logger,
+		budgets: budgets,
+		runFn:   buildanalyzer.Run,
+		slots:   make(chan struct{}, maxConcurrentJobs),
+	}
+}
+
+// Spawn analyzes and uploads job on a new goroutine, without blocking; its analysis budget starts now, a wait for a free slot included.
+func (p *Producer) Spawn(job Job) {
+	if p == nil {
+		return
+	}
+
+	analysisDeadline := time.Now().Add(p.budgets.Analysis)
+	p.begin()
+
+	go p.run(job, analysisDeadline)
+}
+
+// Wait blocks until no spawned job is left (true) or ctx ends (false).
+func (p *Producer) Wait(ctx context.Context) bool {
+	if p == nil {
+		return true
+	}
+
+	for {
+		p.mu.Lock()
+		if p.active == 0 {
+			p.mu.Unlock()
+
+			return true
+		}
+		idle := p.idle
+		p.mu.Unlock()
+
+		select {
+		case <-idle:
+		case <-ctx.Done():
+			return false
+		}
+	}
+}
+
+// Private — one job
+
+func (p *Producer) begin() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	if p.active == 0 {
+		p.idle = make(chan struct{})
+	}
+	p.active++
+}
+
+func (p *Producer) end() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	p.active--
+	if p.active == 0 {
+		close(p.idle)
+	}
+}
+
+func (p *Producer) run(job Job, analysisDeadline time.Time) {
+	defer p.end()
+	defer p.recoverPanic(job.InvocationID)
+
+	id := job.InvocationID
+	if id == "" {
+		p.logger.Debugf("Invocation details skipped: no invocation ID")
+
+		return
+	}
+
+	logPath, skip := resolveLog(job)
+	if skip != "" {
+		p.logger.Debugf("Invocation details skipped id=%s: %s", id, skip)
+
+		return
+	}
+
+	ctx, cancel := context.WithDeadline(context.Background(), analysisDeadline)
+	defer cancel()
+
+	select {
+	case p.slots <- struct{}{}:
+		defer func() { <-p.slots }()
+	case <-ctx.Done():
+		p.logger.Debugf("Invocation details dropped id=%s: no free analysis slot within %s", id, p.budgets.Analysis)
+
+		return
+	}
+
+	start := time.Now()
+	report, warnings, err := p.runFn(ctx, logPath, buildanalyzer.RunOptions{Roots: job.Roots, Scheme: job.Scheme, Command: job.Command})
+	for _, w := range warnings {
+		p.logger.Debugf("Invocation details analysis warning id=%s: %s", id, describe(w))
+	}
+	if err != nil {
+		p.logger.Debugf("Invocation details analysis failed id=%s: %s", id, describe(err))
+
+		return
+	}
+
+	elapsed := time.Since(start).Round(time.Millisecond)
+	if report.Partial != "" {
+		p.logger.Debugf("Invocation details analyzed id=%s in %s (partial: %s)", id, elapsed, report.Partial)
+	} else {
+		p.logger.Debugf("Invocation details analyzed id=%s in %s", id, elapsed)
+	}
+
+	p.upload(id, report, NewRedactor(p.envs, job.Roots.Home))
+}
+
+// recoverPanic keeps the panic value out of the Warn line, as it can hold host paths.
+func (p *Producer) recoverPanic(invocationID string) {
+	r := recover()
+	if r == nil {
+		return
+	}
+
+	p.logger.Warnf("Invocation details analysis panicked id=%s", invocationID)
+	p.logger.Debugf("Invocation details panic id=%s: %v\n%s", invocationID, r, debug.Stack())
+}
+
+func resolveLog(job Job) (string, string) {
+	if job.LogPath == "" {
+		return "", "no build log"
+	}
+
+	return job.LogPath, ""
+}
+
+// describe keeps Go's deadline text out of the logs, where e2e gates read it as a proxy timeout.
+func describe(err error) string {
+	return strings.ReplaceAll(err.Error(), context.DeadlineExceeded.Error(), "timed out")
+}

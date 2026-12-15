@@ -1,0 +1,521 @@
+//go:build unit
+
+package analyzerupload
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"runtime"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/buildanalyzer"
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/prefixmap"
+)
+
+func TestProducer_UploadsTheJobsReport(t *testing.T) {
+	putter, sent := capturingPutter(nil)
+	p, logger := newTestProducer(t, putter, Budgets{}, reportRun(testReport()))
+
+	spawnAndWait(t, p, Job{InvocationID: "inv-1", LogPath: "build.xcactivitylog"})
+
+	calls := putter.PutInvocationDetailsCalls()
+	require.Len(t, calls, 1)
+	assert.Equal(t, "inv-1", calls[0].InvocationID)
+	want, err := json.Marshal(testReport())
+	require.NoError(t, err)
+	assert.JSONEq(t, string(want), sent()[0])
+	assert.Equal(t, []string{"Invocation details uploaded id=inv-1"}, logger.lines("INFO"))
+	assert.Empty(t, logger.lines("WARN"))
+}
+
+func TestProducer_PassesTheJobToRun(t *testing.T) {
+	run := &fakeRun{}
+	p, _ := newTestProducer(t, okPutter(), Budgets{}, run.run)
+	roots := prefixmap.Roots{Home: "/Users/someone", ProjectDir: "/src/App", DerivedDataPath: "/dd", ProjectTempDir: "/tmp/p"}
+
+	spawnAndWait(t, p, Job{InvocationID: "inv-1", LogPath: "/dd/Logs/Build/b.xcactivitylog", Roots: roots, Scheme: "App", Command: "build [App / Debug]"})
+
+	calls := run.recorded()
+	require.Len(t, calls, 1)
+	assert.Equal(t, "/dd/Logs/Build/b.xcactivitylog", calls[0].logPath)
+	assert.Equal(t, buildanalyzer.RunOptions{Roots: roots, Scheme: "App", Command: "build [App / Debug]"}, calls[0].opts)
+}
+
+func TestProducer_UploadsARedactedCopy(t *testing.T) {
+	const home = "/Users/someone"
+	rep := buildanalyzer.Report{Tasks: []buildanalyzer.Task{{Key: "t", Args: []string{home + "/x", "file://" + home + "/y", "--sig=declared-secret"}}}}
+	putter, sent := capturingPutter(nil)
+	envs := map[string]string{EnvSecretKeyList: "SIGNING", "SIGNING": "declared-secret"}
+	p, _ := newTestProducer(t, putter, Budgets{}, reportRun(rep))
+	p.envs = envs
+
+	spawnAndWait(t, p, Job{InvocationID: "inv-1", LogPath: "b.xcactivitylog", Roots: prefixmap.Roots{Home: home}})
+
+	require.Len(t, sent(), 1)
+	var got buildanalyzer.Report
+	require.NoError(t, json.Unmarshal([]byte(sent()[0]), &got))
+	assert.Equal(t, []string{"/^home/x", "file:///^home/y", "--sig=[REDACTED]"}, got.Tasks[0].Args)
+	assert.Equal(t, []string{home + "/x", "file://" + home + "/y", "--sig=declared-secret"}, rep.Tasks[0].Args, "Run's own report is left as it is")
+}
+
+func TestProducer_UploadsAPartialReportAsIs(t *testing.T) {
+	putter, sent := capturingPutter(nil)
+	p, logger := newTestProducer(t, putter, Budgets{}, reportRun(buildanalyzer.Report{Partial: buildanalyzer.PartialNewerBuildData, Unjoined: []string{"build.db"}}))
+
+	spawnAndWait(t, p, Job{InvocationID: "inv-1", LogPath: "b.xcactivitylog"})
+
+	require.Len(t, sent(), 1)
+	assert.Contains(t, sent()[0], `"partial":"newer-build-data"`)
+	assert.True(t, logger.debugHas("(partial: newer-build-data)"))
+	assert.Equal(t, []string{"Invocation details uploaded id=inv-1"}, logger.lines("INFO"))
+}
+
+func TestProducer_SkipsAJobWithoutInvocationID(t *testing.T) {
+	run := &fakeRun{}
+	putter := okPutter()
+	p, logger := newTestProducer(t, putter, Budgets{}, run.run)
+
+	spawnAndWait(t, p, Job{LogPath: "b.xcactivitylog"})
+
+	assert.Empty(t, run.recorded())
+	assert.Empty(t, putter.PutInvocationDetailsCalls())
+	assert.True(t, logger.debugHas("no invocation ID"))
+}
+
+func TestProducer_RunFailureIsDebugOnly(t *testing.T) {
+	putter := okPutter()
+	p, logger := newTestProducer(t, putter, Budgets{}, func(context.Context, string, buildanalyzer.RunOptions) (buildanalyzer.Report, []error, error) {
+		return buildanalyzer.Report{}, []error{errors.New("read build.db: in flux")}, fmt.Errorf("buildanalyzer.Run: %w", context.DeadlineExceeded)
+	})
+
+	spawnAndWait(t, p, Job{InvocationID: "inv-1", LogPath: "b.xcactivitylog"})
+
+	assert.Empty(t, putter.PutInvocationDetailsCalls())
+	assert.True(t, logger.debugHas("analysis failed id=inv-1: buildanalyzer.Run: timed out"))
+	assert.True(t, logger.debugHas("analysis warning id=inv-1: read build.db: in flux"))
+	assert.Empty(t, logger.lines("INFO"))
+	assert.Empty(t, logger.lines("WARN"))
+}
+
+func TestProducer_WaitCoversRunningAndSlotWaitingJobs(t *testing.T) {
+	gate, release := newGate(t)
+	p, _ := newTestProducer(t, okPutter(), Budgets{}, gatedRun(gate, nil))
+
+	for i := range 3 {
+		p.Spawn(Job{InvocationID: fmt.Sprintf("inv-%d", i), LogPath: "b.xcactivitylog"})
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	assert.False(t, p.Wait(ctx), "jobs still running: the wait must end at its deadline")
+
+	release()
+	assert.True(t, p.Wait(context.Background()))
+}
+
+func TestProducer_WaitCoversAJobSpawnedDuringWait(t *testing.T) {
+	gate, release := newGate(t)
+	putter := okPutter()
+	p, _ := newTestProducer(t, putter, Budgets{}, gatedRun(gate, nil))
+	p.Spawn(Job{InvocationID: "inv-1", LogPath: "b.xcactivitylog"})
+
+	waited := make(chan bool)
+	go func() { waited <- p.Wait(context.Background()) }()
+	p.Spawn(Job{InvocationID: "inv-2", LogPath: "b.xcactivitylog"})
+	release()
+
+	assert.True(t, <-waited)
+	assert.Len(t, putter.PutInvocationDetailsCalls(), 2)
+}
+
+func TestProducer_SpawnNeverBlocks(t *testing.T) {
+	gate, release := newGate(t)
+	started := make(chan string, 3)
+	p, _ := newTestProducer(t, okPutter(), Budgets{}, gatedRun(gate, started))
+	p.Spawn(Job{InvocationID: "inv-1", LogPath: "b.xcactivitylog"})
+	p.Spawn(Job{InvocationID: "inv-2", LogPath: "b.xcactivitylog"})
+	<-started
+	<-started
+
+	begin := time.Now()
+	p.Spawn(Job{InvocationID: "inv-3", LogPath: "b.xcactivitylog"})
+	assert.Less(t, time.Since(begin), 5*time.Millisecond)
+
+	release()
+	assert.True(t, p.Wait(context.Background()))
+}
+
+func TestProducer_NilIsNoOp(t *testing.T) {
+	var p *Producer
+	before := runtime.NumGoroutine()
+
+	p.Spawn(Job{InvocationID: "inv-1", LogPath: "b.xcactivitylog"})
+	assert.True(t, p.Wait(context.Background()))
+	assert.Equal(t, before, runtime.NumGoroutine())
+}
+
+func TestProducer_RunsAtMostTwoJobsAtOnce(t *testing.T) {
+	gate, release := newGate(t)
+	var (
+		mu            sync.Mutex
+		running, peak int
+	)
+	started := make(chan string, 3)
+	p, _ := newTestProducer(t, okPutter(), Budgets{}, func(ctx context.Context, logPath string, opts buildanalyzer.RunOptions) (buildanalyzer.Report, []error, error) {
+		mu.Lock()
+		running++
+		peak = max(peak, running)
+		mu.Unlock()
+		defer func() {
+			mu.Lock()
+			running--
+			mu.Unlock()
+		}()
+
+		return gatedRun(gate, started)(ctx, logPath, opts)
+	})
+
+	for i := range 3 {
+		p.Spawn(Job{InvocationID: fmt.Sprintf("inv-%d", i), LogPath: "b.xcactivitylog"})
+	}
+	<-started
+	<-started
+	select {
+	case id := <-started:
+		t.Fatalf("%s started while two jobs held the slots", id)
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	release()
+	assert.True(t, p.Wait(context.Background()))
+	assert.Len(t, started, 1, "the third job runs once a slot frees")
+	assert.Equal(t, 2, peak)
+}
+
+func TestProducer_SlotHeldThroughUpload(t *testing.T) {
+	gate, release := newGate(t)
+	putter := &detailsPutterMock{PutInvocationDetailsFunc: func(context.Context, string, any) error {
+		<-gate
+
+		return nil
+	}}
+	run := &fakeRun{}
+	p, _ := newTestProducer(t, putter, Budgets{}, run.run)
+
+	for i := range 3 {
+		p.Spawn(Job{InvocationID: fmt.Sprintf("inv-%d", i), LogPath: "b.xcactivitylog"})
+	}
+	require.Eventually(t, func() bool { return len(putter.PutInvocationDetailsCalls()) == 2 }, 2*time.Second, time.Millisecond)
+	time.Sleep(50 * time.Millisecond)
+	assert.Len(t, run.recorded(), 2, "a third analysis must not start while two uploads hold the slots")
+
+	release()
+	assert.True(t, p.Wait(context.Background()))
+	assert.Len(t, run.recorded(), 3)
+}
+
+func TestProducer_WaitingJobGivesUpAtItsAnalysisDeadline(t *testing.T) {
+	gate, release := newGate(t)
+	started := make(chan string, 3)
+	putter := okPutter()
+	p, logger := newTestProducer(t, putter, Budgets{Analysis: 50 * time.Millisecond}, gatedRun(gate, started))
+
+	p.Spawn(Job{InvocationID: "inv-1", LogPath: "b.xcactivitylog"})
+	p.Spawn(Job{InvocationID: "inv-2", LogPath: "b.xcactivitylog"})
+	<-started
+	<-started
+	p.Spawn(Job{InvocationID: "inv-3", LogPath: "b.xcactivitylog"})
+	assert.Eventually(t, func() bool { return logger.debugHas("dropped id=inv-3: no free analysis slot within 50ms") }, 2*time.Second, time.Millisecond)
+
+	release()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	require.True(t, p.Wait(ctx))
+	assert.Empty(t, started, "the dropped job never ran")
+	assert.NotContains(t, putIDs(putter), "inv-3")
+}
+
+func TestProducer_AnalysisDeadlineCountsFromSpawn(t *testing.T) {
+	for name, tc := range map[string]struct {
+		budgets  Budgets
+		slotWait bool
+		want     time.Duration
+	}{
+		"default":         {want: 60 * time.Second},
+		"set":             {budgets: Budgets{Analysis: 5 * time.Second}, want: 5 * time.Second},
+		"after slot wait": {budgets: Budgets{Analysis: 5 * time.Second}, slotWait: true, want: 5 * time.Second},
+	} {
+		t.Run(name, func(t *testing.T) {
+			gate, release := newGate(t)
+			started := make(chan string, 3)
+			deadlines := make(chan time.Time, 1)
+			p, _ := newTestProducer(t, okPutter(), tc.budgets, func(ctx context.Context, logPath string, opts buildanalyzer.RunOptions) (buildanalyzer.Report, []error, error) {
+				if opts.Scheme == "probe" {
+					deadline, _ := ctx.Deadline()
+					deadlines <- deadline
+
+					return buildanalyzer.Report{}, nil, nil
+				}
+
+				return gatedRun(gate, started)(ctx, logPath, opts)
+			})
+			if tc.slotWait {
+				p.Spawn(Job{InvocationID: "inv-1", LogPath: "b.xcactivitylog"})
+				p.Spawn(Job{InvocationID: "inv-2", LogPath: "b.xcactivitylog"})
+				<-started
+				<-started
+			}
+
+			spawned := time.Now()
+			p.Spawn(Job{InvocationID: "probe", LogPath: "b.xcactivitylog", Scheme: "probe"})
+			returned := time.Now()
+			if tc.slotWait {
+				time.Sleep(300 * time.Millisecond)
+			}
+			release()
+			require.True(t, p.Wait(context.Background()))
+
+			deadline := <-deadlines
+			assert.LessOrEqual(t, deadline.Sub(returned), tc.want)
+			assert.Greater(t, deadline.Sub(spawned), tc.want-time.Second)
+		})
+	}
+}
+
+func TestProducer_RecoversAPanic(t *testing.T) {
+	for name, tc := range map[string]struct {
+		run    runFunc
+		putter *detailsPutterMock
+	}{
+		"in Run": {run: func(context.Context, string, buildanalyzer.RunOptions) (buildanalyzer.Report, []error, error) {
+			panic("boom at /Users/someone/x")
+		}, putter: okPutter()},
+		"in the upload": {run: reportRun(testReport()), putter: &detailsPutterMock{PutInvocationDetailsFunc: func(context.Context, string, any) error {
+			panic("boom at /Users/someone/x")
+		}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p, logger := newTestProducer(t, tc.putter, Budgets{}, tc.run)
+
+			spawnAndWait(t, p, Job{InvocationID: "inv-1", LogPath: "b.xcactivitylog"})
+
+			assert.Equal(t, []string{"Invocation details analysis panicked id=inv-1"}, logger.lines("WARN"))
+			assert.True(t, logger.debugHas("boom at /Users/someone/x"))
+		})
+	}
+}
+
+func TestProducer_PanicReleasesTheSlot(t *testing.T) {
+	putter := okPutter()
+	p, _ := newTestProducer(t, putter, Budgets{Analysis: time.Second}, func(_ context.Context, _ string, opts buildanalyzer.RunOptions) (buildanalyzer.Report, []error, error) {
+		if opts.Scheme == "panic" {
+			panic("boom")
+		}
+
+		return testReport(), nil, nil
+	})
+
+	for i := range 3 {
+		p.Spawn(Job{InvocationID: fmt.Sprintf("inv-%d", i), LogPath: "b.xcactivitylog", Scheme: "panic"})
+	}
+	require.True(t, p.Wait(context.Background()))
+	p.Spawn(Job{InvocationID: "inv-ok", LogPath: "b.xcactivitylog"})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	require.True(t, p.Wait(ctx))
+	assert.Equal(t, []string{"inv-ok"}, putIDs(putter))
+}
+
+// Private — test helpers
+
+type recordedRun struct {
+	logPath string
+	opts    buildanalyzer.RunOptions
+}
+
+type fakeRun struct {
+	mu    sync.Mutex
+	calls []recordedRun
+}
+
+func (f *fakeRun) run(_ context.Context, logPath string, opts buildanalyzer.RunOptions) (buildanalyzer.Report, []error, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	f.calls = append(f.calls, recordedRun{logPath: logPath, opts: opts})
+
+	return testReport(), nil, nil
+}
+
+func (f *fakeRun) recorded() []recordedRun {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	return slices.Clone(f.calls)
+}
+
+func testReport() buildanalyzer.Report {
+	return buildanalyzer.Report{
+		Build: buildanalyzer.BuildMeta{Title: "Build Foo"},
+		Tasks: []buildanalyzer.Task{{Key: "Ld /Foo", Target: "Foo", Tool: "linker"}},
+	}
+}
+
+func reportRun(rep buildanalyzer.Report) runFunc {
+	return func(context.Context, string, buildanalyzer.RunOptions) (buildanalyzer.Report, []error, error) {
+		return rep, nil, nil
+	}
+}
+
+// gatedRun reports the job's ID on started, if set, then blocks until gate closes.
+func gatedRun(gate <-chan struct{}, started chan<- string) runFunc {
+	return func(_ context.Context, _ string, opts buildanalyzer.RunOptions) (buildanalyzer.Report, []error, error) {
+		if started != nil {
+			started <- opts.Scheme
+		}
+		<-gate
+
+		return testReport(), nil, nil
+	}
+}
+
+func newGate(t *testing.T) (chan struct{}, func()) {
+	t.Helper()
+
+	gate := make(chan struct{})
+	var once sync.Once
+	release := func() { once.Do(func() { close(gate) }) }
+	t.Cleanup(release)
+
+	return gate, release
+}
+
+func newTestProducer(t *testing.T, putter detailsPutter, budgets Budgets, run runFunc) (*Producer, *recordingLogger) {
+	t.Helper()
+
+	logger := &recordingLogger{}
+	p := NewProducer(putter, nil, logger, budgets)
+	p.runFn = run
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		p.Wait(ctx)
+	})
+
+	return p, logger
+}
+
+func spawnAndWait(t *testing.T, p *Producer, job Job) {
+	t.Helper()
+
+	p.Spawn(job)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	require.True(t, p.Wait(ctx))
+}
+
+func okPutter() *detailsPutterMock {
+	return &detailsPutterMock{}
+}
+
+func capturingPutter(err error) (*detailsPutterMock, func() []string) {
+	var (
+		mu   sync.Mutex
+		sent []string
+	)
+	putter := &detailsPutterMock{PutInvocationDetailsFunc: func(_ context.Context, _ string, report any) error {
+		body, marshalErr := json.Marshal(report)
+		if marshalErr != nil {
+			return fmt.Errorf("marshal report: %w", marshalErr)
+		}
+		mu.Lock()
+		sent = append(sent, string(body))
+		mu.Unlock()
+
+		return err
+	}}
+
+	return putter, func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+
+		return slices.Clone(sent)
+	}
+}
+
+func putIDs(putter *detailsPutterMock) []string {
+	calls := putter.PutInvocationDetailsCalls()
+	ids := make([]string, 0, len(calls))
+	for _, call := range calls {
+		ids = append(ids, call.InvocationID)
+	}
+
+	return ids
+}
+
+// recordingLogger keeps every line with its level.
+type recordingLogger struct {
+	mu      sync.Mutex
+	entries []logEntry
+}
+
+type logEntry struct{ level, line string }
+
+func (r *recordingLogger) addf(level, format string, args ...any) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	r.entries = append(r.entries, logEntry{level: level, line: fmt.Sprintf(format, args...)})
+}
+
+func (r *recordingLogger) lines(level string) []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	var out []string
+	for _, e := range r.entries {
+		if e.level == level {
+			out = append(out, e.line)
+		}
+	}
+
+	return out
+}
+
+func (r *recordingLogger) debugHas(substr string) bool {
+	return slices.ContainsFunc(r.lines("DEBUG"), func(line string) bool { return strings.Contains(line, substr) })
+}
+
+func (r *recordingLogger) all() []logEntry {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	return slices.Clone(r.entries)
+}
+
+func (r *recordingLogger) Infof(format string, args ...any)  { r.addf("INFO", format, args...) }
+func (r *recordingLogger) Warnf(format string, args ...any)  { r.addf("WARN", format, args...) }
+func (r *recordingLogger) Debugf(format string, args ...any) { r.addf("DEBUG", format, args...) }
+func (r *recordingLogger) Errorf(format string, args ...any) { r.addf("ERROR", format, args...) }
+func (r *recordingLogger) Printf(format string, args ...any) { r.addf("INFO", format, args...) }
+func (r *recordingLogger) Donef(format string, args ...any)  { r.addf("INFO", format, args...) }
+func (r *recordingLogger) TInfof(format string, args ...any) { r.addf("INFO", format, args...) }
+func (r *recordingLogger) TWarnf(format string, args ...any) { r.addf("WARN", format, args...) }
+func (r *recordingLogger) TPrintf(format string, args ...any) {
+	r.addf("INFO", format, args...)
+}
+func (r *recordingLogger) TDonef(format string, args ...any)  { r.addf("INFO", format, args...) }
+func (r *recordingLogger) TDebugf(format string, args ...any) { r.addf("DEBUG", format, args...) }
+func (r *recordingLogger) TErrorf(format string, args ...any) { r.addf("ERROR", format, args...) }
+func (r *recordingLogger) Println()                           {}
+func (r *recordingLogger) EnableDebugLog(bool)                {}

@@ -1,4 +1,3 @@
-// Package analyzerupload redacts a buildanalyzer.Report for upload — see docs/xcode-build-analyzer.md.
 package analyzerupload
 
 import (
