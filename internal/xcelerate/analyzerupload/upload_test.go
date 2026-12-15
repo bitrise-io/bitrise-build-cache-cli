@@ -157,7 +157,7 @@ func TestProducer_StopByCutsOffAnInFlightUpload(t *testing.T) {
 	p, logger := newTestProducer(t, putter, Budgets{}, reportRun(testReport()))
 
 	p.Spawn(Job{InvocationID: "inv-1", LogPath: existingLog(t)})
-	<-started
+	await(t, started)
 	p.StopBy(time.Now().Add(20 * time.Millisecond))
 
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
@@ -208,8 +208,8 @@ func TestProducer_StopByEndsASlotWait(t *testing.T) {
 	p, logger := newTestProducer(t, putter, Budgets{}, gatedRun(gate, started))
 	p.Spawn(Job{InvocationID: "inv-1", LogPath: existingLog(t)})
 	p.Spawn(Job{InvocationID: "inv-2", LogPath: existingLog(t)})
-	<-started
-	<-started
+	await(t, started)
+	await(t, started)
 	p.Spawn(Job{InvocationID: "inv-3", LogPath: existingLog(t)})
 
 	p.StopBy(time.Now().Add(20 * time.Millisecond))
@@ -234,7 +234,7 @@ func TestProducer_StopByEndsARunningAnalysis(t *testing.T) {
 	})
 
 	p.Spawn(Job{InvocationID: "inv-1", LogPath: existingLog(t)})
-	<-started
+	await(t, started)
 	p.StopBy(time.Now().Add(20 * time.Millisecond))
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)

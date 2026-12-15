@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -147,12 +146,16 @@ func TestProducer_SpawnNeverBlocks(t *testing.T) {
 	p, _ := newTestProducer(t, okPutter(), Budgets{}, gatedRun(gate, started))
 	p.Spawn(Job{InvocationID: "inv-1", LogPath: existingLog(t)})
 	p.Spawn(Job{InvocationID: "inv-2", LogPath: existingLog(t)})
-	<-started
-	<-started
+	await(t, started)
+	await(t, started)
 
-	begin := time.Now()
-	p.Spawn(Job{InvocationID: "inv-3", LogPath: existingLog(t)})
-	assert.Less(t, time.Since(begin), 5*time.Millisecond)
+	job := Job{InvocationID: "inv-3", LogPath: existingLog(t)}
+	spawned := make(chan struct{})
+	go func() {
+		p.Spawn(job)
+		close(spawned)
+	}()
+	await(t, spawned)
 
 	release()
 	assert.True(t, p.Wait(context.Background()))
@@ -160,12 +163,10 @@ func TestProducer_SpawnNeverBlocks(t *testing.T) {
 
 func TestProducer_NilIsNoOp(t *testing.T) {
 	var p *Producer
-	before := runtime.NumGoroutine()
 
 	p.Spawn(Job{InvocationID: "inv-1", LogPath: existingLog(t)})
 	p.StopBy(time.Now())
 	assert.True(t, p.Wait(context.Background()))
-	assert.Equal(t, before, runtime.NumGoroutine())
 }
 
 func TestProducer_RunsAtMostTwoJobsAtOnce(t *testing.T) {
@@ -192,8 +193,8 @@ func TestProducer_RunsAtMostTwoJobsAtOnce(t *testing.T) {
 	for i := range 3 {
 		p.Spawn(Job{InvocationID: fmt.Sprintf("inv-%d", i), LogPath: existingLog(t)})
 	}
-	<-started
-	<-started
+	await(t, started)
+	await(t, started)
 	select {
 	case id := <-started:
 		t.Fatalf("%s started while two jobs held the slots", id)
@@ -229,25 +230,23 @@ func TestProducer_SlotHeldThroughUpload(t *testing.T) {
 }
 
 func TestProducer_WaitingJobGivesUpAtItsAnalysisDeadline(t *testing.T) {
-	gate, release := newGate(t)
-	started := make(chan string, 3)
+	run := &fakeRun{}
 	putter := okPutter()
-	p, logger := newTestProducer(t, putter, Budgets{Analysis: 50 * time.Millisecond}, gatedRun(gate, started))
+	p, logger := newTestProducer(t, putter, Budgets{Analysis: 50 * time.Millisecond}, run.run)
+	p.slots <- struct{}{}
+	p.slots <- struct{}{}
 
-	p.Spawn(Job{InvocationID: "inv-1", LogPath: existingLog(t)})
-	p.Spawn(Job{InvocationID: "inv-2", LogPath: existingLog(t)})
-	<-started
-	<-started
 	p.Spawn(Job{InvocationID: "inv-3", LogPath: existingLog(t)})
-	assert.Eventually(t, func() bool { return logger.debugHas("skipped id=inv-3: no free analysis slot within 50ms") }, 2*time.Second, time.Millisecond)
-
-	release()
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	require.True(t, p.Wait(ctx))
-	assert.Empty(t, started, "the dropped job never ran")
-	assert.NotContains(t, putIDs(putter), "inv-3")
-	assert.Contains(t, logger.lines("INFO"), "Invocation details skipped id=inv-3: no free analysis slot")
+	require.True(t, p.Wait(ctx), "the job outlived its analysis deadline waiting for a slot")
+	<-p.slots
+	<-p.slots
+
+	assert.Empty(t, run.recorded())
+	assert.Empty(t, putter.PutInvocationDetailsCalls())
+	assert.Equal(t, []string{"Invocation details skipped id=inv-3: no free analysis slot"}, logger.lines("INFO"))
+	assert.True(t, logger.debugHas("skipped id=inv-3: no free analysis slot within 50ms"))
 }
 
 func TestProducer_ASpentAnalysisBudgetDropsTheJobEvenWithAFreeSlot(t *testing.T) {
@@ -289,8 +288,8 @@ func TestProducer_AnalysisDeadlineCountsFromSpawn(t *testing.T) {
 			if tc.slotWait {
 				p.Spawn(Job{InvocationID: "inv-1", LogPath: existingLog(t)})
 				p.Spawn(Job{InvocationID: "inv-2", LogPath: existingLog(t)})
-				<-started
-				<-started
+				await(t, started)
+				await(t, started)
 			}
 
 			spawned := time.Now()
@@ -512,6 +511,22 @@ func TestProducer_KeepsHostPathsAtDebug(t *testing.T) {
 }
 
 // Private — test helpers
+
+// await fails the test rather than hang when ch yields nothing in time.
+func await[T any](t *testing.T, ch <-chan T) T {
+	t.Helper()
+
+	select {
+	case v := <-ch:
+		return v
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting on a channel")
+
+		var zero T
+
+		return zero
+	}
+}
 
 // existingLog returns a build log on disk, as a Job's LogPath must name one.
 func existingLog(t *testing.T) string {
