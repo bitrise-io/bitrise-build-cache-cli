@@ -29,6 +29,11 @@ func TestRedactor_MasksSecretKeyedValues(t *testing.T) {
 		"EMPTY_SECRET=",
 		"/Users/me/My-Token/out.o",
 		"ENV=prod API_TOKEN=x ./run",
+		"https://h/x?user=a&access_token=SECRET&page=2",
+		"-DFOO=1,API_KEY=abc",
+		"-DFOO=1;MY_PASSWORD=p w",
+		"-DFOO=1,EMPTY_SECRET=,BAR=2",
+		"-Wl,-rpath,@loader_path/Frameworks",
 	)
 
 	got := Redactor{}.Redact(rep)
@@ -45,6 +50,11 @@ func TestRedactor_MasksSecretKeyedValues(t *testing.T) {
 		"EMPTY_SECRET=",
 		"/Users/me/My-Token/out.o",
 		"ENV=prod API_TOKEN=[REDACTED] ./run",
+		"https://h/x?user=a&access_token=[REDACTED]",
+		"-DFOO=1,API_KEY=[REDACTED]",
+		"-DFOO=1;MY_PASSWORD=[REDACTED]",
+		"-DFOO=1,EMPTY_SECRET=,BAR=2",
+		"-Wl,-rpath,@loader_path/Frameworks",
 	}, got.Tasks[0].Args)
 }
 
@@ -188,14 +198,14 @@ func TestRedactor_RedactsTheBuildText(t *testing.T) {
 	rep := buildanalyzer.Report{Build: buildanalyzer.BuildMeta{
 		Title:   "Building project s3cr3tvalue with scheme App",
 		Scheme:  "App-s3cr3tvalue",
-		Command: "build API_TOKEN=abc -scmProvider https://oauth2:glpat-1@gitlab.com/org/repo.git CONFIG=Debug",
+		Command: "build API_TOKEN=abc -scmProvider https://oauth2:glpat-1@gitlab.com/org/repo.git CONFIG=Debug FLAGS=-DA=1,AUTH_KEY=k2",
 	}}
 
 	got := r.Redact(rep).Build
 
 	assert.Equal(t, "Building project [REDACTED] with scheme App", got.Title)
 	assert.Equal(t, "App-[REDACTED]", got.Scheme)
-	assert.Equal(t, "build API_TOKEN=[REDACTED] -scmProvider https://[REDACTED]@gitlab.com/org/repo.git CONFIG=Debug", got.Command)
+	assert.Equal(t, "build API_TOKEN=[REDACTED] -scmProvider https://[REDACTED]@gitlab.com/org/repo.git CONFIG=Debug FLAGS=-DA=1,AUTH_KEY=[REDACTED]", got.Command)
 }
 
 func TestRedactor_LeavesTheInputIntact(t *testing.T) {

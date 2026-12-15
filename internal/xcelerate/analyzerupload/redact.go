@@ -35,6 +35,9 @@ var sensitiveKeySubstrings = []string{ //nolint:gochecknoglobals
 
 var keyValueInText = regexp.MustCompile(`[^\s=]+=\S+`)
 
+// joinedKey finds a KEY= that &, ; or , joins onto a pair, as a query string or -DA=1,B=2 does.
+var joinedKey = regexp.MustCompile(`[&;,]([^&;,=\s]+)=`)
+
 // urlUserinfo matches the whole userinfo, as a token can be the username alone; a ;key= segment ends it.
 var urlUserinfo = regexp.MustCompile(`([A-Za-z][A-Za-z0-9+.-]*://)[^\s/?#;]+(?:;[^\s/?#;=]*)*@`)
 
@@ -127,11 +130,26 @@ func maskURLUserinfo(text string) string {
 
 func maskPair(pair string) (string, bool) {
 	key, value, found := strings.Cut(pair, "=")
-	if !found || value == "" || !sensitiveKey(key) {
+	if !found || value == "" {
 		return pair, false
 	}
 
+	if !sensitiveKey(key) {
+		return maskJoinedPair(pair)
+	}
+
 	return key + "=" + redactedValue, true
+}
+
+func maskJoinedPair(pair string) (string, bool) {
+	for _, m := range joinedKey.FindAllStringSubmatchIndex(pair, -1) {
+		valueStart := m[1]
+		if valueStart < len(pair) && !strings.ContainsRune("&;,", rune(pair[valueStart])) && sensitiveKey(pair[m[2]:m[3]]) {
+			return pair[:valueStart] + redactedValue, true
+		}
+	}
+
+	return pair, false
 }
 
 func sensitiveKey(key string) bool {
