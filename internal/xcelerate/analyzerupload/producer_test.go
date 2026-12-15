@@ -125,7 +125,7 @@ func TestProducer_WaitCoversRunningAndSlotWaitingJobs(t *testing.T) {
 	assert.True(t, p.Wait(context.Background()))
 }
 
-func TestProducer_WaitCoversAJobSpawnedDuringWait(t *testing.T) {
+func TestProducer_WaitCoversAJobSpawnedWhileAnotherRuns(t *testing.T) {
 	gate, release := newGate(t)
 	putter := okPutter()
 	p, _ := newTestProducer(t, putter, Budgets{}, gatedRun(gate, nil))
