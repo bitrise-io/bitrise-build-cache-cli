@@ -25,7 +25,7 @@ func TestProducer_UploadFailureIsAWarning(t *testing.T) {
 	putter, _ := capturingPutter(errors.New("HTTP 404: not found"))
 	p, logger := newTestProducer(t, putter, Budgets{}, reportRun(testReport()))
 
-	spawnAndWait(t, p, Job{InvocationID: "inv-1", LogPath: "b.xcactivitylog"})
+	spawnAndWait(t, p, Job{InvocationID: "inv-1", LogPath: existingLog(t)})
 
 	assert.Equal(t, []string{"Invocation details upload failed id=inv-1: HTTP 404: not found"}, logger.lines("WARN"))
 	assert.Empty(t, logger.lines("INFO"))
@@ -60,7 +60,7 @@ func TestProducer_UploadHasItsOwnDeadline(t *testing.T) {
 				return testReport(), nil, nil
 			})
 
-			spawnAndWait(t, p, Job{InvocationID: "inv-1", LogPath: "b.xcactivitylog"})
+			spawnAndWait(t, p, Job{InvocationID: "inv-1", LogPath: existingLog(t)})
 
 			require.NoError(t, uploadErr, "an analysis that used up its budget must not starve the upload")
 			assert.True(t, uploadDeadline.After(analysisDeadline))
@@ -78,7 +78,7 @@ func TestProducer_UploadBudgetOutIsAFailure(t *testing.T) {
 	}}
 	p, logger := newTestProducer(t, putter, Budgets{Upload: 50 * time.Millisecond}, reportRun(testReport()))
 
-	spawnAndWait(t, p, Job{InvocationID: "inv-1", LogPath: "b.xcactivitylog"})
+	spawnAndWait(t, p, Job{InvocationID: "inv-1", LogPath: existingLog(t)})
 
 	assert.Equal(t, []string{"Invocation details upload failed id=inv-1: failed to perform HTTP request: timed out"}, logger.lines("WARN"))
 	for _, e := range logger.all() {
@@ -111,7 +111,7 @@ func TestProducer_UploadsThroughTheAnalyticsClient(t *testing.T) {
 			require.NoError(t, err)
 			p, logger := newTestProducer(t, client, Budgets{}, reportRun(testReport()))
 
-			spawnAndWait(t, p, Job{InvocationID: "inv-1", LogPath: "b.xcactivitylog"})
+			spawnAndWait(t, p, Job{InvocationID: "inv-1", LogPath: existingLog(t)})
 
 			mu.Lock()
 			defer mu.Unlock()
@@ -139,7 +139,7 @@ func TestProducer_StopByInThePastStopsBeforeItReturns(t *testing.T) {
 	p.StopBy(time.Now().Add(-time.Second))
 	require.Error(t, p.stopCtx.Err())
 
-	spawnAndWait(t, p, Job{InvocationID: "inv-1", LogPath: "b.xcactivitylog"})
+	spawnAndWait(t, p, Job{InvocationID: "inv-1", LogPath: existingLog(t)})
 
 	assert.Empty(t, run.recorded())
 	assert.Empty(t, putter.PutInvocationDetailsCalls())
@@ -156,7 +156,7 @@ func TestProducer_StopByCutsOffAnInFlightUpload(t *testing.T) {
 	}}
 	p, logger := newTestProducer(t, putter, Budgets{}, reportRun(testReport()))
 
-	p.Spawn(Job{InvocationID: "inv-1", LogPath: "b.xcactivitylog"})
+	p.Spawn(Job{InvocationID: "inv-1", LogPath: existingLog(t)})
 	<-started
 	p.StopBy(time.Now().Add(20 * time.Millisecond))
 
@@ -206,11 +206,11 @@ func TestProducer_StopByEndsASlotWait(t *testing.T) {
 	started := make(chan string, 3)
 	putter := okPutter()
 	p, logger := newTestProducer(t, putter, Budgets{}, gatedRun(gate, started))
-	p.Spawn(Job{InvocationID: "inv-1", LogPath: "b.xcactivitylog"})
-	p.Spawn(Job{InvocationID: "inv-2", LogPath: "b.xcactivitylog"})
+	p.Spawn(Job{InvocationID: "inv-1", LogPath: existingLog(t)})
+	p.Spawn(Job{InvocationID: "inv-2", LogPath: existingLog(t)})
 	<-started
 	<-started
-	p.Spawn(Job{InvocationID: "inv-3", LogPath: "b.xcactivitylog"})
+	p.Spawn(Job{InvocationID: "inv-3", LogPath: existingLog(t)})
 
 	p.StopBy(time.Now().Add(20 * time.Millisecond))
 	assert.Eventually(t, func() bool {
@@ -233,7 +233,7 @@ func TestProducer_StopByEndsARunningAnalysis(t *testing.T) {
 		return buildanalyzer.Report{}, nil, fmt.Errorf("buildanalyzer.Run: %w", ctx.Err())
 	})
 
-	p.Spawn(Job{InvocationID: "inv-1", LogPath: "b.xcactivitylog"})
+	p.Spawn(Job{InvocationID: "inv-1", LogPath: existingLog(t)})
 	<-started
 	p.StopBy(time.Now().Add(20 * time.Millisecond))
 
@@ -253,7 +253,7 @@ func TestProducer_ARejectionAtTheExitDeadlineIsAFailure(t *testing.T) {
 	}}
 	p, logger := newTestProducer(t, putter, Budgets{}, reportRun(testReport()))
 
-	spawnAndWait(t, p, Job{InvocationID: "inv-1", LogPath: "b.xcactivitylog"})
+	spawnAndWait(t, p, Job{InvocationID: "inv-1", LogPath: existingLog(t)})
 
 	assert.Equal(t, []string{"Invocation details upload failed id=inv-1: HTTP 401: unauthorized"}, logger.lines("WARN"))
 }
@@ -267,7 +267,7 @@ func TestProducer_AnAnalysisTimeoutIsNotCutOffByALaterStop(t *testing.T) {
 		return buildanalyzer.Report{}, nil, fmt.Errorf("buildanalyzer.Run: %w", ctx.Err())
 	})
 
-	spawnAndWait(t, p, Job{InvocationID: "inv-1", LogPath: "b.xcactivitylog"})
+	spawnAndWait(t, p, Job{InvocationID: "inv-1", LogPath: existingLog(t)})
 
 	assert.True(t, logger.debugHas("skipped id=inv-1: analysis failed: buildanalyzer.Run: timed out"))
 	assert.Equal(t, []string{"Invocation details skipped id=inv-1: analysis failed"}, logger.lines("INFO"))

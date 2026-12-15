@@ -28,7 +28,7 @@ func TestProducer_UploadsTheJobsReport(t *testing.T) {
 	putter, sent := capturingPutter(nil)
 	p, logger := newTestProducer(t, putter, Budgets{}, reportRun(testReport()))
 
-	spawnAndWait(t, p, Job{InvocationID: "inv-1", LogPath: "build.xcactivitylog"})
+	spawnAndWait(t, p, Job{InvocationID: "inv-1", LogPath: existingLog(t)})
 
 	calls := putter.PutInvocationDetailsCalls()
 	require.Len(t, calls, 1)
@@ -44,12 +44,13 @@ func TestProducer_PassesTheJobToRun(t *testing.T) {
 	run := &fakeRun{}
 	p, _ := newTestProducer(t, okPutter(), Budgets{}, run.run)
 	roots := prefixmap.Roots{Home: "/Users/someone", ProjectDir: "/src/App", DerivedDataPath: "/dd", ProjectTempDir: "/tmp/p"}
+	logPath := existingLog(t)
 
-	spawnAndWait(t, p, Job{InvocationID: "inv-1", LogPath: "/dd/Logs/Build/b.xcactivitylog", Roots: roots, Scheme: "App", Command: "build [App / Debug]"})
+	spawnAndWait(t, p, Job{InvocationID: "inv-1", LogPath: logPath, Roots: roots, Scheme: "App", Command: "build [App / Debug]"})
 
 	calls := run.recorded()
 	require.Len(t, calls, 1)
-	assert.Equal(t, "/dd/Logs/Build/b.xcactivitylog", calls[0].logPath)
+	assert.Equal(t, logPath, calls[0].logPath)
 	assert.Equal(t, buildanalyzer.RunOptions{Roots: roots, Scheme: "App", Command: "build [App / Debug]"}, calls[0].opts)
 }
 
@@ -61,7 +62,7 @@ func TestProducer_UploadsARedactedCopy(t *testing.T) {
 	p, _ := newTestProducer(t, putter, Budgets{}, reportRun(rep))
 	p.envs = envs
 
-	spawnAndWait(t, p, Job{InvocationID: "inv-1", LogPath: "b.xcactivitylog", Roots: prefixmap.Roots{Home: home}})
+	spawnAndWait(t, p, Job{InvocationID: "inv-1", LogPath: existingLog(t), Roots: prefixmap.Roots{Home: home}})
 
 	require.Len(t, sent(), 1)
 	var got buildanalyzer.Report
@@ -74,7 +75,7 @@ func TestProducer_UploadsAPartialReportAsIs(t *testing.T) {
 	putter, sent := capturingPutter(nil)
 	p, logger := newTestProducer(t, putter, Budgets{}, reportRun(buildanalyzer.Report{Partial: buildanalyzer.PartialNewerBuildData, Unjoined: []string{"build.db"}}))
 
-	spawnAndWait(t, p, Job{InvocationID: "inv-1", LogPath: "b.xcactivitylog"})
+	spawnAndWait(t, p, Job{InvocationID: "inv-1", LogPath: existingLog(t)})
 
 	require.Len(t, sent(), 1)
 	assert.Contains(t, sent()[0], `"partial":"newer-build-data"`)
@@ -87,7 +88,7 @@ func TestProducer_SkipsAJobWithoutInvocationID(t *testing.T) {
 	putter := okPutter()
 	p, logger := newTestProducer(t, putter, Budgets{}, run.run)
 
-	spawnAndWait(t, p, Job{LogPath: "b.xcactivitylog"})
+	spawnAndWait(t, p, Job{LogPath: existingLog(t)})
 
 	assert.Empty(t, run.recorded())
 	assert.Empty(t, putter.PutInvocationDetailsCalls())
@@ -100,7 +101,7 @@ func TestProducer_RunFailureIsASkip(t *testing.T) {
 		return buildanalyzer.Report{}, []error{errors.New("read build.db: in flux")}, fmt.Errorf("buildanalyzer.Run: %w", context.DeadlineExceeded)
 	})
 
-	spawnAndWait(t, p, Job{InvocationID: "inv-1", LogPath: "b.xcactivitylog"})
+	spawnAndWait(t, p, Job{InvocationID: "inv-1", LogPath: existingLog(t)})
 
 	assert.Empty(t, putter.PutInvocationDetailsCalls())
 	assert.True(t, logger.debugHas("skipped id=inv-1: analysis failed: buildanalyzer.Run: timed out"))
@@ -114,7 +115,7 @@ func TestProducer_WaitCoversRunningAndSlotWaitingJobs(t *testing.T) {
 	p, _ := newTestProducer(t, okPutter(), Budgets{}, gatedRun(gate, nil))
 
 	for i := range 3 {
-		p.Spawn(Job{InvocationID: fmt.Sprintf("inv-%d", i), LogPath: "b.xcactivitylog"})
+		p.Spawn(Job{InvocationID: fmt.Sprintf("inv-%d", i), LogPath: existingLog(t)})
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
@@ -129,11 +130,11 @@ func TestProducer_WaitCoversAJobSpawnedDuringWait(t *testing.T) {
 	gate, release := newGate(t)
 	putter := okPutter()
 	p, _ := newTestProducer(t, putter, Budgets{}, gatedRun(gate, nil))
-	p.Spawn(Job{InvocationID: "inv-1", LogPath: "b.xcactivitylog"})
+	p.Spawn(Job{InvocationID: "inv-1", LogPath: existingLog(t)})
 
 	waited := make(chan bool)
 	go func() { waited <- p.Wait(context.Background()) }()
-	p.Spawn(Job{InvocationID: "inv-2", LogPath: "b.xcactivitylog"})
+	p.Spawn(Job{InvocationID: "inv-2", LogPath: existingLog(t)})
 	release()
 
 	assert.True(t, <-waited)
@@ -144,13 +145,13 @@ func TestProducer_SpawnNeverBlocks(t *testing.T) {
 	gate, release := newGate(t)
 	started := make(chan string, 3)
 	p, _ := newTestProducer(t, okPutter(), Budgets{}, gatedRun(gate, started))
-	p.Spawn(Job{InvocationID: "inv-1", LogPath: "b.xcactivitylog"})
-	p.Spawn(Job{InvocationID: "inv-2", LogPath: "b.xcactivitylog"})
+	p.Spawn(Job{InvocationID: "inv-1", LogPath: existingLog(t)})
+	p.Spawn(Job{InvocationID: "inv-2", LogPath: existingLog(t)})
 	<-started
 	<-started
 
 	begin := time.Now()
-	p.Spawn(Job{InvocationID: "inv-3", LogPath: "b.xcactivitylog"})
+	p.Spawn(Job{InvocationID: "inv-3", LogPath: existingLog(t)})
 	assert.Less(t, time.Since(begin), 5*time.Millisecond)
 
 	release()
@@ -161,7 +162,7 @@ func TestProducer_NilIsNoOp(t *testing.T) {
 	var p *Producer
 	before := runtime.NumGoroutine()
 
-	p.Spawn(Job{InvocationID: "inv-1", LogPath: "b.xcactivitylog"})
+	p.Spawn(Job{InvocationID: "inv-1", LogPath: existingLog(t)})
 	p.StopBy(time.Now())
 	assert.True(t, p.Wait(context.Background()))
 	assert.Equal(t, before, runtime.NumGoroutine())
@@ -189,7 +190,7 @@ func TestProducer_RunsAtMostTwoJobsAtOnce(t *testing.T) {
 	})
 
 	for i := range 3 {
-		p.Spawn(Job{InvocationID: fmt.Sprintf("inv-%d", i), LogPath: "b.xcactivitylog"})
+		p.Spawn(Job{InvocationID: fmt.Sprintf("inv-%d", i), LogPath: existingLog(t)})
 	}
 	<-started
 	<-started
@@ -216,7 +217,7 @@ func TestProducer_SlotHeldThroughUpload(t *testing.T) {
 	p, _ := newTestProducer(t, putter, Budgets{}, run.run)
 
 	for i := range 3 {
-		p.Spawn(Job{InvocationID: fmt.Sprintf("inv-%d", i), LogPath: "b.xcactivitylog"})
+		p.Spawn(Job{InvocationID: fmt.Sprintf("inv-%d", i), LogPath: existingLog(t)})
 	}
 	require.Eventually(t, func() bool { return len(putter.PutInvocationDetailsCalls()) == 2 }, 2*time.Second, time.Millisecond)
 	time.Sleep(50 * time.Millisecond)
@@ -233,11 +234,11 @@ func TestProducer_WaitingJobGivesUpAtItsAnalysisDeadline(t *testing.T) {
 	putter := okPutter()
 	p, logger := newTestProducer(t, putter, Budgets{Analysis: 50 * time.Millisecond}, gatedRun(gate, started))
 
-	p.Spawn(Job{InvocationID: "inv-1", LogPath: "b.xcactivitylog"})
-	p.Spawn(Job{InvocationID: "inv-2", LogPath: "b.xcactivitylog"})
+	p.Spawn(Job{InvocationID: "inv-1", LogPath: existingLog(t)})
+	p.Spawn(Job{InvocationID: "inv-2", LogPath: existingLog(t)})
 	<-started
 	<-started
-	p.Spawn(Job{InvocationID: "inv-3", LogPath: "b.xcactivitylog"})
+	p.Spawn(Job{InvocationID: "inv-3", LogPath: existingLog(t)})
 	assert.Eventually(t, func() bool { return logger.debugHas("skipped id=inv-3: no free analysis slot within 50ms") }, 2*time.Second, time.Millisecond)
 
 	release()
@@ -254,7 +255,7 @@ func TestProducer_ASpentAnalysisBudgetDropsTheJobEvenWithAFreeSlot(t *testing.T)
 	p, logger := newTestProducer(t, okPutter(), Budgets{Analysis: time.Nanosecond}, run.run)
 
 	for i := range 20 {
-		spawnAndWait(t, p, Job{InvocationID: fmt.Sprintf("inv-%d", i), LogPath: "b.xcactivitylog"})
+		spawnAndWait(t, p, Job{InvocationID: fmt.Sprintf("inv-%d", i), LogPath: existingLog(t)})
 	}
 
 	assert.Empty(t, run.recorded())
@@ -286,14 +287,14 @@ func TestProducer_AnalysisDeadlineCountsFromSpawn(t *testing.T) {
 				return gatedRun(gate, started)(ctx, logPath, opts)
 			})
 			if tc.slotWait {
-				p.Spawn(Job{InvocationID: "inv-1", LogPath: "b.xcactivitylog"})
-				p.Spawn(Job{InvocationID: "inv-2", LogPath: "b.xcactivitylog"})
+				p.Spawn(Job{InvocationID: "inv-1", LogPath: existingLog(t)})
+				p.Spawn(Job{InvocationID: "inv-2", LogPath: existingLog(t)})
 				<-started
 				<-started
 			}
 
 			spawned := time.Now()
-			p.Spawn(Job{InvocationID: "probe", LogPath: "b.xcactivitylog", Scheme: "probe"})
+			p.Spawn(Job{InvocationID: "probe", LogPath: existingLog(t), Scheme: "probe"})
 			returned := time.Now()
 			if tc.slotWait {
 				time.Sleep(300 * time.Millisecond)
@@ -323,7 +324,7 @@ func TestProducer_RecoversAPanic(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			p, logger := newTestProducer(t, tc.putter, Budgets{}, tc.run)
 
-			spawnAndWait(t, p, Job{InvocationID: "inv-1", LogPath: "b.xcactivitylog"})
+			spawnAndWait(t, p, Job{InvocationID: "inv-1", LogPath: existingLog(t)})
 
 			assert.Equal(t, []string{"Invocation details analysis panicked id=inv-1"}, logger.lines("WARN"))
 			assert.True(t, logger.debugHas("boom at /Users/someone/x"))
@@ -342,10 +343,10 @@ func TestProducer_PanicReleasesTheSlot(t *testing.T) {
 	})
 
 	for i := range 3 {
-		p.Spawn(Job{InvocationID: fmt.Sprintf("inv-%d", i), LogPath: "b.xcactivitylog", Scheme: "panic"})
+		p.Spawn(Job{InvocationID: fmt.Sprintf("inv-%d", i), LogPath: existingLog(t), Scheme: "panic"})
 	}
 	require.True(t, p.Wait(context.Background()))
-	p.Spawn(Job{InvocationID: "inv-ok", LogPath: "b.xcactivitylog"})
+	p.Spawn(Job{InvocationID: "inv-ok", LogPath: existingLog(t)})
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
@@ -366,12 +367,27 @@ func TestProducer_UsesTheJobsLogPathAsIs(t *testing.T) {
 	p, _ := newTestProducer(t, okPutter(), Budgets{}, run.run)
 	dd := t.TempDir()
 	writeLogs(t, dd, "newer.xcactivitylog")
+	own := existingLog(t)
 
-	spawnAndWait(t, p, Job{InvocationID: "inv-1", LogPath: "/elsewhere/own.xcactivitylog", NotBefore: time.Now().Add(time.Hour), Roots: prefixmap.Roots{DerivedDataPath: dd}})
+	spawnAndWait(t, p, Job{InvocationID: "inv-1", LogPath: own, NotBefore: time.Now().Add(time.Hour), Roots: prefixmap.Roots{DerivedDataPath: dd}})
 
 	calls := run.recorded()
 	require.Len(t, calls, 1)
-	assert.Equal(t, "/elsewhere/own.xcactivitylog", calls[0].logPath)
+	assert.Equal(t, own, calls[0].logPath)
+}
+
+func TestProducer_SkipsAMissingLogPath(t *testing.T) {
+	run := &fakeRun{}
+	putter := okPutter()
+	p, logger := newTestProducer(t, putter, Budgets{}, run.run)
+	missing := filepath.Join(t.TempDir(), "gone.xcactivitylog")
+
+	spawnAndWait(t, p, Job{InvocationID: "inv-1", LogPath: missing})
+
+	assert.Empty(t, run.recorded())
+	assert.Empty(t, putter.PutInvocationDetailsCalls())
+	assert.Equal(t, []string{"Invocation details skipped id=inv-1: build log missing or unreadable"}, logger.lines("INFO"))
+	assert.True(t, logger.debugHas("skipped id=inv-1: stat the build log: "))
 }
 
 func TestProducer_PicksTheNewestLogUnderDerivedData(t *testing.T) {
@@ -452,6 +468,7 @@ func TestProducer_NotBeforeSkipsAPreviousBuildsLog(t *testing.T) {
 
 func TestProducer_KeepsHostPathsAtDebug(t *testing.T) {
 	dd := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dd, "b.xcactivitylog"), []byte("x"), 0o600))
 	predated := t.TempDir()
 	writeLogs(t, predated, "previous.xcactivitylog")
 
@@ -470,6 +487,7 @@ func TestProducer_KeepsHostPathsAtDebug(t *testing.T) {
 		"panic value": {job: Job{LogPath: dd + "/b.xcactivitylog"}, run: func(context.Context, string, buildanalyzer.RunOptions) (buildanalyzer.Report, []error, error) {
 			panic("index out of range in " + dd)
 		}},
+		"missing log path":    {job: Job{LogPath: dd + "/gone.xcactivitylog"}, run: reportRun(testReport()), wantInfo: "Invocation details skipped id=inv-1: build log missing or unreadable"},
 		"no Logs/Build":       {job: Job{Roots: prefixmap.Roots{DerivedDataPath: dd}}, run: reportRun(testReport()), wantInfo: "Invocation details skipped id=inv-1: no build log"},
 		"predated newest log": {job: Job{NotBefore: time.Now(), Roots: prefixmap.Roots{DerivedDataPath: predated}}, run: reportRun(testReport()), hostPath: predated, wantInfo: "Invocation details skipped id=inv-1: build log predates the build"},
 	} {
@@ -494,6 +512,16 @@ func TestProducer_KeepsHostPathsAtDebug(t *testing.T) {
 }
 
 // Private — test helpers
+
+// existingLog returns a build log on disk, as a Job's LogPath must name one.
+func existingLog(t *testing.T) string {
+	t.Helper()
+
+	path := filepath.Join(t.TempDir(), "b.xcactivitylog")
+	require.NoError(t, os.WriteFile(path, []byte("x"), 0o600))
+
+	return path
+}
 
 // writeLogs creates <dd>/Logs/Build/<name> for each name, a minute apart, oldest first.
 func writeLogs(t *testing.T, dd string, names ...string) []string {

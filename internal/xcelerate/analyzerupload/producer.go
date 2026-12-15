@@ -35,7 +35,7 @@ type Budgets struct {
 type Job struct {
 	// InvocationID is the invocation the host saved; empty skips the job.
 	InvocationID string
-	// LogPath is the build's xcactivitylog; empty picks the newest under Roots.DerivedDataPath.
+	// LogPath is the build's xcactivitylog, skipped when missing; empty picks the newest under Roots.DerivedDataPath.
 	LogPath string
 	// NotBefore, when LogPath is empty, skips a newest log that predates it: a previous build's.
 	NotBefore time.Time
@@ -250,6 +250,10 @@ func resolveLog(job Job) (string, skipReason) {
 	dd := job.Roots.DerivedDataPath
 	switch {
 	case job.LogPath != "":
+		if _, err := os.Stat(job.LogPath); err != nil {
+			return "", skipReason{skipUnreadable, "stat the build log: " + err.Error()}
+		}
+
 		return job.LogPath, skipReason{}
 	case dd == "":
 		return "", skipReason{skipNoLog, "no build log or DerivedData"}
