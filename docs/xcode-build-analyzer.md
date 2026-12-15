@@ -353,8 +353,10 @@ endpoint (`PUT /invocations/<id>/details`, headers `Authorization: Bearer
 <token>`, `Content-Type: application/json`, `Content-Encoding: gzip`,
 `Version: 1`) as gzipped JSON in an envelope. The body is encoded once, so
 the analytics client's retries (on a refused or dropped connection, 429
-or a 5xx other than 501, up to 4 attempts) replay the same bytes, within the caller's
-context; a final non-2xx status is an error:
+or a 5xx other than 501, up to 4 attempts) replay the same bytes, within
+the caller's context; a final non-2xx status is an error. The client,
+shared with the invocation PUT, follows a 301, 302 or 303 as a GET without
+the body, so a 2xx at the redirect's target passes as an upload:
 
 ```jsonc
 {

@@ -318,3 +318,24 @@ func TestClient_PutInvocationDetails_ClosesTheBodyOfAResponseItErrsOn(t *testing
 	require.ErrorIs(t, err, context.Canceled)
 	assert.True(t, body.closed)
 }
+
+// Pins the shared client's redirect policy: a 302 is followed as a bodiless GET whose 2xx passes.
+func TestClient_PutInvocationDetails_FollowsAFoundAsGet(t *testing.T) {
+	srv, requests := newDetailsServer(t, func(n int, w http.ResponseWriter, r *http.Request) {
+		if n == 1 {
+			http.Redirect(w, r, "/login", http.StatusFound)
+
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	})
+	client := newDetailsClient(t, srv.URL, nil, log.NewLogger())
+
+	require.NoError(t, client.PutInvocationDetails(context.Background(), "inv-1", struct{}{}))
+
+	reqs := requests()
+	require.Len(t, reqs, 2)
+	assert.Equal(t, http.MethodGet, reqs[1].method)
+	assert.Equal(t, "/login", reqs[1].path)
+	assert.Empty(t, reqs[1].body)
+}
