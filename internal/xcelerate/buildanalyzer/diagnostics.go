@@ -37,48 +37,53 @@ var newlines = strings.NewReplacer("\r\n", "\n", "\r", "\n")
 
 // addDiagnostics gives each task its command's errors, then warnings, within the caps; every task's errors take the report's budget before any warning.
 func addDiagnostics(tasks []Task, cmds []activitylog.Command) {
-	errs := make([][]activitylog.Message, len(cmds))
-	warns := make([][]activitylog.Message, len(cmds))
-
+	// Counts, not copies: a log's messages can outweigh the rest of the Report.
+	keep := make([][2]int, len(cmds))
 	for i, cmd := range cmds {
+		var errs, warns int
 		for _, m := range cmd.Messages {
 			switch m.Severity {
 			case severityError:
-				errs[i] = append(errs[i], m)
+				errs++
 			case severityWarning:
-				warns[i] = append(warns[i], m)
+				warns++
 			}
 		}
 
-		keepErrs := min(len(errs[i]), maxTaskDiagnostics)
-		keepWarns := min(len(warns[i]), maxTaskDiagnostics-keepErrs)
-		tasks[i].DiagnosticsTruncated = keepErrs+keepWarns < len(errs[i])+len(warns[i])
-		errs[i], warns[i] = errs[i][:keepErrs], warns[i][:keepWarns]
+		keep[i][0] = min(errs, maxTaskDiagnostics)
+		keep[i][1] = min(warns, maxTaskDiagnostics-keep[i][0])
+		tasks[i].DiagnosticsTruncated = keep[i][0]+keep[i][1] < errs+warns
 	}
 
 	budget := maxReportDiagnostics
-	for _, severity := range []struct {
-		name string
-		msgs [][]activitylog.Message
-	}{{DiagnosticError, errs}, {DiagnosticWarning, warns}} {
-		for i, msgs := range severity.msgs {
-			keep := min(len(msgs), budget)
-			budget -= keep
-			if keep < len(msgs) {
+	for pass, severity := range []int{severityError, severityWarning} {
+		for i, cmd := range cmds {
+			n := min(keep[i][pass], budget)
+			budget -= n
+			if n < keep[i][pass] {
 				tasks[i].DiagnosticsTruncated = true
 			}
 
-			for _, m := range msgs[:keep] {
-				tasks[i].Diagnostics = append(tasks[i].Diagnostics, Diagnostic{
-					Severity: severity.name,
-					Message:  cutMessage(newlines.Replace(m.Title)),
-					File:     fileOf(m.URL),
-					Line:     m.Line,
-					Column:   m.Column,
-				})
+			for _, m := range cmd.Messages {
+				if n == 0 {
+					break
+				}
+				if m.Severity == severity {
+					tasks[i].Diagnostics = append(tasks[i].Diagnostics, diagnosticOf(m))
+					n--
+				}
 			}
 		}
 	}
+}
+
+func diagnosticOf(m activitylog.Message) Diagnostic {
+	severity := DiagnosticWarning
+	if m.Severity == severityError {
+		severity = DiagnosticError
+	}
+
+	return Diagnostic{Severity: severity, Message: cutMessage(newlines.Replace(m.Title)), File: fileOf(m.URL), Line: m.Line, Column: m.Column}
 }
 
 // addOutputs gives the first maxOutputs failed tasks with text their command's, its tail past maxOutputBytes.
