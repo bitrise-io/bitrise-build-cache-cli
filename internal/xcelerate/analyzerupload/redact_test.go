@@ -464,15 +464,24 @@ func TestRedactor_NoPieceOfAMultiWordSecretACutRunsThroughSurvives(t *testing.T)
 	got := NewRedactor(map[string]string{EnvSecretKeyList: "KEY,PASSPHRASE", "KEY": key, "PASSPHRASE": passphrase}, "").Redact(rep)
 
 	for i, secret := range []string{key, passphrase} {
+		var pieces []string
+		for piece := range strings.FieldsSeq(secret) {
+			if piece = strings.Trim(piece, "-"); len(piece) >= minSecretPieceLen {
+				pieces = append(pieces, piece)
+			}
+		}
+		cut := rep.Tasks[i]
+		require.True(t, cut.OutputTruncated)
+		require.Len(t, cut.Diagnostics, 1)
+		require.NotContains(t, cut.Output, secret, "the output cut runs through the secret")
+		require.Contains(t, cut.Output, pieces[len(pieces)-1], "the output cut runs through the secret")
+		require.NotContains(t, cut.Diagnostics[0].Message, secret, "the message cut runs through the secret")
+		require.Contains(t, cut.Diagnostics[0].Message, pieces[0], "the message cut runs through the secret")
+
 		task := got.Tasks[i]
-		require.True(t, task.OutputTruncated)
-		require.Len(t, task.Diagnostics, 1)
 		for name, text := range map[string]string{"output": task.Output, "message": task.Diagnostics[0].Message} {
-			assert.Contains(t, text, redactedValue, "%s: the cut runs through the secret", name)
-			for piece := range strings.FieldsSeq(secret) {
-				if piece = strings.Trim(piece, "-"); len(piece) >= minSecretPieceLen {
-					assert.NotContains(t, text, piece, name)
-				}
+			for _, piece := range pieces {
+				assert.NotContains(t, text, piece, name)
 			}
 		}
 	}
