@@ -525,6 +525,33 @@ func TestRedactor_MasksAMultiLineSecretDeclaredWithCRLF(t *testing.T) {
 	assert.Equal(t, "before\n[REDACTED]\nafter\n", r.Redact(rep).Tasks[0].Output)
 }
 
+func TestRedactor_MasksACRLFSecretAFailedScriptEchoesBelowTheCaps(t *testing.T) {
+	const base = 812533954.0
+	key := pemKey("\r\n")
+	path := slftest.WriteLog(t, "build.xcactivitylog", slftest.BuildLog(t, "Build App", base, base+10, []slftest.Section{{
+		Title:     "Run script",
+		Signature: "PhaseScriptExecution Run /dd/Script.sh (in target 'App' from project 'App')",
+		Started:   base + 1,
+		Stopped:   base + 2,
+		Ints:      []int64{1, 0, 0, 0},
+		Text:      "+ cat key.pem\r\n" + key + "\r\nfailed\r\n",
+		Messages:  []slftest.Message{{Title: "bad key:\r\n" + key, Severity: 2}},
+	}}))
+	rep, err := buildanalyzer.ReadReport(path)
+	require.NoError(t, err)
+	task := rep.Tasks[0]
+	require.True(t, task.Failed)
+	require.False(t, task.OutputTruncated)
+	require.Len(t, task.Diagnostics, 1)
+	require.Contains(t, task.Output, pemKey("\n"), "the analysis normalizes the line endings")
+	require.Contains(t, task.Diagnostics[0].Message, pemKey("\n"), "the analysis normalizes the line endings")
+
+	got := NewRedactor(map[string]string{EnvSecretKeyList: "KEY", "KEY": key}, "").Redact(rep).Tasks[0]
+
+	assert.Equal(t, "+ cat key.pem\n[REDACTED]\nfailed\n", got.Output)
+	assert.Equal(t, "bad key:\n[REDACTED]", got.Diagnostics[0].Message)
+}
+
 func TestRedactor_KeepsPEMArmourWordsOutsideTheSecret(t *testing.T) {
 	r := NewRedactor(map[string]string{EnvSecretKeyList: "KEY", "KEY": pemKey("\n")}, "")
 	const text = "PRIVATE KEY BEGIN END\n-----BEGIN CERTIFICATE-----\nMIIBpublic\n-----END CERTIFICATE-----\n"
