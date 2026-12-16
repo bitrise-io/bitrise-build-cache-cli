@@ -103,8 +103,6 @@ func ParseKey(key string) (int, string) {
 	return priority, m[2]
 }
 
-// priorityPrefixRegexp matches a manifest key's `P<N>:`.
-//
 //nolint:gochecknoglobals // compiled once, read-only
 var priorityPrefixRegexp = regexp.MustCompile(`^P\d+:`)
 

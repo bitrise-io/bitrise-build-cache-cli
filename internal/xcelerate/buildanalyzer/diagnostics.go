@@ -9,13 +9,11 @@ import (
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/buildanalyzer/activitylog"
 )
 
-// Diagnostic severities.
 const (
 	DiagnosticError   = "error"
 	DiagnosticWarning = "warning"
 )
 
-// Caps on the log text a Report carries.
 const (
 	maxTaskDiagnostics   = 20
 	maxReportDiagnostics = 1000
