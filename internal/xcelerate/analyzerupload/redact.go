@@ -39,8 +39,11 @@ var keyValueInText = regexp.MustCompile(`[^\s=]+=\S+`)
 // joinedKey finds a KEY= that ?, #, &, ; or , joins onto a pair, as a URL or -DA=1,B=2 does; its value may be empty or start with a joiner.
 var joinedKey = regexp.MustCompile(`[?#&;,]([^?#&;,=\s]+)=`)
 
-// urlUserinfo matches the whole userinfo, as a token can be the username alone; a ;key= segment ends it.
-var urlUserinfo = regexp.MustCompile(`([A-Za-z][A-Za-z0-9+.-]*://)[^\s/?#;]+(?:;[^\s/?#;=]*)*@`)
+// urlUserinfo matches the whole userinfo, as a token can be the username alone.
+var urlUserinfo = regexp.MustCompile(`((?i:jdbc:)?)[A-Za-z][A-Za-z0-9+.-]*://([^\s/?#]+)@`)
+
+// jdbcUserinfo ends at a ;key= segment, which in a JDBC URL is a property, not userinfo.
+var jdbcUserinfo = regexp.MustCompile(`^[^\s/?#;]+(?:;[^\s/?#;=]*)*@`)
 
 type redactor interface {
 	Redact(rep buildanalyzer.Report) buildanalyzer.Report
@@ -126,7 +129,39 @@ func maskPairsInText(text string) string {
 
 // maskURLUserinfo runs before KEY=VALUE masking, which would otherwise keep a URL's userinfo as part of the key.
 func maskURLUserinfo(text string) string {
-	return urlUserinfo.ReplaceAllString(text, "${1}"+redactedValue+"@")
+	spans := userinfoSpans(text)
+	if len(spans) == 0 {
+		return text
+	}
+
+	var b strings.Builder
+	last := 0
+	for _, span := range spans {
+		b.WriteString(text[last:span[0]])
+		b.WriteString(redactedValue)
+		last = span[1]
+	}
+	b.WriteString(text[last:])
+
+	return b.String()
+}
+
+func userinfoSpans(text string) [][2]int {
+	matches := urlUserinfo.FindAllStringSubmatchIndex(text, -1)
+	spans := make([][2]int, 0, len(matches))
+	for _, m := range matches {
+		start, end := m[4], m[5]
+		if m[3] > m[2] {
+			n := len(jdbcUserinfo.FindString(text[start:m[1]]))
+			if n == 0 {
+				continue
+			}
+			end = start + n - 1
+		}
+		spans = append(spans, [2]int{start, end})
+	}
+
+	return spans
 }
 
 func maskPair(pair string) (string, bool) {
