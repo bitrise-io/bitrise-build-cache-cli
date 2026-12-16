@@ -67,7 +67,7 @@ func (w *treeWalk) visit(s *slf.Section, parent int) {
 }
 
 func commandFromSection(s *slf.Section, parent int, statusKnown bool) Command {
-	// SLF 13 writes [failedOrStopped, wasCancelled, isQuiet, fetchedFromCache].
+	// SLF 13 writes [failedOrStopped, wasCancelled, ?, ?]; the last two were never non-zero in the captures.
 	var failed, cancelled bool
 	if statusKnown && len(s.Ints) == 4 {
 		cancelled = s.Ints[1] != 0
