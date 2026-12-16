@@ -29,11 +29,11 @@ type detailsEnvelope struct {
 	Report        any `json:"report"`
 }
 
-// PutInvocationDetails sends report as the invocation's details; ctx bounds every attempt and the waits between them.
+// PutInvocationDetails sends report as the invocation's details; ctx bounds the encode, every attempt and the waits between them.
 func (c *Client) PutInvocationDetails(ctx context.Context, invocationID string, report any) error {
 	requestURL := fmt.Sprintf("%s/invocations/%s/%s", c.baseURL, invocationID, invocationDetailsPath)
 
-	body, err := gzipDetailsEnvelope(report)
+	body, err := gzipDetailsEnvelope(ctx, report)
 	if err != nil {
 		return fmt.Errorf("encode invocation details: %w", err)
 	}
@@ -65,11 +65,11 @@ func (c *Client) PutInvocationDetails(ctx context.Context, invocationID string, 
 	return nil
 }
 
-func gzipDetailsEnvelope(report any) ([]byte, error) {
+func gzipDetailsEnvelope(ctx context.Context, report any) ([]byte, error) {
 	var buf bytes.Buffer
 	zw := gzip.NewWriter(&buf)
 
-	if err := writeDetailsEnvelope(zw, report); err != nil {
+	if err := writeDetailsEnvelope(ctxWriter{ctx: ctx, w: zw}, report); err != nil {
 		return nil, err
 	}
 
@@ -78,6 +78,20 @@ func gzipDetailsEnvelope(report any) ([]byte, error) {
 	}
 
 	return buf.Bytes(), nil
+}
+
+// ctxWriter ends an encode once ctx does, which can save a large report seconds of CPU.
+type ctxWriter struct {
+	ctx context.Context //nolint:containedctx
+	w   io.Writer
+}
+
+func (c ctxWriter) Write(p []byte) (int, error) {
+	if err := c.ctx.Err(); err != nil {
+		return 0, err //nolint:wrapcheck
+	}
+
+	return c.w.Write(p) //nolint:wrapcheck
 }
 
 // writeDetailsEnvelope writes what json.NewEncoder(w).Encode(detailsEnvelope{…}) would.

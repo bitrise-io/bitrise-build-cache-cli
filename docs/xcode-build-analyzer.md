@@ -354,7 +354,8 @@ endpoint (`PUT /invocations/<id>/details`, headers `Authorization: Bearer
 `Version: 1`) as gzipped JSON in an envelope. The body is encoded once, so
 the analytics client's retries (on a refused or dropped connection, 429
 or a 5xx other than 501, up to 4 attempts) replay the same bytes, within
-the caller's context; a final non-2xx status is an error. The client,
+the caller's context, so the uploader's budget bounds them, `Retry-After`
+waits included; a final non-2xx status is an error. The client,
 shared with the invocation PUT, follows a 301, 302 or 303 as a GET without
 the body, so a 2xx at the redirect's target passes as an upload:
 
@@ -1697,7 +1698,7 @@ key names one task.
 | S6b | `Report.InputFiles` from build.db: the plan's Commands' input file nodes, directory trees expanded through their `S` and `D` rules, Xcode and toolchain files left out, and the container's `Package.resolved`, which no Command reads, capped at 20,000 by class; project regular files hashed (`filehash.HashAll`) while their stat matches llbuild's, within `HashBudget`; `InputFilesTruncated`, `InputFileHashesIncomplete`. `PlanRoots`, and `Report.NormalizePaths` over every path in the report, one key space kept, through the new `prefixmap` package the wrapper's prefix maps also use. |
 | S7 | `Run`, one entry point: a share of the deadline per stage with a 10 % reserve, `partial` and `unjoined`, a warning for each, build.db paired with the log by its mtime and a plan standing in for an unnamed one by its dir's, `build.planHash`, `build.derivedDataPath`, `build.iteration`, `build.scheme`, `build.command`. |
 | S9 | The wire contract: `analytics.PutInvocationDetails` (`{schemaVersion, report}` envelope, gzipped, `Version: 1`); `analyzerupload.Redactor`; golden v1 bodies (full, partial, synthetic edges), a field-classification guard and a field-coverage guard. |
-| S10 | Producer: analyze, then upload, off the build's path; uploader with a deadline (`StopBy`); switch-gated spawn. |
+| S10 | `analyzerupload.Producer` and `Job`, gated by construction (a nil Producer runs nothing): `Spawn` never blocks; two jobs at once; host-set analysis and upload budgets (default 60 s and 20 s); `StopBy`, the host's exit deadline; a DerivedData's newest log unless it predates the build. |
 | S11 | The details-upload switch and the wrapper host. |
 | S12 | The proxy hosts (enricher, wrapperless emitter) with the shutdown budget. |
 
@@ -1759,8 +1760,9 @@ in `buildanalyzer`, which nothing under it imports.
   `Roots.ClangRules` (the wrapper's `OTHER_CFLAGS` prefix maps) and the
   `Mapper` that rewrites paths (S6b).
 - `internal/xcelerate/analytics/` — `PutInvocationDetails` (S9).
-- `internal/xcelerate/analyzerupload/` — redaction (S9); the uploader and
-  the Producer (S10).
+- `internal/xcelerate/analyzerupload/` — redaction, `redact.go` and
+  `home.go` (S9); `producer.go`: the `Producer`, `Job`, `Budgets` and the
+  log pick (S10); `upload.go`: the redacted upload and `StopBy` (S10).
 - `internal/config/xcelerate/` — `DetailsUploadEnabled` and
   `EnvDetailsUpload`; `cmd/xcode/activate_xcode.go` — the
   `--details-upload` flag (S11).
@@ -1780,21 +1782,43 @@ copy of the Report:
 - the enricher in the proxy, for IDE builds, on the log its
   `LogStoreManifest.plist` entry names.
 
-In the proxy at most two analyses run at once. The proxy re-reads the
-config's switch before every upload, but reads the env override, and the
-secret values it masks, from its own start environment; a later shell
-`export` misses it. On shutdown the proxy has 3 s from the signal for its
-final sweep, analysis and uploads. Uploads still running ~250 ms before
-that deadline are cut off with a Warn, and ones that would start later are
-skipped with an Info line. Analysis still running at the deadline is
-dropped, so details for the last build a proxy handles during shutdown can
-be lost. The wrapper is not bound by this.
+A process builds one Producer, which its hosts share; it runs at most two
+jobs at once, each holding its slot through the upload. A job's analysis
+budget counts from its spawn, a wait for a slot included, and its upload's
+from the upload's start; both end at the host's exit deadline (`StopBy`),
+which also ends the body's encode but lets Run's log parse and final path
+normalization, and a redaction already started, finish. A successful
+upload is logged at Info, and so is a skipped job, by its reason and
+without host paths: no build log, build log missing or unreadable, build
+log predates the build, no free analysis slot, analysis failed, or past
+the exit deadline. A failed or cut-off upload and a recovered panic are
+logged at Warn; the rest is at Debug, as it can name host paths. While it
+analyzes, a job holds its log and build.db snapshot; through its upload,
+its Report, the redacted copy and the gzipped body. Tasks reach gzip one
+at a time, the rest of the JSON whole. One M-series
+Mac measured a peak heap of ~2.5 MiB for Nuke's edit build (261 KB of
+JSON, 17 KB gzipped; ~4 MiB for two at once) and, for a synthetic report
+of 15,000 tasks with 40 args each, 1 dependency edge per task and 20,000
+input files (99 MB of JSON, 3.2 MB gzipped, 2.6 s), ~215 MiB for one job
+and ~425 MiB for two; ~230 and ~470 MiB at 5 edges per task (119 MB of
+JSON).
+
+The proxy reads the switch, its env override included, and the secret
+values it masks at its start; a later shell `export` misses them. On
+shutdown the proxy has 3 s from the signal for its final sweep, analysis
+and uploads. Uploads still running ~250 ms before that deadline are cut
+off with a Warn, and ones that would start later are skipped with an Info
+line. Analysis still running at the deadline is dropped, so details for
+the last build a proxy handles during shutdown can be lost. The wrapper is
+not bound by this.
 
 build.db is read without locks, since llbuild holds an exclusive lock for a
 whole build; a read that overlaps a write is dropped and the report marked
 `build-db-in-flux`. Each of Run's stages gets a share of the analysis's
 deadline (see [Budgets](#budgets)); a stage past its share leaves the
-report partial, and it is uploaded so.
+report partial, and it is uploaded so. A `log-unreadable` or `log-timeout`
+report is not, as it carries no tasks; the job is skipped as build log
+missing or unreadable, or as analysis failed, respectively.
 
 ## Tradeoffs considered
 

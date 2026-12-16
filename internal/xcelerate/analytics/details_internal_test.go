@@ -15,6 +15,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/bitrise-io/go-utils/v2/log"
@@ -163,7 +164,18 @@ func TestClient_PutInvocationDetails_Non2xxIsErrorWithoutRetry(t *testing.T) {
 	err := client.PutInvocationDetails(context.Background(), "inv-1", struct{}{})
 
 	require.EqualError(t, err, "HTTP 404: no such route")
+	var httpErr *HTTPError
+	require.ErrorAs(t, err, &httpErr)
+	assert.Equal(t, http.StatusNotFound, httpErr.StatusCode)
 	assert.Len(t, requests(), 1)
+}
+
+func TestHTTPError_KeepsTheReadFailure(t *testing.T) {
+	readErr := errors.New("connection reset")
+	err := unwrapError(&http.Response{StatusCode: http.StatusBadGateway, Body: io.NopCloser(iotest.ErrReader(readErr))})
+
+	require.EqualError(t, err, "HTTP 502: failed to read response body: connection reset")
+	require.ErrorIs(t, err, readErr)
 }
 
 func TestClient_PutInvocationDetails_HonorsCanceledContext(t *testing.T) {
@@ -378,6 +390,33 @@ func TestClient_PutInvocationDetails_StreamsTheBytesEncodeWould(t *testing.T) {
 	reqs := requests()
 	require.Len(t, reqs, 1)
 	assert.Equal(t, want.String(), gunzipBody(t, reqs[0].body))
+}
+
+type cancelMidStream struct{ cancel context.CancelFunc }
+
+func (c cancelMidStream) WriteJSON(w io.Writer) error {
+	if _, err := io.WriteString(w, "["); err != nil {
+		return fmt.Errorf("write: %w", err)
+	}
+	c.cancel()
+	if _, err := io.WriteString(w, "]"); err != nil {
+		return fmt.Errorf("write: %w", err)
+	}
+
+	return nil
+}
+
+func TestClient_PutInvocationDetails_ContextEndsTheEncode(t *testing.T) {
+	srv, requests := newDetailsServer(t, respondWith(http.StatusOK, ""))
+	client := newDetailsClient(t, srv.URL, nil, log.NewLogger())
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	err := client.PutInvocationDetails(ctx, "inv-1", cancelMidStream{cancel: cancel})
+
+	require.ErrorIs(t, err, context.Canceled)
+	require.ErrorContains(t, err, "encode invocation details")
+	assert.Empty(t, requests())
 }
 
 func TestClient_PutInvocationDetails_StreamErrorSendsNothing(t *testing.T) {

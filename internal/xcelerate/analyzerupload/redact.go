@@ -1,4 +1,3 @@
-// Package analyzerupload redacts a buildanalyzer.Report for upload — see docs/xcode-build-analyzer.md.
 package analyzerupload
 
 import (
@@ -98,6 +97,11 @@ func (r Redactor) Redact(rep buildanalyzer.Report) buildanalyzer.Report {
 	}
 
 	return rep
+}
+
+// SecretValueCount is how many distinct declared secret values the Redactor masks.
+func (r Redactor) SecretValueCount() int {
+	return len(r.secretValues)
 }
 
 // Private — rules
