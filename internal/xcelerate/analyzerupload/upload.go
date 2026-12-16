@@ -3,8 +3,10 @@ package analyzerupload
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/analytics"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/buildanalyzer"
 )
 
@@ -68,9 +70,24 @@ func (p *Producer) upload(invocationID string, rep buildanalyzer.Report, r redac
 	case err == nil:
 		p.logger.Infof("Invocation details uploaded id=%s", invocationID)
 	case p.cutOff(err):
-		p.logger.Warnf("Invocation details upload cut off at the exit deadline id=%s: %s", invocationID, describe(err))
+		p.logger.Warnf("Invocation details upload cut off at the exit deadline id=%s", invocationID)
+		p.logger.Debugf("Invocation details upload cut off at the exit deadline id=%s: %s", invocationID, describe(err))
 	default:
-		p.logger.Warnf("Invocation details upload failed id=%s: %s", invocationID, describe(err))
+		p.logger.Warnf("Invocation details upload failed id=%s: %s", invocationID, uploadFailure(err))
+		p.logger.Debugf("Invocation details upload failed id=%s: %s", invocationID, describe(err))
+	}
+}
+
+// uploadFailure's class is logged at Warn, so it must not carry the response body or the request URL.
+func uploadFailure(err error) string {
+	var httpErr *analytics.HTTPError
+	switch {
+	case errors.As(err, &httpErr):
+		return fmt.Sprintf("HTTP %d", httpErr.StatusCode)
+	case errors.Is(err, context.DeadlineExceeded):
+		return "timed out"
+	default:
+		return "request failed"
 	}
 }
 

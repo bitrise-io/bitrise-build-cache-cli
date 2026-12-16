@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -19,6 +20,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/analytics"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/buildanalyzer"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/prefixmap"
 )
@@ -519,11 +521,19 @@ func TestProducer_KeepsHostPathsAtDebug(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(dd, "b.xcactivitylog"), []byte("x"), 0o600))
 	predated := t.TempDir()
 	writeLogs(t, predated, "previous.xcactivitylog")
+	const secret = "sk-live-0123456789abcdef"
+	failWith := func(err error) detailsPutter {
+		putter, _ := capturingPutter(err)
+
+		return putter
+	}
 
 	for name, tc := range map[string]struct {
 		job      Job
 		run      runFunc
+		putter   detailsPutter
 		hostPath string
+		secret   bool
 		wantInfo string
 	}{
 		"Run warnings": {job: Job{LogPath: dd + "/b.xcactivitylog"}, run: func(context.Context, string, buildanalyzer.RunOptions) (buildanalyzer.Report, []error, error) {
@@ -540,9 +550,15 @@ func TestProducer_KeepsHostPathsAtDebug(t *testing.T) {
 		"log read timed out":  {job: Job{LogPath: dd + "/b.xcactivitylog"}, run: reportRun(buildanalyzer.Report{Partial: buildanalyzer.PartialLogTimeout}), wantInfo: "Invocation details skipped id=inv-1: analysis failed"},
 		"no Logs/Build":       {job: Job{Roots: prefixmap.Roots{DerivedDataPath: dd}}, run: reportRun(testReport()), wantInfo: "Invocation details skipped id=inv-1: no build log"},
 		"predated newest log": {job: Job{NotBefore: time.Now(), Roots: prefixmap.Roots{DerivedDataPath: predated}}, run: reportRun(testReport()), hostPath: predated, wantInfo: "Invocation details skipped id=inv-1: build log predates the build"},
+		"upload response body": {job: Job{LogPath: dd + "/b.xcactivitylog"}, run: reportRun(testReport()), secret: true, putter: failWith(&analytics.HTTPError{
+			StatusCode: http.StatusInternalServerError, Body: []byte(`{"error":"open ` + dd + `/x: denied","token":"` + secret + `"}`),
+		})},
+		"upload transport error": {job: Job{LogPath: dd + "/b.xcactivitylog"}, run: reportRun(testReport()), secret: true, putter: failWith(
+			errors.New(`failed to perform HTTP request: Put "https://analytics.invalid` + dd + `?token=` + secret + `": connection refused`),
+		)},
 	} {
 		t.Run(name, func(t *testing.T) {
-			p, logger := newTestProducer(t, okPutter(), Budgets{}, tc.run)
+			p, logger := newTestProducer(t, cmp.Or(tc.putter, detailsPutter(okPutter())), Budgets{}, tc.run)
 			tc.job.InvocationID = "inv-1"
 
 			spawnAndWait(t, p, tc.job)
@@ -552,9 +568,13 @@ func TestProducer_KeepsHostPathsAtDebug(t *testing.T) {
 			if tc.wantInfo != "" {
 				assert.Equal(t, []string{tc.wantInfo}, logger.lines("INFO"))
 			}
+			if tc.secret {
+				assert.True(t, logger.debugHas(secret), "the secret is still logged at Debug")
+			}
 			for _, e := range logger.all() {
 				if e.level != "DEBUG" {
 					assert.NotContains(t, e.line, hostPath, e.level)
+					assert.NotContains(t, e.line, secret, e.level)
 				}
 			}
 		})

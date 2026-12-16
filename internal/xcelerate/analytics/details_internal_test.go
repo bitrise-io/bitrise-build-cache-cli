@@ -15,6 +15,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/bitrise-io/go-utils/v2/log"
@@ -163,7 +164,18 @@ func TestClient_PutInvocationDetails_Non2xxIsErrorWithoutRetry(t *testing.T) {
 	err := client.PutInvocationDetails(context.Background(), "inv-1", struct{}{})
 
 	require.EqualError(t, err, "HTTP 404: no such route")
+	var httpErr *HTTPError
+	require.ErrorAs(t, err, &httpErr)
+	assert.Equal(t, http.StatusNotFound, httpErr.StatusCode)
 	assert.Len(t, requests(), 1)
+}
+
+func TestHTTPError_KeepsTheReadFailure(t *testing.T) {
+	readErr := errors.New("connection reset")
+	err := unwrapError(&http.Response{StatusCode: http.StatusBadGateway, Body: io.NopCloser(iotest.ErrReader(readErr))})
+
+	require.EqualError(t, err, "HTTP 502: failed to read response body: connection reset")
+	require.ErrorIs(t, err, readErr)
 }
 
 func TestClient_PutInvocationDetails_HonorsCanceledContext(t *testing.T) {

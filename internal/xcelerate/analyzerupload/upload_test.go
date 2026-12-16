@@ -22,13 +22,25 @@ import (
 )
 
 func TestProducer_UploadFailureIsAWarning(t *testing.T) {
-	putter, _ := capturingPutter(errors.New("HTTP 404: not found"))
-	p, logger := newTestProducer(t, putter, Budgets{}, reportRun(testReport()))
+	for name, tc := range map[string]struct {
+		err      error
+		wantWarn string
+	}{
+		"not found":   {err: &analytics.HTTPError{StatusCode: http.StatusNotFound, Body: []byte("not found")}, wantWarn: "HTTP 404"},
+		"unavailable": {err: fmt.Errorf("wrapped: %w", &analytics.HTTPError{StatusCode: http.StatusServiceUnavailable, Body: []byte("try later")}), wantWarn: "HTTP 503"},
+		"transport":   {err: errors.New(`failed to perform HTTP request: Put "https://analytics.invalid/invocations/inv-1/details": connection refused`), wantWarn: "request failed"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			putter, _ := capturingPutter(tc.err)
+			p, logger := newTestProducer(t, putter, Budgets{}, reportRun(testReport()))
 
-	spawnAndWait(t, p, Job{InvocationID: "inv-1", LogPath: existingLog(t)})
+			spawnAndWait(t, p, Job{InvocationID: "inv-1", LogPath: existingLog(t)})
 
-	assert.Equal(t, []string{"Invocation details upload failed id=inv-1: HTTP 404: not found"}, logger.lines("WARN"))
-	assert.Empty(t, logger.lines("INFO"))
+			assert.Equal(t, []string{"Invocation details upload failed id=inv-1: " + tc.wantWarn}, logger.lines("WARN"))
+			assert.True(t, logger.debugHas("Invocation details upload failed id=inv-1: "+tc.err.Error()))
+			assert.Empty(t, logger.lines("INFO"))
+		})
+	}
 }
 
 func TestProducer_UploadHasItsOwnDeadline(t *testing.T) {
@@ -76,7 +88,8 @@ func TestProducer_UploadBudgetOutIsAFailure(t *testing.T) {
 
 	spawnAndWait(t, p, Job{InvocationID: "inv-1", LogPath: existingLog(t)})
 
-	assert.Equal(t, []string{"Invocation details upload failed id=inv-1: failed to perform HTTP request: timed out"}, logger.lines("WARN"))
+	assert.Equal(t, []string{"Invocation details upload failed id=inv-1: timed out"}, logger.lines("WARN"))
+	assert.True(t, logger.debugHas("Invocation details upload failed id=inv-1: failed to perform HTTP request: timed out"))
 	for _, e := range logger.all() {
 		assert.NotContains(t, e.line, context.DeadlineExceeded.Error())
 	}
@@ -120,8 +133,7 @@ func TestProducer_UploadsThroughTheAnalyticsClient(t *testing.T) {
 			if tc.wantWarn == "" {
 				assert.Empty(t, logger.lines("WARN"))
 			} else {
-				require.Len(t, logger.lines("WARN"), 1)
-				assert.Contains(t, logger.lines("WARN")[0], tc.wantWarn)
+				assert.Equal(t, []string{tc.wantWarn}, logger.lines("WARN"))
 			}
 		})
 	}
@@ -159,7 +171,8 @@ func TestProducer_StopByCutsOffAnInFlightUpload(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	require.True(t, p.Wait(ctx), "the upload outlived StopBy's deadline")
-	assert.Equal(t, []string{"Invocation details upload cut off at the exit deadline id=inv-1: failed to perform HTTP request: context canceled"}, logger.lines("WARN"))
+	assert.Equal(t, []string{"Invocation details upload cut off at the exit deadline id=inv-1"}, logger.lines("WARN"))
+	assert.True(t, logger.debugHas("Invocation details upload cut off at the exit deadline id=inv-1: failed to perform HTTP request: context canceled"))
 }
 
 type redactFunc func(buildanalyzer.Report) buildanalyzer.Report
@@ -245,13 +258,13 @@ func TestProducer_ARejectionAtTheExitDeadlineIsAFailure(t *testing.T) {
 	putter := &detailsPutterMock{PutInvocationDetailsFunc: func(context.Context, string, any) error {
 		p.StopBy(time.Now().Add(-time.Second))
 
-		return errors.New("HTTP 401: unauthorized")
+		return &analytics.HTTPError{StatusCode: http.StatusUnauthorized, Body: []byte("unauthorized")}
 	}}
 	p, logger := newTestProducer(t, putter, Budgets{}, reportRun(testReport()))
 
 	spawnAndWait(t, p, Job{InvocationID: "inv-1", LogPath: existingLog(t)})
 
-	assert.Equal(t, []string{"Invocation details upload failed id=inv-1: HTTP 401: unauthorized"}, logger.lines("WARN"))
+	assert.Equal(t, []string{"Invocation details upload failed id=inv-1: HTTP 401"}, logger.lines("WARN"))
 }
 
 func TestProducer_AnAnalysisTimeoutIsNotCutOffByALaterStop(t *testing.T) {

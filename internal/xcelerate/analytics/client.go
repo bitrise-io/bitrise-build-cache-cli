@@ -40,11 +40,28 @@ func NewClient(baseURL string, tokenSupplier func() string, logger log.Logger) (
 
 func (c *Client) BaseURL() string { return c.baseURL }
 
+// HTTPError is a non-2xx response; Body is the server's response verbatim, so it can echo anything.
+type HTTPError struct {
+	StatusCode int
+	Body       []byte
+	readErr    error
+}
+
+func (e *HTTPError) Error() string {
+	if e.readErr != nil {
+		return fmt.Sprintf("HTTP %d: failed to read response body: %s", e.StatusCode, e.readErr)
+	}
+
+	return fmt.Sprintf("HTTP %d: %s", e.StatusCode, e.Body)
+}
+
+func (e *HTTPError) Unwrap() error { return e.readErr }
+
 func unwrapError(resp *http.Response) error {
 	errorResp, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return fmt.Errorf("HTTP %d: failed to read response body: %w", resp.StatusCode, err)
+		return &HTTPError{StatusCode: resp.StatusCode, readErr: err}
 	}
 
-	return fmt.Errorf("HTTP %d: %s", resp.StatusCode, errorResp)
+	return &HTTPError{StatusCode: resp.StatusCode, Body: errorResp}
 }
