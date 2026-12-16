@@ -173,20 +173,14 @@ type span struct {
 // markSecrets finds URL userinfo with and without the declared values blanked, so masking one cannot hide the other.
 func (r Redactor) markSecrets(s string) string {
 	spans, blanked := r.declaredSpans(s)
-	userinfos := userinfoSpans(s)
-	if len(spans) == 0 {
-		spans = userinfos
-	} else {
-		for _, userinfo := range append(userinfos, userinfoSpans(blanked)...) {
-			spans = mergeUserinfo(spans, userinfo)
-		}
+	if len(spans) > 0 {
+		spans = append(spans, userinfoSpans(blanked)...)
 	}
+	spans = mergeSpans(append(spans, userinfoSpans(s)...))
 
 	if len(spans) == 0 {
 		return s
 	}
-
-	slices.SortFunc(spans, func(a, b span) int { return cmp.Compare(a.start, b.start) })
 
 	var b strings.Builder
 	last := 0
@@ -240,24 +234,32 @@ func userinfoSpans(text string) []span {
 	return spans
 }
 
-// mergeUserinfo joins the userinfo with the declared values it overlaps; a value reaching outside it keeps the whole sensitive.
-func mergeUserinfo(spans []span, userinfo span) []span {
-	merged := userinfo
-	kept := spans[:0]
+// mergeSpans joins overlapping spans in one sweep; a declared value no single userinfo holds keeps the joined span sensitive.
+func mergeSpans(spans []span) []span {
+	// Userinfo first at a shared start, so it holds a declared value starting there.
+	slices.SortFunc(spans, func(a, b span) int { return cmp.Or(cmp.Compare(a.start, b.start), cmp.Compare(b.mark, a.mark)) })
+
+	merged := spans[:0]
+	userinfoEnd := 0
 	for _, sp := range spans {
-		if !sp.overlaps(userinfo) {
-			kept = append(kept, sp)
+		switch {
+		case sp.mark == userinfoMark:
+			userinfoEnd = max(userinfoEnd, sp.end)
+		case sp.end <= userinfoEnd:
+			sp.mark = userinfoMark
+		}
+
+		if n := len(merged); n > 0 && sp.start < merged[n-1].end {
+			last := &merged[n-1]
+			last.end = max(last.end, sp.end)
+			if sp.mark == secretMark {
+				last.mark = secretMark
+			}
 
 			continue
 		}
-
-		merged.start, merged.end = min(merged.start, sp.start), max(merged.end, sp.end)
-		if sp.mark == secretMark && (sp.start < userinfo.start || sp.end > userinfo.end) {
-			merged.mark = secretMark
-		}
+		merged = append(merged, sp)
 	}
 
-	return append(kept, merged)
+	return merged
 }
-
-func (sp span) overlaps(other span) bool { return sp.start < other.end && other.start < sp.end }

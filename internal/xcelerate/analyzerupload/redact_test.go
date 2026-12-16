@@ -190,6 +190,8 @@ func TestRedactor_HoldsWhicheverRuleRunsFirst(t *testing.T) {
 		"declared scheme in the command":           {"https", false, "build https://alice:p4ssw0rd@example.com/x", "build [REDACTED]://[REDACTED]@example.com/x"},
 		"declared value across the userinfo's @":   {"p4ssw0rd@example", true, "https://alice:p4ssw0rd@example.com/x", "https://[REDACTED].com/x"},
 		"declared value inside the userinfo":       {"p4ssw0rd", true, "https://alice:p4ssw0rd@h/x?ref=main", "https://[REDACTED]@h/x?ref=main"},
+		"declared value starting the userinfo":     {"alice:p4ss", true, "https://alice:p4ssw0rd@h/x?ref=main", "https://[REDACTED]@h/x?ref=main"},
+		"declared value across the @ in a key":     {"p4ssw0rd@example", true, "https://alice:p4ssw0rd@example.com/x?ref=main", "https://[REDACTED].com/x?ref=[REDACTED]"},
 		"declared value ending the userinfo match": {"pa/ss", false, "build https://alice:pa/ss@h/x", "build https://[REDACTED]@h/x"},
 		// NUL in the input only ever masks more.
 		"NUL in the command": {"", false, "build FOO\x00=bar API_TOKEN=a\x00b", "build FOO[REDACTED]=[REDACTED] API_TOKEN=[REDACTED]"},
@@ -270,6 +272,10 @@ func TestRedactor_StaysLinearInRepeatedMatches(t *testing.T) {
 			strings.Repeat("a", 200_000),
 		},
 		"URL userinfo": {Redactor{}, strings.Repeat("a://b@ ", 50_000)},
+		"declared value among URL userinfo": {
+			NewRedactor(map[string]string{EnvSecretKeyList: "S", "S": "s3cr3tvalue"}, ""),
+			"s3cr3tvalue " + strings.Repeat("a://b@ ", 20_000) + "a://s3cr3tvalue@ s3cr3tvalue",
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			start := time.Now()
@@ -277,6 +283,7 @@ func TestRedactor_StaysLinearInRepeatedMatches(t *testing.T) {
 
 			assert.NotContains(t, got, "aaaa")
 			assert.NotContains(t, got, "://b@")
+			assert.NotContains(t, got, "s3cr3t")
 			assert.Less(t, time.Since(start), 3*time.Second)
 		})
 	}
