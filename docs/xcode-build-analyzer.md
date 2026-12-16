@@ -504,15 +504,17 @@ with S7's fields, is v1: golden bodies in
 `internal/xcelerate/analyzerupload/testdata/` pin it, as a change detector
 until the backend consumes it.
 
-**Redaction.** Before upload, every task's `args`, and `build.title`,
-`build.scheme` and `build.command`, lose: the value of a `KEY=VALUE` pair
+**Redaction.** Before upload, every task's `args`, its diagnostics'
+`message` and its `output`, and `build.title`, `build.scheme` and
+`build.command`, lose: the value of a `KEY=VALUE` pair
 whose key names a secret (`TOKEN`, `SECRET`, `PASS`, `API_KEY`,
 `PRIVATE_KEY`, `AUTH`, `SESSION`, `CREDENTIAL`, …), alone or joined to
 others by `?`, `#`, `&`, `;` or `,`, as in a URL; a URL's userinfo; and
 every value (4+ characters) of the env vars `BITRISE_SECRET_ENV_KEY_LIST`
-names, as declared and with its line endings as `\n`, and each of a
-multi-word value's whitespace-separated pieces of 8+ characters, PEM
-armour's dashes left out, so a cut through it leaves no piece unmasked.
+names, as declared and with its line endings as `\n`. `message` and
+`output`, the only fields cut, also lose each of a multi-word value's
+whitespace-separated pieces of 8+ characters, PEM armour's dashes left
+out, so a cut through it leaves no piece of 8+ characters unmasked.
 Each becomes `[REDACTED]`. The home dir left in
 them, raw or percent-encoded, as inside a `file://` URL, becomes `/^home`.
 Keys and paths are normalized, never masked, as other fields reference them
@@ -1813,8 +1815,9 @@ key names one task.
   sent. A declared value shorter than 4 characters, the pieces under 8
   characters a cut leaves of a multi-word one, or a re-encoded copy of any
   declared value (such as percent-encoded), is sent, and nothing in a key
-  or path is masked; a declared value, or a piece of one, that is a common
-  word masks every occurrence of it in the redacted fields.
+  or path is masked; a declared value that is a common word masks every
+  occurrence of it in the redacted fields, and a piece of one every
+  occurrence in `message` and `output`.
 - **A DerivedData under no root is sent as is (S7).** `build.derivedDataPath`
   maps through home and the project only; one elsewhere, such as a CI dir
   under `/tmp`, keeps its absolute path, as input files outside every root

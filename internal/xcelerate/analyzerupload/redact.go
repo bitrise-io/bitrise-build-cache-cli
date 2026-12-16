@@ -63,6 +63,8 @@ var _ redactor = Redactor{}
 // Redactor masks secrets in, and scrubs the home dir from, a Report's argv and free-text fields, the tasks' diagnostics and output included.
 type Redactor struct {
 	secretValues [][]byte
+	// cutSecretValues adds multi-word values' pieces, for the only fields a cut runs through.
+	cutSecretValues [][]byte
 	declared     int
 	home         string
 }
@@ -79,29 +81,32 @@ func NewRedactor(envs map[string]string, home string) Redactor {
 	declared = slices.Compact(declared)
 
 	values := slices.Clone(declared)
+	var pieces []string
 	for _, v := range declared {
 		values = append(values, lineEndings.Replace(v))
-		// A cut at a whitespace keeps a multi-word secret's pieces whole, so each, less PEM armour's dashes, is masked on its own.
-		if pieces := strings.Fields(v); len(pieces) > 1 {
-			for _, piece := range pieces {
+		// A cut at a whitespace keeps a multi-word secret's pieces whole, so each of 8+ bytes, less PEM armour's dashes, is masked on its own.
+		if fields := strings.Fields(v); len(fields) > 1 {
+			for _, piece := range fields {
 				if piece = strings.Trim(piece, "-"); len(piece) >= minSecretPieceLen {
-					values = append(values, piece)
+					pieces = append(pieces, piece)
 				}
 			}
 		}
 	}
 
-	// Longest first, so a secret containing another is masked whole.
-	slices.SortFunc(values, func(a, b string) int { return cmp.Or(cmp.Compare(len(b), len(a)), strings.Compare(a, b)) })
-
-	return Redactor{secretValues: needles(slices.Compact(values)), declared: len(declared), home: prefixmap.CleanRoot(home)}
+	return Redactor{
+		secretValues:    needles(values),
+		cutSecretValues: needles(append(values, pieces...)),
+		declared:        len(declared),
+		home:            prefixmap.CleanRoot(home),
+	}
 }
 
 // Redact returns a redacted copy of rep, leaving rep intact; the copy shares unredacted slices with rep, so treat it as read-only.
 func (r Redactor) Redact(rep buildanalyzer.Report) buildanalyzer.Report {
-	rep.Build.Title = r.redact(rep.Build.Title, maskPairsInText)
-	rep.Build.Scheme = r.redact(rep.Build.Scheme, maskPairsInText)
-	rep.Build.Command = r.redact(rep.Build.Command, maskPairsInText)
+	rep.Build.Title = r.redact(rep.Build.Title, r.secretValues, maskPairsInText)
+	rep.Build.Scheme = r.redact(rep.Build.Scheme, r.secretValues, maskPairsInText)
+	rep.Build.Command = r.redact(rep.Build.Command, r.secretValues, maskPairsInText)
 
 	rep.Tasks = slices.Clone(rep.Tasks)
 	for i := range rep.Tasks {
@@ -116,7 +121,7 @@ func (r Redactor) redactTask(task *buildanalyzer.Task) {
 	if task.Args != nil {
 		args := make([]string, len(task.Args))
 		for j, arg := range task.Args {
-			args[j] = r.redact(arg, redactArg)
+			args[j] = r.redact(arg, r.secretValues, redactArg)
 		}
 		task.Args = args
 	}
@@ -124,12 +129,12 @@ func (r Redactor) redactTask(task *buildanalyzer.Task) {
 	if task.Diagnostics != nil {
 		diagnostics := slices.Clone(task.Diagnostics)
 		for j := range diagnostics {
-			diagnostics[j].Message = r.redact(diagnostics[j].Message, maskPairsInText)
+			diagnostics[j].Message = r.redact(diagnostics[j].Message, r.cutSecretValues, maskPairsInText)
 		}
 		task.Diagnostics = diagnostics
 	}
 
-	task.Output = r.redact(task.Output, maskPairsInText)
+	task.Output = r.redact(task.Output, r.cutSecretValues, maskPairsInText)
 }
 
 // SecretValueCount is how many distinct declared secret values the Redactor masks.
@@ -139,8 +144,8 @@ func (r Redactor) SecretValueCount() int {
 
 // Private — rules
 
-func (r Redactor) redact(s string, rule func(string) string) string {
-	s = rule(r.markSecrets(s))
+func (r Redactor) redact(s string, secrets [][]byte, rule func(string) string) string {
+	s = rule(markSecrets(s, secrets))
 
 	return scrubHome(strings.ReplaceAll(strings.ReplaceAll(s, secretMark, redactedValue), userinfoMark, redactedValue), r.home)
 }
@@ -208,8 +213,8 @@ type span struct {
 }
 
 // markSecrets finds URL userinfo with and without the declared values blanked, so masking one cannot hide the other.
-func (r Redactor) markSecrets(s string) string {
-	spans, blanked := r.declaredSpans(s)
+func markSecrets(s string, secrets [][]byte) string {
+	spans, blanked := declaredSpans(s, secrets)
 	if len(spans) > 0 {
 		spans = append(spans, userinfoSpans(blanked)...)
 	}
@@ -232,10 +237,10 @@ func (r Redactor) markSecrets(s string) string {
 }
 
 // declaredSpans finds what masking each declared value in turn, longest first, would mask, and returns s with those bytes blanked to NUL, which no declared value holds.
-func (r Redactor) declaredSpans(s string) ([]span, string) {
+func declaredSpans(s string, secrets [][]byte) ([]span, string) {
 	var spans []span
 	blanked := []byte(s)
-	for _, needle := range r.secretValues {
+	for _, needle := range secrets {
 		for pos := 0; ; {
 			i := bytes.Index(blanked[pos:], needle)
 			if i < 0 {
@@ -252,8 +257,12 @@ func (r Redactor) declaredSpans(s string) ([]span, string) {
 	return spans, string(blanked)
 }
 
-// needles converts once what every redaction searches for, which would otherwise allocate per call.
+// needles sorts values longest first, so a secret containing another is masked whole, and converts them once, which would otherwise allocate per redaction.
 func needles(values []string) [][]byte {
+	values = slices.Clone(values)
+	slices.SortFunc(values, func(a, b string) int { return cmp.Or(cmp.Compare(len(b), len(a)), strings.Compare(a, b)) })
+	values = slices.Compact(values)
+
 	out := make([][]byte, len(values))
 	for i, v := range values {
 		out[i] = []byte(v)
