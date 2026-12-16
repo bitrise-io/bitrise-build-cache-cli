@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/buildanalyzer"
 	"github.com/bitrise-io/go-utils/v2/log"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -386,4 +387,16 @@ func TestClient_PutInvocationDetails_StreamErrorSendsNothing(t *testing.T) {
 
 	require.ErrorContains(t, err, "boom")
 	assert.Empty(t, requests())
+}
+
+func TestClient_PutInvocationDetails_TypedNilReportSendsNull(t *testing.T) {
+	srv, requests := newDetailsServer(t, respondWith(http.StatusOK, ""))
+	client := newDetailsClient(t, srv.URL, nil, log.NewLogger())
+	var report *buildanalyzer.Report
+
+	require.NoError(t, client.PutInvocationDetails(context.Background(), "inv-1", any(report)))
+
+	reqs := requests()
+	require.Len(t, reqs, 1)
+	assert.JSONEq(t, `{"schemaVersion":1,"report":null}`, gunzipBody(t, reqs[0].body))
 }

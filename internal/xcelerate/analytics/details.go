@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"reflect"
 
 	"github.com/hashicorp/go-retryablehttp"
 )
@@ -82,7 +83,7 @@ func gzipDetailsEnvelope(report any) ([]byte, error) {
 // writeDetailsEnvelope writes what json.NewEncoder(w).Encode(detailsEnvelope{…}) would.
 func writeDetailsEnvelope(w io.Writer, report any) error {
 	streamer, ok := report.(jsonStreamer)
-	if !ok {
+	if !ok || isNilPointer(report) {
 		if err := json.NewEncoder(w).Encode(detailsEnvelope{SchemaVersion: detailsSchemaVersion, Report: report}); err != nil {
 			return fmt.Errorf("encode: %w", err)
 		}
@@ -101,4 +102,11 @@ func writeDetailsEnvelope(w io.Writer, report any) error {
 	}
 
 	return nil
+}
+
+// isNilPointer catches a typed nil, whose value-receiver WriteJSON would panic where encoding/json writes null.
+func isNilPointer(v any) bool {
+	rv := reflect.ValueOf(v)
+
+	return rv.Kind() == reflect.Pointer && rv.IsNil()
 }
