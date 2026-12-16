@@ -46,7 +46,7 @@ type Command struct {
 	Signature string
 	StartedAt time.Time
 	Duration  time.Duration
-	// Parent is the index in Log.Commands of the command whose subsection this is, else NoParent.
+	// Parent is the index in Log.Commands of the nearest command containing this one, else NoParent.
 	Parent int
 	// LLBuildKey is the task's llbuild key: the section's xcbuildSignature hex-decoded, when it is 0x00 and the key.
 	LLBuildKey string

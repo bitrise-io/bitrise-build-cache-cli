@@ -114,6 +114,29 @@ func TestRead_BatchParentKeepsItsOwnFields(t *testing.T) {
 	assert.Equal(t, "ld: done\r", log.Commands[4].Output)
 }
 
+// A command's Parent is the nearest command containing it, through any non-command section between them.
+func TestRead_ParentIsNearestCommand(t *testing.T) {
+	log := readTree(t, slftest.TreeLog(t, slftest.Section{
+		Class:   "IDEActivityLogSection",
+		Title:   "Build App",
+		Started: treeBase,
+		Stopped: treeBase + 10,
+		Children: []slftest.Section{
+			{Title: "Outer", Signature: "Outer", Started: treeBase + 1, Stopped: treeBase + 4, Children: []slftest.Section{{
+				Class:    "IDEActivityLogSection",
+				Title:    "Group",
+				Children: []slftest.Section{{Title: "Inner", Signature: "Inner", Started: treeBase + 2, Stopped: treeBase + 3}},
+			}}},
+			{Class: "IDEActivityLogSection", Title: "Group", Children: []slftest.Section{{Title: "Loose", Signature: "Loose", Started: treeBase + 5, Stopped: treeBase + 6}}},
+		},
+	}))
+
+	require.Len(t, log.Commands, 3)
+	assert.Equal(t, activitylog.NoParent, log.Commands[0].Parent)
+	assert.Equal(t, 0, log.Commands[1].Parent)
+	assert.Equal(t, activitylog.NoParent, log.Commands[2].Parent)
+}
+
 func TestRead_CreateBuildDescriptionKeepsItsOwnFields(t *testing.T) {
 	const hash = "aa9ccd877f32332a658e475ae8d30b1c"
 

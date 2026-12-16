@@ -43,9 +43,9 @@ type treeWalk struct {
 	buildRoots []*slf.Section
 }
 
-// visit adds s and its subtree; parent is the index of the command s is a subsection of.
+// visit adds s and its subtree; parent is the index of the nearest command containing s.
 func (w *treeWalk) visit(s *slf.Section, parent int) {
-	childParent := NoParent
+	childParent := parent
 	switch s.Class {
 	case commandInvocationClass:
 		childParent = len(w.commands)
