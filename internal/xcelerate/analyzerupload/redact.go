@@ -43,7 +43,7 @@ var keyValueInText = regexp.MustCompile(`[^\s=]+=\S+`)
 var joinedKey = regexp.MustCompile(`[?#&;,]([^?#&;,=\s]+)=`)
 
 // urlUserinfo matches the whole userinfo, as a token can be the username alone.
-var urlUserinfo = regexp.MustCompile(`((?i:jdbc:)?)[A-Za-z][A-Za-z0-9+.-]*://([^\s/?#]+)@`)
+var urlUserinfo = regexp.MustCompile(`((?i:jdbc:(?:[A-Za-z][A-Za-z0-9+.-]*:)*)?)[A-Za-z][A-Za-z0-9+.-]*://([^\s/?#]+)@`)
 
 // jdbcUserinfo ends at a ;key= segment, which in a JDBC URL is a property, not userinfo.
 var jdbcUserinfo = regexp.MustCompile(`^[^\s/?#;]+(?:;[^\s/?#;=]*)*@`)

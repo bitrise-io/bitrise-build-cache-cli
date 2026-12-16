@@ -231,6 +231,9 @@ func TestRedactor_MasksURLUserinfo(t *testing.T) {
 		"https://alice:abc;def=ghi@host.example/x",
 		"JDBC:mysql://h;password=p@ss",
 		"jdbc:mysql://u:pw@h/db",
+		"jdbc:jtds:sqlserver://h;password=p@ss",
+		"jdbc:microsoft:sqlserver://h:1433;User=u;Password=p@ss",
+		"jdbc:jtds:sqlserver://u:pw@h/db",
 	)
 
 	got := Redactor{}.Redact(rep)
@@ -249,6 +252,9 @@ func TestRedactor_MasksURLUserinfo(t *testing.T) {
 		"https://[REDACTED]@host.example/x",
 		"JDBC:mysql://h;password=[REDACTED]",
 		"jdbc:mysql://[REDACTED]@h/db",
+		"jdbc:jtds:sqlserver://h;password=[REDACTED]",
+		"jdbc:microsoft:sqlserver://h:1433;User=u;Password=[REDACTED]",
+		"jdbc:jtds:sqlserver://[REDACTED]@h/db",
 	}, got.Tasks[0].Args)
 }
 
