@@ -331,7 +331,7 @@ func (d *decoder) section() (Section, error) {
 	if s.Children, err = listOf(d, class+" subsections", d.section); err != nil {
 		return Section{}, err
 	}
-	if err := d.sectionTail(&s); err != nil {
+	if err := d.sectionTail(&s, pos); err != nil {
 		return Section{}, err
 	}
 
@@ -372,7 +372,7 @@ func listOf[T any](d *decoder, what string, read func() (T, error)) ([]T, error)
 	return elems, nil
 }
 
-func (d *decoder) sectionTail(s *Section) error {
+func (d *decoder) sectionTail(s *Section, pos int) error {
 	var err error
 	if s.Text, err = d.str(s.Class + " text"); err != nil {
 		return err
@@ -400,7 +400,7 @@ func (d *decoder) sectionTail(s *Section) error {
 	if s.Trailing, err = d.trailing(s.Class); err != nil {
 		return err
 	}
-	if err := d.sameShape(s); err != nil {
+	if err := d.sameShape(s, pos); err != nil {
 		return err
 	}
 	if s.Class == unitTestSectionClass {
@@ -458,7 +458,7 @@ func (d *decoder) trailing(class string) ([]int64, error) {
 }
 
 // sameShape rejects a section whose int counts differ from the first section's: real logs never mix them.
-func (d *decoder) sameShape(s *Section) error {
+func (d *decoder) sameShape(s *Section, pos int) error {
 	got := intShape{status: len(s.Ints), trailing: len(s.Trailing)}
 	if !d.haveShape {
 		d.shape, d.haveShape = got, true
@@ -467,7 +467,7 @@ func (d *decoder) sameShape(s *Section) error {
 	}
 	if got != d.shape {
 		return fmt.Errorf("%w at %d: %s: %d status and %d trailing ints, the log's first section %d and %d",
-			ErrLayout, d.offset(), s.Class, got.status, got.trailing, d.shape.status, d.shape.trailing)
+			ErrLayout, pos, s.Class, got.status, got.trailing, d.shape.status, d.shape.trailing)
 	}
 
 	return nil

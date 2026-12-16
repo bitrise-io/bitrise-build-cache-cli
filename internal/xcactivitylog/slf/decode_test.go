@@ -281,6 +281,18 @@ func TestDecode_MixedIntShapes(t *testing.T) {
 	}
 }
 
+func TestDecode_MixedIntShapes_PointsAtSection(t *testing.T) {
+	b := &slftest.Builder{}
+	b.Magic().Int(13)
+	b.Class("IDEActivityLogSection").Int(0).Str("d").Str("Build").Str("Build").Double(base).Double(base + 1).ListHeader(2)
+	b.Node(slftest.Section{Title: "first"})
+	at := len(b.Bytes())
+	b.Node(slftest.Section{Title: "second", Ints: []int64{0, 0, 0}})
+	b.Tail(slftest.Section{})
+
+	requireLayoutError(t, b.Bytes(), fmt.Sprintf("at %d: %s: 3 status", at, slftest.CommandClass))
+}
+
 func TestDecode_ClassPool(t *testing.T) {
 	t.Run("declared mid-list and mid-message", func(t *testing.T) {
 		b := &slftest.Builder{}
