@@ -1937,7 +1937,7 @@ JSON). Re-measured on one such report (5 edges per task, 104 MB of JSON)
 with the most diagnostics and output the caps let through (1,000
 diagnostics of 1 KiB, 100 outputs of 4 KiB): ~255 MiB for one job and
 507–512 MiB for two, against 488–502 MiB without them; at 2,000
-diagnostics two jobs reached 505–518 MiB, hence the 1,000 cap. Reading a
+diagnostics two jobs reached 505–524 MiB, hence the 1,000 cap. Reading a
 log holds its whole section tree, every message included, until the
 Tasks are built: a synthetic log of 15,000 commands with 20 messages each
 peaks at ~280 MiB with empty messages and ~480 MiB with 256 B messages and
