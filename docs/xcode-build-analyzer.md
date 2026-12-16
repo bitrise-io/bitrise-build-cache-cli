@@ -614,7 +614,7 @@ the joined plan's `build` fields.
 | `cancelled` | log read (S10b) | True when Xcode stopped the task before it finished: on a stopped build, and also on the in-flight tasks and a failed batch's other files when another task failed. Only with `build.taskStatusKnown`. |
 | `diagnostics` | log read (S10b) | The errors, then the warnings, the task's own section wrote, each in log order, as `Diagnostic`s; notes and sub-messages left out. At most 20 a task and 1,000 a report, every task's errors in log order before any warning. Absent when there are none or the log was read flat. |
 | `diagnosticsTruncated` | log read (S10b) | True when a cap left one of the task's errors or warnings out, all of them included. |
-| `output` | log read (S10b) | A failed task's own text, `\r\n` and `\r` as `\n`; past 4 KiB, first without a trailing `Failed frontend command:` line and the one line after it (a failed Swift compile's frontend command), then its last 4,096 bytes from the first line start in them (else past a whitespace, else from a rune start). Only the first 100 failed tasks with text, in log order, carry it. |
+| `output` | log read (S10b) | A failed task's own text, `\r\n` and `\r` as `\n`; past 4 KiB, first without a trailing `Failed frontend command:` line and the one line after it (a failed Swift compile's frontend command), then its last 4,096 bytes from the first line start in them (else past the first whitespace, else none of them). Only the first 100 failed tasks with text, in log order, carry it. |
 | `outputTruncated` | log read (S10b) | True when `output` was cut, or left out past the 100th failed task. |
 | `diagnostics`, `output` | NormalizePaths (S10b) | A diagnostic's `file` by `Normalize`; its `message`, and `output`, by `NormalizeText`. |
 
@@ -623,13 +623,14 @@ the joined plan's `build` fields.
 | Field | Meaning |
 |---|---|
 | `severity` | `error` or `warning` (Xcode's 2 and 1). |
-| `message` | Its title, `\r` as `\n`; past 1 KiB cut back to its last whitespace (else a rune start) within 1,024 bytes and ended with `…`. Redacted as free text. |
+| `message` | Its title, `\r` as `\n`; past 1 KiB cut back to its last whitespace within 1,024 bytes (else to nothing) and ended with `…`. Redacted as free text. |
 | `file` | The path its location's `file://` URL names, percent-decoded, normalized; absent without a location or for another scheme. |
 | `line`, `column` | 1-based; absent without a text position. |
 
-The cuts happen before redaction and never inside a token, so a secret
-they run through is left out whole rather than leaving a fragment the
-redactor would not recognize.
+The cuts happen before redaction and never inside a token: a text with
+no line start or whitespace in its window keeps none of it. A
+whitespace-free secret a cut runs through is left out whole rather than
+leaving a fragment the redactor would not recognize.
 
 ### Dependency
 

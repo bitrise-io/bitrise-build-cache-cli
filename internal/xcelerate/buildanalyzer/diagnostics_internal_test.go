@@ -110,10 +110,13 @@ func TestCutMessage(t *testing.T) {
 	assert.True(t, strings.HasSuffix(got, " word…"), "cut back to a whitespace")
 	assert.LessOrEqual(t, len(strings.TrimSuffix(got, cutMark)), maxMessageBytes)
 
-	runes := strings.Repeat("é", maxMessageBytes)
-	got = cutMessage(runes)
-	assert.True(t, utf8.ValidString(got), "a cut with no whitespace keeps whole runes")
-	assert.Equal(t, strings.Repeat("é", maxMessageBytes/2)+cutMark, got)
+	for name, s := range map[string]string{
+		"no whitespace":           strings.Repeat("é", maxMessageBytes),
+		"only a leading space":    "  " + strings.Repeat("x", maxMessageBytes),
+		"whitespace past the cap": strings.Repeat("x", maxMessageBytes+1) + " tail",
+	} {
+		assert.Equal(t, cutMark, cutMessage(s), "%s: a cut inside a token keeps no text", name)
+	}
 
 	short := strings.Repeat("x", maxMessageBytes)
 	assert.Equal(t, short, cutMessage(short))
@@ -149,11 +152,21 @@ func TestCutOutput_OneLongLine(t *testing.T) {
 	assert.True(t, cut)
 	assert.True(t, strings.HasPrefix(got, "token "), "the tail starts past a whitespace")
 
-	runes := strings.Repeat("é", 5*1024/2) + "x"
+	runes := strings.Repeat("é", 5*1024/2) + " x"
 	got, cut = cutOutput(runes)
 	assert.True(t, cut)
 	assert.True(t, utf8.ValidString(got), "the tail starts at a rune")
-	assert.Len(t, got, maxOutputBytes-1)
+	assert.Equal(t, "x", got)
+
+	for name, s := range map[string]string{
+		"no whitespace":                strings.Repeat("é", 5*1024/2),
+		"only a trailing newline":      "+ echo\n" + strings.Repeat("A", 5*1024) + "\n",
+		"whitespace before the window": "token= " + strings.Repeat("A", 5*1024),
+	} {
+		got, cut = cutOutput(s)
+		assert.True(t, cut, name)
+		assert.Empty(t, got, "%s: a cut inside a token keeps no text", name)
+	}
 }
 
 func TestAddOutputs_DropsATrailingFrontendCommand(t *testing.T) {

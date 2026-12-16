@@ -108,24 +108,18 @@ func addOutputs(tasks []Task, cmds []activitylog.Command) {
 	}
 }
 
-// cutMessage cuts at a whitespace, not inside a token, where part of a secret could slip past the redactor.
+// cutMessage cuts at a whitespace, else keeps no text: a cut inside a token leaves part of a secret the redactor cannot recognize.
 func cutMessage(s string) string {
 	if len(s) <= maxMessageBytes {
 		return s
 	}
 
-	i := strings.LastIndexFunc(s[:maxMessageBytes+1], unicode.IsSpace)
-	if i <= 0 {
-		i = maxMessageBytes
-		for !utf8.RuneStart(s[i]) {
-			i--
-		}
-	}
+	i := max(strings.LastIndexFunc(s[:maxMessageBytes+1], unicode.IsSpace), 0)
 
 	return strings.TrimRightFunc(s[:i], unicode.IsSpace) + cutMark
 }
 
-// cutOutput keeps the last maxOutputBytes from a line start, else a whitespace, as cutMessage does; true when it cut.
+// cutOutput keeps the last maxOutputBytes from a line start, else past a whitespace, else no text, as cutMessage does; true when it cut.
 func cutOutput(s string) (string, bool) {
 	if len(s) <= maxOutputBytes {
 		return s, false
@@ -145,16 +139,11 @@ func cutOutput(s string) (string, bool) {
 
 	if i := strings.IndexFunc(tail, unicode.IsSpace); i >= 0 {
 		_, size := utf8.DecodeRuneInString(tail[i:])
-		if rest := tail[i+size:]; rest != "" {
-			return rest, true
-		}
+
+		return tail[i+size:], true
 	}
 
-	for len(tail) > 0 && !utf8.RuneStart(tail[0]) {
-		tail = tail[1:]
-	}
-
-	return tail, true
+	return "", true
 }
 
 // withoutFrontendCommand is s before its last frontendCommandMark line, when only one more line follows it.
