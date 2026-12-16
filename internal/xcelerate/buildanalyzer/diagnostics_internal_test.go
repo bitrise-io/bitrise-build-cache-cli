@@ -169,6 +169,21 @@ func TestCutOutput_OneLongLine(t *testing.T) {
 	}
 }
 
+func TestCutOutput_KeepsWhatStartsAtTheWindowsFirstByte(t *testing.T) {
+	errorLine := "/src/A.swift:15:22: error: cannot convert value of type 'String' to specified type 'Int'\n"
+	lines := errorLine + strings.Repeat("x", maxOutputBytes-len(errorLine)-1) + "\n"
+	for name, tc := range map[string]struct{ before, window string }{
+		"a line":                    {"early line\n", lines},
+		"a last line that fills it": {"early line\n", strings.Repeat("A", maxOutputBytes-1) + "\n"},
+		"a token after a space":     {"early ", strings.Repeat("A", maxOutputBytes)},
+	} {
+		require.Len(t, tc.window, maxOutputBytes, name)
+		got, cut := cutOutput(tc.before + tc.window)
+		assert.True(t, cut, name)
+		assert.Equal(t, tc.window, got, name)
+	}
+}
+
 func TestAddOutputs_DropsATrailingFrontendCommand(t *testing.T) {
 	errorAndExcerpt := "/src/File07.swift:15:22: error: cannot convert value of type 'String' to specified type 'Int'\r" +
 		"15 |     let value: Int = \"not an int\"\r" +

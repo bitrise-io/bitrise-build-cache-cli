@@ -140,7 +140,8 @@ func cutOutput(s string) (string, bool) {
 		return head, true
 	}
 
-	tail := s[len(s)-maxOutputBytes:]
+	// One byte before the window, so a line or token starting at its first byte is kept.
+	tail := s[len(s)-maxOutputBytes-1:]
 	if i := strings.IndexByte(tail, '\n'); i >= 0 && i < len(tail)-1 {
 		return tail[i+1:], true
 	}
