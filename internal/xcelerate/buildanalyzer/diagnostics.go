@@ -104,7 +104,12 @@ func addOutputs(tasks []Task, cmds []activitylog.Command) {
 		}
 		slots--
 
-		tasks[i].Output, tasks[i].OutputTruncated = cutOutput(newlines.Replace(cmd.Output))
+		output, cut := cutOutput(newlines.Replace(cmd.Output))
+		// A cut keeps a substring, which would pin the whole text.
+		if cut {
+			output = strings.Clone(output)
+		}
+		tasks[i].Output, tasks[i].OutputTruncated = output, cut
 	}
 }
 
