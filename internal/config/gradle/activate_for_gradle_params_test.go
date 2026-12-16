@@ -659,3 +659,146 @@ func Test_TemplateInventory_AnalyticsFollowsTheServicesDomain(t *testing.T) {
 	assert.Contains(t, script, `grpcEndpoint.set("grpcs://gradle-analytics.services.bitrise.dev:444")`)
 	assert.NotContains(t, script, "services.bitrise.io")
 }
+
+func analyticsTestEnvs(t *testing.T) map[string]string {
+	t.Helper()
+
+	tempHome := t.TempDir()
+	t.Setenv("HOME", tempHome)
+	t.Chdir(tempHome)
+
+	return map[string]string{
+		"BITRISE_BUILD_CACHE_AUTH_TOKEN":   "AuthTokenValue",
+		"BITRISE_BUILD_CACHE_WORKSPACE_ID": "WorkspaceIDValue",
+	}
+}
+
+func Test_TemplateInventory_AnalyticsEndpointsFromParams(t *testing.T) {
+	envs := analyticsTestEnvs(t)
+	envs[consts.EnvServicesDomain] = "bitrise.dev"
+
+	params := ActivateGradleParams{
+		Analytics: AnalyticsParams{
+			Enabled:      true,
+			Endpoint:     "gradle-sink:5050",
+			HTTPEndpoint: "http://gradle-sink:5051",
+			GRPCEndpoint: "grpc://gradle-sink:5052",
+		},
+	}
+	inv, err := params.TemplateInventory(context.Background(), newSilentGradleTestLogger(), envs, false, nil, utils.DefaultOsProxy{})
+	require.NoError(t, err)
+	assert.Equal(t, AnalyticsTemplateInventory{
+		Usage:        UsageLevelEnabled,
+		Version:      consts.GradleAnalyticsPluginDepVersion,
+		Endpoint:     "gradle-sink",
+		Port:         5050,
+		HTTPEndpoint: "http://gradle-sink:5051",
+		GRPCEndpoint: "grpc://gradle-sink:5052",
+	}, inv.Analytics)
+
+	script, err := inv.GenerateInitGradle(GradleTemplateProxy())
+	require.NoError(t, err)
+	assert.Contains(t, script, `endpoint.set("gradle-sink:5050")`)
+	assert.Contains(t, script, `httpEndpoint.set("http://gradle-sink:5051")`)
+	assert.Contains(t, script, `grpcEndpoint.set("grpc://gradle-sink:5052")`)
+	assert.NotContains(t, script, "gradle-analytics.services")
+}
+
+func Test_TemplateInventory_AnalyticsEndpointKeepsTheOtherDefaults(t *testing.T) {
+	envs := analyticsTestEnvs(t)
+
+	params := ActivateGradleParams{Analytics: AnalyticsParams{Enabled: true, Endpoint: "gradle-sink:5050"}}
+
+	inv, err := params.TemplateInventory(context.Background(), newSilentGradleTestLogger(), envs, false, nil, utils.DefaultOsProxy{})
+	require.NoError(t, err)
+	assert.Equal(t, "gradle-sink", inv.Analytics.Endpoint)
+	assert.Equal(t, 5050, inv.Analytics.Port)
+	assert.Equal(t, consts.GradleAnalyticsHTTPEndpoint, inv.Analytics.HTTPEndpoint)
+	assert.Equal(t, consts.GradleAnalyticsGRPCEndpoint, inv.Analytics.GRPCEndpoint)
+}
+
+func Test_TemplateInventory_AnalyticsHTTPEndpointKeepsTheOtherDefaults(t *testing.T) {
+	envs := analyticsTestEnvs(t)
+
+	params := ActivateGradleParams{Analytics: AnalyticsParams{Enabled: true, HTTPEndpoint: " http://gradle-sink:8080/ "}}
+
+	inv, err := params.TemplateInventory(context.Background(), newSilentGradleTestLogger(), envs, false, nil, utils.DefaultOsProxy{})
+	require.NoError(t, err)
+	assert.Equal(t, consts.GradleAnalyticsEndpoint, inv.Analytics.Endpoint)
+	assert.Equal(t, consts.GradleAnalyticsPort, inv.Analytics.Port)
+	assert.Equal(t, "http://gradle-sink:8080", inv.Analytics.HTTPEndpoint)
+	assert.Equal(t, consts.GradleAnalyticsGRPCEndpoint, inv.Analytics.GRPCEndpoint)
+}
+
+func Test_TemplateInventory_AcceptsAnAnalyticsGRPCEndpoint(t *testing.T) {
+	for name, endpoint := range map[string]string{
+		"without a scheme":           "gradle-sink:50051",
+		"with an absolute host name": "grpc://gradle-sink.local.:50051",
+		"with an IPv4 address":       "grpcs://10.0.0.1:443",
+		"with an IPv6 address":       "grpc://[::1]:50051",
+		"with a digit-led host":      "grpc://3proxy:50051",
+	} {
+		t.Run(name, func(t *testing.T) {
+			envs := analyticsTestEnvs(t)
+
+			params := ActivateGradleParams{Analytics: AnalyticsParams{Enabled: true, GRPCEndpoint: endpoint}}
+			inv, err := params.TemplateInventory(context.Background(), newSilentGradleTestLogger(), envs, false, nil, utils.DefaultOsProxy{})
+			require.NoError(t, err)
+			assert.Equal(t, endpoint, inv.Analytics.GRPCEndpoint)
+		})
+	}
+}
+
+func Test_AnalyticsTemplateInventory_RejectsAnInvalidEndpointWhenOptedOut(t *testing.T) {
+	params := ActivateGradleParams{Analytics: AnalyticsParams{Enabled: true, GRPCEndpoint: "https://gradle-sink:50051"}}
+
+	_, err := params.analyticsTemplateInventory(newSilentGradleTestLogger(), true, analyticsTestEnvs(t))
+	require.ErrorContains(t, err, "analytics gRPC endpoint")
+}
+
+func Test_TemplateInventory_RejectsAnInvalidAnalyticsEndpoint(t *testing.T) {
+	for name, tc := range map[string]struct {
+		analytics AnalyticsParams
+		wantErr   string
+	}{
+		"endpoint without a port":                           {analytics: AnalyticsParams{Enabled: true, Endpoint: "gradle-sink"}, wantErr: "analytics endpoint"},
+		"endpoint with a named port":                        {analytics: AnalyticsParams{Enabled: true, Endpoint: "gradle-sink:http"}, wantErr: "analytics endpoint"},
+		"endpoint with port 0":                              {analytics: AnalyticsParams{Enabled: true, Endpoint: "gradle-sink:0"}, wantErr: "analytics endpoint"},
+		"endpoint with port 65536":                          {analytics: AnalyticsParams{Enabled: true, Endpoint: "gradle-sink:65536"}, wantErr: "analytics endpoint"},
+		"endpoint without a host":                           {analytics: AnalyticsParams{Enabled: true, Endpoint: ":5050"}, wantErr: "analytics endpoint"},
+		"endpoint with an IPv6 host":                        {analytics: AnalyticsParams{Enabled: true, Endpoint: "[::1]:6668"}, wantErr: "analytics endpoint"},
+		"endpoint with a quote":                             {analytics: AnalyticsParams{Enabled: true, Endpoint: `gradle"sink:5050`}, wantErr: "analytics endpoint"},
+		"HTTP endpoint with a gRPC URL":                     {analytics: AnalyticsParams{Enabled: true, HTTPEndpoint: "grpc://gradle-sink:8080"}, wantErr: "analytics HTTP endpoint"},
+		"HTTP endpoint without a host":                      {analytics: AnalyticsParams{Enabled: true, HTTPEndpoint: "http:///invocations"}, wantErr: "analytics HTTP endpoint"},
+		"HTTP endpoint with only a port":                    {analytics: AnalyticsParams{Enabled: true, HTTPEndpoint: "http://:8080"}, wantErr: "analytics HTTP endpoint"},
+		"HTTP endpoint with an empty port":                  {analytics: AnalyticsParams{Enabled: true, HTTPEndpoint: "http://gradle-sink:"}, wantErr: "analytics HTTP endpoint"},
+		"HTTP endpoint of only slashes":                     {analytics: AnalyticsParams{Enabled: true, HTTPEndpoint: "//"}, wantErr: "analytics HTTP endpoint"},
+		"HTTP endpoint with credentials":                    {analytics: AnalyticsParams{Enabled: true, HTTPEndpoint: "http://user:secret@gradle-sink:8080"}, wantErr: "analytics HTTP endpoint"},
+		"gRPC endpoint without a host":                      {analytics: AnalyticsParams{Enabled: true, GRPCEndpoint: "grpc://:50051"}, wantErr: "analytics gRPC endpoint"},
+		"gRPC endpoint with credentials and an HTTP scheme": {analytics: AnalyticsParams{Enabled: true, GRPCEndpoint: "https://user:secret@gradle-sink:50051"}, wantErr: "analytics gRPC endpoint"},
+		"HTTP endpoint with credentials and a bad escape":   {analytics: AnalyticsParams{Enabled: true, HTTPEndpoint: "http://user:secret@gradle-sink:8080/%zz"}, wantErr: "analytics HTTP endpoint"},
+		"endpoint with a token before the host":             {analytics: AnalyticsParams{Enabled: true, Endpoint: "secret@gradle-sink:5050"}, wantErr: "analytics endpoint"},
+		"HTTP endpoint with credentials and a quote":        {analytics: AnalyticsParams{Enabled: true, HTTPEndpoint: `http://user:secret@gradle-sink:8080/"x`}, wantErr: "analytics HTTP endpoint"},
+		"endpoint with credentials":                         {analytics: AnalyticsParams{Enabled: true, Endpoint: "user:secret@gradle-sink:5050"}, wantErr: "analytics endpoint"},
+		"gRPC endpoint with credentials":                    {analytics: AnalyticsParams{Enabled: true, GRPCEndpoint: "grpc://user:secret@gradle-sink:50051"}, wantErr: "analytics gRPC endpoint"},
+		"HTTP endpoint with a dollar":                       {analytics: AnalyticsParams{Enabled: true, HTTPEndpoint: "http://gradle-sink:8080/${x}"}, wantErr: "analytics HTTP endpoint"},
+		"gRPC endpoint with an HTTP URL":                    {analytics: AnalyticsParams{Enabled: true, GRPCEndpoint: "https://gradle-sink:50051"}, wantErr: "analytics gRPC endpoint"},
+		"gRPC endpoint without a port":                      {analytics: AnalyticsParams{Enabled: true, GRPCEndpoint: "grpc://gradle-sink"}, wantErr: "analytics gRPC endpoint"},
+		"gRPC endpoint with a backslash":                    {analytics: AnalyticsParams{Enabled: true, GRPCEndpoint: `grpc://gradle-sink:50051/a\b`}, wantErr: "analytics gRPC endpoint"},
+		"HTTP endpoint with a query":                        {analytics: AnalyticsParams{Enabled: true, HTTPEndpoint: "http://gradle-sink:8080?x=1"}, wantErr: "analytics HTTP endpoint"},
+		"HTTP endpoint with a fragment":                     {analytics: AnalyticsParams{Enabled: true, HTTPEndpoint: "http://gradle-sink:8080#f"}, wantErr: "analytics HTTP endpoint"},
+		"HTTP endpoint with port 99999":                     {analytics: AnalyticsParams{Enabled: true, HTTPEndpoint: "http://gradle-sink:99999"}, wantErr: "analytics HTTP endpoint"},
+		"endpoint with a slash":                             {analytics: AnalyticsParams{Enabled: true, Endpoint: "sink/x:5050"}, wantErr: "analytics endpoint"},
+		"endpoint with analytics off":                       {analytics: AnalyticsParams{Endpoint: "gradle-sink"}, wantErr: "analytics endpoint"},
+		"gRPC endpoint with analytics dep only":             {analytics: AnalyticsParams{JustDependency: true, GRPCEndpoint: "http://gradle-sink:50051"}, wantErr: "analytics gRPC endpoint"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			envs := analyticsTestEnvs(t)
+
+			params := ActivateGradleParams{Analytics: tc.analytics}
+			_, err := params.TemplateInventory(context.Background(), newSilentGradleTestLogger(), envs, false, nil, utils.DefaultOsProxy{})
+			require.ErrorContains(t, err, tc.wantErr)
+			assert.NotContains(t, err.Error(), "secret")
+		})
+	}
+}

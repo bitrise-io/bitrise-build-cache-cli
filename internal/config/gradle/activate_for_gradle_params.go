@@ -4,7 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
+	"net/url"
 	"os/exec"
+	"strconv"
 	"strings"
 
 	"github.com/bitrise-io/go-utils/v2/log"
@@ -25,6 +28,7 @@ const (
 	ErrFmtReadAuthConfig           = "resolve auth config: %w"
 	errFmtCacheConfigCreation      = "couldn't create cache configuration: %w"
 	errFmtTestDistroConfigCreation = "couldn't create test distribution configuration: %w"
+	errFmtAnalyticsConfigCreation  = "couldn't create analytics configuration: %w"
 	errFmtInvalidValidationLevel   = "invalid validation level: '%s'"
 )
 
@@ -39,6 +43,10 @@ type CacheParams struct {
 type AnalyticsParams struct {
 	Enabled        bool
 	JustDependency bool
+	// Endpoint (host:port), HTTPEndpoint and GRPCEndpoint replace the Bitrise analytics services when set.
+	Endpoint     string
+	HTTPEndpoint string
+	GRPCEndpoint string
 }
 
 type TestDistroParams struct {
@@ -156,7 +164,10 @@ func (params ActivateGradleParams) TemplateInventory(
 		return TemplateInventory{}, fmt.Errorf(errFmtCacheConfigCreation, err)
 	}
 
-	analyticsInventory := params.analyticsTemplateInventory(logger, optedOut, envs)
+	analyticsInventory, err := params.analyticsTemplateInventory(logger, optedOut, envs)
+	if err != nil {
+		return TemplateInventory{}, fmt.Errorf(errFmtAnalyticsConfigCreation, err)
+	}
 
 	testDistroInventory, err := params.testDistroTemplateInventory(logger, isDebug)
 	if err != nil {
@@ -244,13 +255,19 @@ func (params ActivateGradleParams) analyticsTemplateInventory(
 	logger log.Logger,
 	optedOut bool,
 	envs map[string]string,
-) AnalyticsTemplateInventory {
+) (AnalyticsTemplateInventory, error) {
+	// Checked in every mode, so a bad value can't pass locally and fail once a CI benchmark turns analytics on.
+	endpoints, err := params.Analytics.endpoints(envs)
+	if err != nil {
+		return AnalyticsTemplateInventory{}, err
+	}
+
 	if optedOut {
 		logger.Infof("(i) Analytics plugin usage: %+v (project opted out)", UsageLevelNone)
 
 		return AnalyticsTemplateInventory{
 			Usage: UsageLevelNone,
-		}
+		}, nil
 	}
 
 	if !params.Analytics.JustDependency && !params.Analytics.Enabled {
@@ -258,7 +275,7 @@ func (params ActivateGradleParams) analyticsTemplateInventory(
 
 		return AnalyticsTemplateInventory{
 			Usage: UsageLevelNone,
-		}
+		}, nil
 	}
 
 	if params.Analytics.JustDependency && !params.Analytics.Enabled {
@@ -267,19 +284,176 @@ func (params ActivateGradleParams) analyticsTemplateInventory(
 		return AnalyticsTemplateInventory{
 			Usage:   UsageLevelDependency,
 			Version: consts.GradleAnalyticsPluginDepVersion,
-		}
+		}, nil
 	}
 
 	logger.Infof("(i) Analytics plugin usage: %+v", UsageLevelEnabled)
+	if params.Analytics.overridesEndpoints() {
+		logger.Infof("(i) Analytics endpoints: %s:%d, %s, %s", endpoints.Endpoint, endpoints.Port, endpoints.HTTPEndpoint, endpoints.GRPCEndpoint)
+	}
 
 	return AnalyticsTemplateInventory{
 		Usage:        UsageLevelEnabled,
 		Version:      consts.GradleAnalyticsPluginDepVersion,
+		Endpoint:     endpoints.Endpoint,
+		Port:         endpoints.Port,
+		HTTPEndpoint: endpoints.HTTPEndpoint,
+		GRPCEndpoint: endpoints.GRPCEndpoint,
+	}, nil
+}
+
+func (analytics AnalyticsParams) overridesEndpoints() bool {
+	return strings.TrimSpace(analytics.Endpoint+analytics.HTTPEndpoint+analytics.GRPCEndpoint) != ""
+}
+
+// endpoints returns the Bitrise analytics endpoints with the given overrides applied.
+func (analytics AnalyticsParams) endpoints(envs map[string]string) (AnalyticsTemplateInventory, error) {
+	inventory := AnalyticsTemplateInventory{
 		Endpoint:     common.ServicesURL(consts.GradleAnalyticsEndpoint, envs),
 		Port:         consts.GradleAnalyticsPort,
 		HTTPEndpoint: common.ServicesURL(consts.GradleAnalyticsHTTPEndpoint, envs),
 		GRPCEndpoint: common.ServicesURL(consts.GradleAnalyticsGRPCEndpoint, envs),
 	}
+
+	endpoint := strings.TrimSpace(analytics.Endpoint)
+	httpEndpoint := strings.TrimSpace(analytics.HTTPEndpoint)
+	grpcEndpoint := strings.TrimSpace(analytics.GRPCEndpoint)
+
+	if endpoint != "" {
+		host, port, err := parseHostPort(endpoint)
+		if err != nil {
+			return AnalyticsTemplateInventory{}, fmt.Errorf("analytics endpoint: %w", err)
+		}
+
+		inventory.Endpoint, inventory.Port = host, port
+	}
+
+	if httpEndpoint != "" {
+		httpEndpoint = strings.TrimRight(httpEndpoint, "/")
+		if err := validateHTTPEndpoint(httpEndpoint); err != nil {
+			return AnalyticsTemplateInventory{}, fmt.Errorf("analytics HTTP endpoint: %w", err)
+		}
+
+		inventory.HTTPEndpoint = httpEndpoint
+	}
+
+	if grpcEndpoint != "" {
+		if err := validateGRPCEndpoint(grpcEndpoint); err != nil {
+			return AnalyticsTemplateInventory{}, fmt.Errorf("analytics gRPC endpoint: %w", err)
+		}
+
+		inventory.GRPCEndpoint = grpcEndpoint
+	}
+
+	return inventory, nil
+}
+
+// parseHostPort reads the plugin's event endpoint, which it splits on ':', so IPv6 literals can't work.
+func parseHostPort(endpoint string) (string, int, error) {
+	if err := checkKotlinSafe(endpoint); err != nil {
+		return "", 0, err
+	}
+
+	host, portText, err := net.SplitHostPort(endpoint)
+	if err != nil {
+		return "", 0, errors.New("isn't host:port")
+	}
+
+	if host == "" || strings.ContainsAny(host, ":/@ \t") {
+		return "", 0, errors.New("needs a host name or IPv4 address before the port")
+	}
+
+	port, err := parsePort(portText)
+	if err != nil {
+		return "", 0, err
+	}
+
+	return host, port, nil
+}
+
+func validateHTTPEndpoint(endpoint string) error {
+	if err := checkKotlinSafe(endpoint); err != nil {
+		return err
+	}
+
+	u, err := url.Parse(endpoint)
+	if err != nil {
+		return errors.New("isn't a URL")
+	}
+
+	if (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
+		return errors.New("isn't an http:// or https:// URL with a host")
+	}
+
+	// Activation logs the endpoints, so credentials in them would end up in build logs.
+	if u.User != nil {
+		return errEndpointCredentials
+	}
+
+	// The plugin appends a path, which a query or fragment would swallow.
+	if strings.ContainsAny(endpoint, "?#") {
+		return errors.New("can't have a query or fragment")
+	}
+
+	if _, port, err := net.SplitHostPort(u.Host); err == nil {
+		if _, err := parsePort(port); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+func validateGRPCEndpoint(endpoint string) error {
+	if err := checkKotlinSafe(endpoint); err != nil {
+		return err
+	}
+
+	withScheme := endpoint
+	if !strings.Contains(endpoint, "://") {
+		// The plugin prepends grpc:// itself.
+		withScheme = "grpc://" + endpoint
+	}
+
+	u, err := url.Parse(withScheme)
+	if err != nil {
+		return errors.New("isn't a URL")
+	}
+
+	if (u.Scheme != "grpc" && u.Scheme != "grpcs") || u.Hostname() == "" {
+		return errors.New("isn't host:port or a grpc:// or grpcs:// URL with a host")
+	}
+
+	if u.User != nil {
+		return errEndpointCredentials
+	}
+
+	if _, err := parsePort(u.Port()); err != nil {
+		return err
+	}
+
+	return nil
+}
+
+// No validation error echoes the value: an earlier check can fail on one that carries credentials.
+var errEndpointCredentials = errors.New("can't have credentials")
+
+func parsePort(text string) (int, error) {
+	port, err := strconv.Atoi(text)
+	if err != nil || port < 1 || port > 65535 {
+		return 0, errors.New("needs a port from 1 to 65535")
+	}
+
+	return port, nil
+}
+
+// checkKotlinSafe rejects what would break the Kotlin string literal the init script renders the value into.
+func checkKotlinSafe(value string) error {
+	if strings.ContainsAny(value, "\"\\$\r\n") {
+		return errors.New("can't contain \", \\, $ or a line break")
+	}
+
+	return nil
 }
 
 func (params ActivateGradleParams) testDistroTemplateInventory(

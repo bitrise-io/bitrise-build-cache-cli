@@ -135,6 +135,9 @@ func init() {
 
 	ActivateGradleCmd.Flags().BoolVar(&activateGradleParams.Analytics.Enabled, "analytics", activateGradleParams.Analytics.Enabled, "Activate analytics plugin. Will override analytics-dep.")
 	ActivateGradleCmd.Flags().BoolVar(&activateGradleParams.Analytics.JustDependency, "analytics-dep", activateGradleParams.Analytics.JustDependency, "Add analytics plugin as a dependency only.")
+	ActivateGradleCmd.Flags().StringVar(&activateGradleParams.Analytics.Endpoint, "analytics-endpoint", activateGradleParams.Analytics.Endpoint, "Analytics event endpoint as host:port, in place of Bitrise's. TLS is used only on port 443. The auth token is sent to this endpoint.")
+	ActivateGradleCmd.Flags().StringVar(&activateGradleParams.Analytics.HTTPEndpoint, "analytics-http-endpoint", activateGradleParams.Analytics.HTTPEndpoint, "Analytics HTTP endpoint URL, in place of Bitrise's. The auth token is sent to this endpoint.")
+	ActivateGradleCmd.Flags().StringVar(&activateGradleParams.Analytics.GRPCEndpoint, "analytics-grpc-endpoint", activateGradleParams.Analytics.GRPCEndpoint, "Analytics gRPC endpoint URL (grpc:// is plaintext, grpcs:// is TLS), in place of Bitrise's. The auth token is sent to this endpoint.")
 
 	ActivateGradleCmd.Flags().BoolVar(&activateGradleParams.TestDistro.Enabled, "test-distribution", activateGradleParams.TestDistro.Enabled, "Activate test distribution plugin for the provided app slug. Will override test-distribution-dep.")
 	ActivateGradleCmd.Flags().BoolVar(&activateGradleParams.TestDistro.JustDependency, "test-distribution-dep", activateGradleParams.TestDistro.JustDependency, "Add test distribution plugin as a dependency only.")
