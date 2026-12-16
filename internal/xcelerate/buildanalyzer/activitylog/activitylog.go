@@ -25,7 +25,7 @@ type Log struct {
 	Commands []Command
 	// Fallback is why the log was read flat, without its nesting; nil when its section tree decoded.
 	Fallback error
-	// StatusKnown is whether Commands carry Failed and Cancelled: only SLF 13's four status ints are verified.
+	// StatusKnown is whether Commands carry Failed and Cancelled: only SLF 13's are verified.
 	StatusKnown bool
 }
 
