@@ -63,8 +63,8 @@ func endsHomeAt(s string) bool {
 	return w > 0 && endsHome(c)
 }
 
-// decodeByte reads a %XX escape, or a + as the space a form-encoded query value spells with it; w is 0 for neither.
-func decodeByte(s string) (c byte, w int) {
+// decodeByte returns the byte a %XX escape or a + (a space in a form-encoded query value) spells, and its width, 0 for neither.
+func decodeByte(s string) (byte, int) {
 	switch {
 	case s == "":
 		return 0, 0
