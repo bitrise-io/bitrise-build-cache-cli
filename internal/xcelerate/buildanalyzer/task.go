@@ -91,14 +91,14 @@ type Task struct {
 	ValueHash string `json:"valueHash,omitempty"`
 
 	// Failed and Cancelled (Xcode stopped it, also after another task failed) are false unless Build.TaskStatusKnown.
-	Failed    bool `json:"-"`
-	Cancelled bool `json:"-"`
+	Failed    bool `json:"failed,omitempty"`
+	Cancelled bool `json:"cancelled,omitempty"`
 	// Diagnostics are its section's own errors, then warnings, in log order; DiagnosticsTruncated marks one lost to the caps.
-	Diagnostics          []Diagnostic `json:"-"`
-	DiagnosticsTruncated bool         `json:"-"`
+	Diagnostics          []Diagnostic `json:"diagnostics,omitempty"`
+	DiagnosticsTruncated bool         `json:"diagnosticsTruncated,omitempty"`
 	// Output is a failed task's own text, its tail past the cap; OutputTruncated marks one cut, or left out past 100 tasks.
-	Output          string `json:"-"`
-	OutputTruncated bool   `json:"-"`
+	Output          string `json:"output,omitempty"`
+	OutputTruncated bool   `json:"outputTruncated,omitempty"`
 
 	// llbuildKey is the llbuild key the Task's log section names; "" when it names none.
 	llbuildKey string
@@ -139,7 +139,7 @@ type BuildMeta struct {
 	// Iteration is the paired build.db's info.iteration, a counter per DerivedData that a fresh build.db starts at 1.
 	Iteration int64 `json:"iteration,omitempty"`
 	// TaskStatusKnown is whether the tasks' Failed and Cancelled were read: a decoded tree of a verified SLF version.
-	TaskStatusKnown bool `json:"-"`
+	TaskStatusKnown bool `json:"taskStatusKnown,omitempty"`
 }
 
 // Dependency is a directed edge in the task graph, derived from the

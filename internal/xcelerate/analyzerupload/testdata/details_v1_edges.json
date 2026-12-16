@@ -11,7 +11,8 @@
       "buildDescriptionHash": "d3b07384d113edec49eaa6238ad5ff00",
       "planHash": "d3b07384d113edec49eaa6238ad5ff00",
       "derivedDataPath": "/^home/Library/Developer/Xcode/DerivedData/Foo-bbfuubskjhzklpaacenggcvbtkql",
-      "iteration": 7
+      "iteration": 7,
+      "taskStatusKnown": true
     },
     "tasks": [
       {
@@ -60,7 +61,33 @@
         ],
         "changeCauseKeysTruncated": true,
         "valueChanged": true,
-        "valueHash": "656a6475a7fabfe4"
+        "valueHash": "656a6475a7fabfe4",
+        "failed": true,
+        "diagnostics": [
+          {
+            "severity": "error",
+            "message": "Undefined symbol: _fooToken, referenced from /^home/Foo/a.o; API_TOKEN=[REDACTED] [REDACTED]",
+            "file": "/^src/Foo/Foo.swift",
+            "line": 12,
+            "column": 5
+          },
+          {
+            "severity": "warning",
+            "message": "search path '/^dd/Build/Products/Debug/lib' not found…"
+          }
+        ],
+        "diagnosticsTruncated": true,
+        "output": "Undefined symbols for architecture arm64:\n  \"_fooToken\", referenced from: /^home/Foo/a.o\nSIGNING_PASSWORD=[REDACTED] [REDACTED]\nld: symbol(s) not found for architecture arm64\n",
+        "outputTruncated": true
+      },
+      {
+        "key": "SwiftCompile normal arm64 /^src/Foo/F9.swift (in target 'Foo' from project 'Foo')",
+        "target": "Foo",
+        "tool": "SwiftCompile",
+        "startedAt": "2026-11-23T10:17:20Z",
+        "duration": 80000000,
+        "ran": true,
+        "cancelled": true
       }
     ],
     "rootCauseKeys": [

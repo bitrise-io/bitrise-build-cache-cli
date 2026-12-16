@@ -55,7 +55,7 @@ type redactor interface {
 
 var _ redactor = Redactor{}
 
-// Redactor masks secrets in, and scrubs the home dir from, a Report's argv and free-text fields.
+// Redactor masks secrets in, and scrubs the home dir from, a Report's argv and free-text fields, the tasks' diagnostics and output included.
 type Redactor struct {
 	secretValues []string
 	home         string
@@ -84,11 +84,15 @@ func (r Redactor) Redact(rep buildanalyzer.Report) buildanalyzer.Report {
 
 	rep.Tasks = slices.Clone(rep.Tasks)
 	for i := range rep.Tasks {
-		task := &rep.Tasks[i]
-		if task.Args == nil {
-			continue
-		}
+		r.redactTask(&rep.Tasks[i])
+	}
 
+	return rep
+}
+
+// redactTask replaces, never edits, the slices task shares with the caller's Report.
+func (r Redactor) redactTask(task *buildanalyzer.Task) {
+	if task.Args != nil {
 		args := make([]string, len(task.Args))
 		for j, arg := range task.Args {
 			args[j] = r.redact(arg, redactArg)
@@ -96,7 +100,15 @@ func (r Redactor) Redact(rep buildanalyzer.Report) buildanalyzer.Report {
 		task.Args = args
 	}
 
-	return rep
+	if task.Diagnostics != nil {
+		diagnostics := slices.Clone(task.Diagnostics)
+		for j := range diagnostics {
+			diagnostics[j].Message = r.redact(diagnostics[j].Message, maskPairsInText)
+		}
+		task.Diagnostics = diagnostics
+	}
+
+	task.Output = r.redact(task.Output, maskPairsInText)
 }
 
 // SecretValueCount is how many distinct declared secret values the Redactor masks.

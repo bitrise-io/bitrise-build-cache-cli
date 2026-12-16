@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcactivitylog/slf/slftest"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/buildanalyzer"
 )
 
@@ -306,7 +307,7 @@ func TestRedactor_RedactsTheBuildText(t *testing.T) {
 
 func TestRedactor_LeavesTheInputIntact(t *testing.T) {
 	const raw = `{"build":{"title":"API_TOKEN=abc","scheme":"API_TOKEN=abc","command":"API_TOKEN=abc","duration":0},` +
-		`"tasks":[{"key":"k","args":["API_TOKEN=abc","x"],"inputs":["/i"]},{"key":"k2"}]}`
+		`"tasks":[{"key":"k","args":["API_TOKEN=abc","x"],"inputs":["/i"],"diagnostics":[{"severity":"error","message":"API_TOKEN=abc"}]},{"key":"k2"}]}`
 	var rep, pristine buildanalyzer.Report
 	require.NoError(t, json.Unmarshal([]byte(raw), &rep))
 	require.NoError(t, json.Unmarshal([]byte(raw), &pristine))
@@ -314,8 +315,10 @@ func TestRedactor_LeavesTheInputIntact(t *testing.T) {
 	got := Redactor{}.Redact(rep)
 	got.Tasks[0].Args[1] = "changed"
 	got.Tasks[1].Key = "changed"
+	got.Tasks[0].Diagnostics[0].File = "/elsewhere"
 
 	assert.Equal(t, pristine, rep)
+	assert.Equal(t, "API_TOKEN=[REDACTED]", got.Tasks[0].Diagnostics[0].Message)
 	assert.Equal(t, "API_TOKEN=[REDACTED]", got.Tasks[0].Args[0])
 	assert.Equal(t, "API_TOKEN=[REDACTED]", got.Build.Command)
 }
@@ -325,6 +328,50 @@ func TestRedactor_KeepsAbsentFieldsAbsent(t *testing.T) {
 	assert.Equal(t, []buildanalyzer.Task{}, Redactor{}.Redact(buildanalyzer.Report{Tasks: []buildanalyzer.Task{}}).Tasks)
 	assert.Nil(t, Redactor{}.Redact(buildanalyzer.Report{Tasks: []buildanalyzer.Task{{}}}).Tasks[0].Args)
 	assert.Equal(t, []string{}, Redactor{}.Redact(argsReport([]string{}...)).Tasks[0].Args)
+	assert.Nil(t, Redactor{}.Redact(buildanalyzer.Report{Tasks: []buildanalyzer.Task{{}}}).Tasks[0].Diagnostics)
+	assert.Empty(t, Redactor{}.Redact(buildanalyzer.Report{Tasks: []buildanalyzer.Task{{}}}).Tasks[0].Output)
+}
+
+func TestRedactor_RedactsTheTasksDiagnosticsAndOutput(t *testing.T) {
+	const home = "/Users/fixture-user"
+	r := NewRedactor(map[string]string{EnvSecretKeyList: "DECLARED", "DECLARED": "declared-value"}, home)
+	rep := buildanalyzer.Report{Tasks: []buildanalyzer.Task{{
+		Diagnostics: []buildanalyzer.Diagnostic{{Severity: buildanalyzer.DiagnosticError, Message: "failed with declared-value at " + home + "/App API_KEY=abc", File: home + "/App/A.swift"}},
+		Output:      "curl https://user:pass@example.com/x\nSESSION=s3cr3t declared-value\n" + home + "/App\n",
+	}}}
+
+	got := r.Redact(rep).Tasks[0]
+
+	assert.Equal(t, "failed with [REDACTED] at /^home/App API_KEY=[REDACTED]", got.Diagnostics[0].Message)
+	assert.Equal(t, home+"/App/A.swift", got.Diagnostics[0].File, "a path is normalized, never masked")
+	assert.Equal(t, "curl https://[REDACTED]@example.com/x\nSESSION=[REDACTED] [REDACTED]\n/^home/App\n", got.Output)
+}
+
+// The analyzer cuts a failed task's output at a whitespace, so a secret the cut runs through leaves no part for the redactor to miss.
+func TestRedactor_NoPartOfASecretTheOutputCutRunsThroughSurvives(t *testing.T) {
+	const (
+		secret = "declared-secret-value-0123456789"
+		base   = 812533954.0
+	)
+	suffix := " " + strings.Repeat("b", 4096-len(secret)/2-1)
+	path := slftest.WriteLog(t, "build.xcactivitylog", slftest.BuildLog(t, "Build App", base, base+10, []slftest.Section{{
+		Title:     "Run script",
+		Signature: "PhaseScriptExecution Run /dd/Script.sh (in target 'App' from project 'App')",
+		Started:   base + 1,
+		Stopped:   base + 2,
+		Ints:      []int64{1, 0, 0, 0},
+		Text:      strings.Repeat("a", 5000) + " " + secret + suffix,
+	}}))
+	rep, err := buildanalyzer.ReadReport(path)
+	require.NoError(t, err)
+	require.True(t, rep.Tasks[0].OutputTruncated)
+
+	got := NewRedactor(map[string]string{EnvSecretKeyList: "DECLARED", "DECLARED": secret}, "").Redact(rep).Tasks[0].Output
+
+	assert.NotEmpty(t, got)
+	for n := minSecretValueLen; n < len(secret); n++ {
+		assert.NotContains(t, got, secret[len(secret)-n:], "the secret's last %d bytes", n)
+	}
 }
 
 func TestRedactor_ScrubsTheHomeDir(t *testing.T) {

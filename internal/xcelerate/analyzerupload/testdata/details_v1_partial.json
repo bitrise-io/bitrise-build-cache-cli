@@ -15,7 +15,8 @@
       "duration": 10437214016,
       "buildDescriptionHash": "4b5cdd7d0e30deeb4e0da43f7f45474d",
       "planHash": "4b5cdd7d0e30deeb4e0da43f7f45474d",
-      "derivedDataPath": "/^home/dd/nuke"
+      "derivedDataPath": "/^home/dd/nuke",
+      "taskStatusKnown": true
     },
     "tasks": [
       {
