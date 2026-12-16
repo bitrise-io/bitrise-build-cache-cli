@@ -49,7 +49,11 @@ type Attachment struct {
 
 // Private — record decoding
 
-const actionMessageClass = "IDEActivityLogActionMessage"
+const (
+	actionMessageClass = "IDEActivityLogActionMessage"
+	attachmentClass    = "IDEFoundation.IDEActivityLogSectionAttachment"
+	ibMemberClass      = "IBMemberID"
+)
 
 func isMessageClass(class string) bool {
 	switch class {
@@ -202,11 +206,15 @@ func (d *decoder) textLocation(loc *DocumentLocation) error {
 
 // ibMemberLocation reads the member's class and identifier, then the nil attribute search location.
 func (d *decoder) ibMemberLocation(loc *DocumentLocation) error {
-	if _, err := d.class(loc.Class+" member", false); err != nil {
+	pos := d.offset()
+	class, err := d.class(loc.Class+" member", false)
+	if err != nil {
 		return err
 	}
+	if class != ibMemberClass {
+		return fmt.Errorf("%w at %d: %s member: unknown class %q", ErrLayout, pos, loc.Class, class)
+	}
 
-	var err error
 	if loc.Member, err = d.str(loc.Class + " member identifier"); err != nil {
 		return err
 	}
@@ -227,8 +235,12 @@ func (d *decoder) attachment() (Attachment, error) {
 		a   Attachment
 		err error
 	)
+	pos := d.offset()
 	if a.Class, err = d.class("attachment", false); err != nil {
 		return a, err
+	}
+	if a.Class != attachmentClass {
+		return a, fmt.Errorf("%w at %d: attachment: unknown class %q", ErrLayout, pos, a.Class)
 	}
 	if a.Identifier, err = d.str(a.Class + " identifier"); err != nil {
 		return a, err

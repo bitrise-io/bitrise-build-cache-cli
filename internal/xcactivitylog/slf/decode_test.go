@@ -367,6 +367,19 @@ func TestDecode_LayoutErrors(t *testing.T) {
 			want: "IDEFoundation.IDEActivityLogSectionAttachment payload: want JSON, got string",
 		},
 		{
+			name: "unknown attachment class",
+			body: (&slftest.Builder{}).Magic().Int(13).Class("IDEActivityLogSection").Int(0).Str("d").Str("t").Str("s").Double(base).Double(base).Nil().Nil().Nil().
+				Int(0).Int(0).Int(0).Int(0).Nil().Nil().Nil().Nil().Nil().Nil().ListHeader(1).Class("IDEFoundation.IDEFutureAttachment").Bytes(),
+			want: `attachment: unknown class "IDEFoundation.IDEFutureAttachment"`,
+		},
+		{
+			name: "unknown IB member class",
+			body: (&slftest.Builder{}).Magic().Int(13).Class("IDEActivityLogSection").Int(0).Str("d").Str("t").Str("s").Double(base).Double(base).Nil().Nil().
+				ListHeader(1).Class("IDEActivityLogMessage").Str("m").Nil().Int(0).Int(0).Int(0).Nil().Int(2).Nil().
+				Class("IBDocumentMemberLocation").Str("file:///Main.storyboard").Double(0).Class("IBFutureID").Bytes(),
+			want: `IBDocumentMemberLocation member: unknown class "IBFutureID"`,
+		},
+		{
 			name: "EOF mid-tail",
 			body: (&slftest.Builder{}).Magic().Int(13).Class("IDEActivityLogSection").Int(0).Str("d").Str("t").Str("s").Double(base).Double(base).Nil().Nil().Nil().Int(0).Int(0).Int(0).Int(0).Bytes(),
 			want: "IDEActivityLogSection subtitle: got EOF",
