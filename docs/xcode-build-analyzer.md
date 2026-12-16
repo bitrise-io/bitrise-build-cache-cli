@@ -349,13 +349,14 @@ A failed one writes `1#0#0#0#`, a cancelled one `1#1#0#0#`. SLF 12
 (Xcode 26.2+) and SLF 13 (Xcode 27) write four status ints, older logs
 three; of the versions seen, only SLF 13 writes the trailing int. Only
 the first two status ints' meaning (failed or stopped, cancelled) is
-verified, from SLF 13 captures; the other two were never non-zero in
-them. On any other version `Log.StatusKnown` is false and no command is
-`Failed` or `Cancelled`. The decoder is strict: any other int count,
+verified, from SLF 13 captures; the fourth is 1 on each row a Testing
+log replays. On any other version `Log.StatusKnown` is false and no
+command is `Failed` or `Cancelled`. The decoder is strict: any other int count,
 sections that disagree on their int counts, an unknown section, message,
 location, attachment or IB member class, or a field of the wrong kind is
-a layout error, and `activitylog.Read` then walks the tokens flat, with
-the commands' new fields left empty, and Run adds the warning
+a layout error, and `activitylog.Read` then walks the tokens flat,
+setting only each command's signature, start and duration, with `Parent`
+`NoParent`, and Run adds the warning
 `read the log flat, without its nesting: …` (no `partial`). Each executed
 command is an `IDEActivityLogCommandInvocationSection` carrying:
 
@@ -1614,8 +1615,8 @@ key names one task.
   test` writes a Building and a Testing log, each with its own plan and one
   llbuild iteration, but the Testing log repeats some of the Building log's
   `CreateBuildDirectory` rows with their old times and a flag in the SLF
-  record. The walk decodes the record's ints, but which of them marks a
-  replay, and classifying by it, is a follow-up. Their rules carry the
+  record. The walk decodes the record's ints, and the fourth is 1 on each
+  replayed row; classifying by it is a follow-up. Their rules carry the
   Building log's iteration, yet the Testing log has a section for each, so
   they classify `unclassified`.
 - **A build.db's first build is not attributed (S5).** At

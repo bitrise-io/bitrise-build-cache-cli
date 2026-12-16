@@ -267,8 +267,8 @@ func TestDecode_MixedIntShapes(t *testing.T) {
 		next slftest.Section
 		want string
 	}{
-		{name: "status ints", next: slftest.Section{Ints: []int64{0, 0, 0}}, want: "3 status and 1 trailing ints, the log's first section 4 and 1"},
-		{name: "trailing int", next: slftest.Section{Trailing: []int64{}}, want: "4 status and 0 trailing ints, the log's first section 4 and 1"},
+		{name: "status ints", next: slftest.Section{Ints: []int64{0, 0, 0}}, want: "3 status and 1 trailing ints, the first section decoded 4 and 1"},
+		{name: "trailing int", next: slftest.Section{Trailing: []int64{}}, want: "4 status and 0 trailing ints, the first section decoded 4 and 1"},
 	}
 
 	for _, tc := range tests {

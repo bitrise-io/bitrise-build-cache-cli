@@ -456,7 +456,7 @@ func (d *decoder) trailing(class string) ([]int64, error) {
 	}
 }
 
-// sameShape rejects a section whose int counts differ from the first section's: real logs never mix them.
+// sameShape rejects a section whose int counts differ from the first section decoded: real logs never mix them.
 func (d *decoder) sameShape(s *Section, pos int) error {
 	got := intShape{status: len(s.Ints), trailing: len(s.Trailing)}
 	if !d.haveShape {
@@ -465,7 +465,7 @@ func (d *decoder) sameShape(s *Section, pos int) error {
 		return nil
 	}
 	if got != d.shape {
-		return fmt.Errorf("%w at %d: %s: %d status and %d trailing ints, the log's first section %d and %d",
+		return fmt.Errorf("%w at %d: %s: %d status and %d trailing ints, the first section decoded %d and %d",
 			ErrLayout, pos, s.Class, got.status, got.trailing, d.shape.status, d.shape.trailing)
 	}
 

@@ -197,7 +197,7 @@ func TestRead_FailedAndCancelled(t *testing.T) {
 		{name: "succeeded", ints: []int64{0, 0, 0, 0}, wantKnown: true},
 		{name: "failed", ints: []int64{1, 0, 0, 0}, wantKnown: true, wantFailed: true},
 		{name: "cancelled", ints: []int64{1, 1, 0, 0}, wantKnown: true, wantCancelled: true},
-		{name: "quiet, from cache", ints: []int64{0, 0, 1, 1}, wantKnown: true},
+		{name: "third and fourth set", ints: []int64{0, 0, 1, 1}, wantKnown: true},
 		{name: "three ints are unverified", ints: []int64{1, 1, 0}},
 	}
 
