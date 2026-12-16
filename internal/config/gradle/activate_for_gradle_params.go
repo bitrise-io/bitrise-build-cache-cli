@@ -309,7 +309,7 @@ func (analytics AnalyticsParams) endpoints(envs map[string]string) (AnalyticsTem
 	}
 
 	endpoint := strings.TrimSpace(analytics.Endpoint)
-	httpEndpoint := strings.TrimRight(strings.TrimSpace(analytics.HTTPEndpoint), "/")
+	httpEndpoint := strings.TrimSpace(analytics.HTTPEndpoint)
 	grpcEndpoint := strings.TrimSpace(analytics.GRPCEndpoint)
 
 	if endpoint != "" {
@@ -322,6 +322,7 @@ func (analytics AnalyticsParams) endpoints(envs map[string]string) (AnalyticsTem
 	}
 
 	if httpEndpoint != "" {
+		httpEndpoint = strings.TrimRight(httpEndpoint, "/")
 		if err := validateHTTPEndpoint(httpEndpoint); err != nil {
 			return AnalyticsTemplateInventory{}, false, fmt.Errorf("analytics HTTP endpoint: %w", err)
 		}
@@ -377,6 +378,11 @@ func validateHTTPEndpoint(endpoint string) error {
 		return fmt.Errorf("%q isn't an http:// or https:// URL with a host", endpoint)
 	}
 
+	// Activation logs the endpoints, so credentials in them would end up in build logs.
+	if u.User != nil {
+		return fmt.Errorf("%q can't have credentials", endpoint)
+	}
+
 	// The plugin appends a path, which a query or fragment would swallow.
 	if strings.ContainsAny(endpoint, "?#") {
 		return fmt.Errorf("%q can't have a query or fragment", endpoint)
@@ -411,9 +417,12 @@ func validateGRPCEndpoint(endpoint string) error {
 		return fmt.Errorf("%q isn't host:port or a grpc:// or grpcs:// URL with a host", endpoint)
 	}
 
-	// java.net.URI gives no host for these, so the plugin couldn't connect.
-	if strings.Contains(u.Hostname(), "_") || (strings.Contains(u.Hostname(), ":") && !strings.HasPrefix(u.Host, "[")) {
-		return fmt.Errorf("%q needs a host name without '_', and an IPv6 address in brackets", endpoint)
+	if u.User != nil {
+		return fmt.Errorf("%q can't have credentials", endpoint)
+	}
+
+	if !javaURIHost(u) {
+		return fmt.Errorf("%q needs a host name java.net.URI accepts, and an IPv6 address in brackets", endpoint)
 	}
 
 	if _, err := parsePort(u.Port()); err != nil {
@@ -421,6 +430,22 @@ func validateGRPCEndpoint(endpoint string) error {
 	}
 
 	return nil
+}
+
+// javaURIHost reports whether java.net.URI, which the plugin parses the gRPC endpoint with, finds a host in u.
+func javaURIHost(u *url.URL) bool {
+	host := u.Hostname()
+	if strings.Contains(host, ":") {
+		return strings.HasPrefix(u.Host, "[")
+	}
+
+	for _, label := range strings.Split(host, ".") {
+		if label == "" || strings.HasPrefix(label, "-") || strings.HasSuffix(label, "-") || strings.Contains(label, "_") {
+			return false
+		}
+	}
+
+	return true
 }
 
 func parsePort(text string) (int, error) {
