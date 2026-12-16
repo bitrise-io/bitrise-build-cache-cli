@@ -543,7 +543,7 @@ the joined plan's `build` fields.
 | `title` | log read (S2) | Title of the log's longest build section, e.g. `Build CasProbe`. |
 | `startedAt`, `finishedAt` | log read (S2) | That section's start and stop, UTC. |
 | `duration` | log read (S2) | `finishedAt` − `startedAt`, in nanoseconds. |
-| `buildDescriptionHash` | log read (S2) | The last plan a `CreateBuildDescription` section names in the primary build's section subtree (inside its window when the log was read flat): `XCBuildData/<hash>.xcbuilddata`. Absent when none does. |
+| `buildDescriptionHash` | log read (S2) | The last plan a `CreateBuildDescription` section names in the subtree of the primary build's top-level section (inside its window when the log was read flat): `XCBuildData/<hash>.xcbuilddata`. Absent when none does. |
 | `title` | NormalizePaths (S6b) | Its paths' roots by their virtual names. |
 | `scheme`, `command` | Run (S7) | The host's (`RunOptions.Scheme`, `RunOptions.Command`), not the log's; `command` is the short form the invocation carries, such as `build [Foo / Debug]`. Absent when the host gave none. |
 | `planHash` | Run (S7) | The plan whose manifest Run joined: `buildDescriptionHash`, or the newest plan's when it stood in for an unnamed one. Absent when none joined. |

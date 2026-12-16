@@ -8,7 +8,7 @@ import (
 )
 
 // decodeTree reads body's section tree into a Log: Commands in pre-order, the
-// longest build section as Build, and the plan its subtree names.
+// longest build section as Build, and the plan its top-level section's subtree names.
 func decodeTree(body []byte) (Log, error) {
 	tree, err := slf.Decode(body)
 	if err != nil {
@@ -18,13 +18,14 @@ func decodeTree(body []byte) (Log, error) {
 	// The decoder keeps every section's int counts the first's.
 	w := &treeWalk{statusKnown: tree.Version == statusVersion && len(tree.Sections) > 0 && len(tree.Sections[0].Ints) == 4}
 	for i := range tree.Sections {
-		w.visit(&tree.Sections[i], NoParent)
+		w.root = &tree.Sections[i]
+		w.visit(w.root, NoParent)
 	}
 
 	log := Log{Commands: w.commands, StatusKnown: w.statusKnown}
 	if i := primaryBuild(w.builds); i >= 0 {
 		log.Build = w.builds[i]
-		log.Build.DescriptionHash = descriptionHash(w.buildSections[i])
+		log.Build.DescriptionHash = descriptionHash(w.buildRoots[i])
 	}
 
 	return log, nil
@@ -34,10 +35,12 @@ func decodeTree(body []byte) (Log, error) {
 const statusVersion = 13
 
 type treeWalk struct {
-	statusKnown   bool
-	commands      []Command
-	builds        []Build
-	buildSections []*slf.Section
+	statusKnown bool
+	// root is the top-level section being visited.
+	root       *slf.Section
+	commands   []Command
+	builds     []Build
+	buildRoots []*slf.Section
 }
 
 // visit adds s and its subtree; parent is the index of the command s is a subsection of.
@@ -54,7 +57,7 @@ func (w *treeWalk) visit(s *slf.Section, parent int) {
 			FinishedAt: absoluteTimeToTime(s.Stopped),
 			Duration:   durationBetween(s.Started, s.Stopped),
 		})
-		w.buildSections = append(w.buildSections, s)
+		w.buildRoots = append(w.buildRoots, w.root)
 	}
 
 	for i := range s.Children {

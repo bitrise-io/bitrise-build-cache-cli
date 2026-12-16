@@ -29,7 +29,7 @@ type Log struct {
 	StatusKnown bool
 }
 
-// Build is the log's longest build section; DescriptionHash is from its subtree, or its window when read flat.
+// Build is the log's longest build section; DescriptionHash is from its top-level section's subtree, or its window when read flat.
 type Build struct {
 	Title      string
 	StartedAt  time.Time

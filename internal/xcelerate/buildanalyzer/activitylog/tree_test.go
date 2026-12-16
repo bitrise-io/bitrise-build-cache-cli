@@ -47,6 +47,25 @@ func TestRead_DescriptionHash_FromPrimarySubtreeOnly(t *testing.T) {
 	assert.Equal(t, mainPlan, log.Build.DescriptionHash)
 }
 
+// A nested primary build gets the plan its top-level section names, as the flat walk finds it in its window.
+func TestRead_DescriptionHash_NestedPrimary(t *testing.T) {
+	const plan = "7d51fd30678a682f67f3d160cb08c0bb"
+
+	log := readTree(t, slftest.TreeLog(t, slftest.Section{
+		Class:   "IDEActivityLogSection",
+		Title:   "Build App",
+		Started: treeBase,
+		Stopped: treeBase + 5,
+		Children: []slftest.Section{
+			slftest.CreateBuildDescription(plan, treeBase+1),
+			{Class: "IDEActivityLogMajorGroupSection", Title: "Build target Bar", Signature: "Build target Bar", Started: treeBase, Stopped: treeBase + 6},
+		},
+	}))
+
+	assert.Equal(t, "Build target Bar", log.Build.Title)
+	assert.Equal(t, plan, log.Build.DescriptionHash)
+}
+
 func TestRead_BatchParentKeepsItsOwnFields(t *testing.T) {
 	batch := slftest.Section{
 		Title:            "Compiling A.swift, B.swift",
