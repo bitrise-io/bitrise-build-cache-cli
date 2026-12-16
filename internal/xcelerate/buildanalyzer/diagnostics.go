@@ -163,7 +163,7 @@ func withoutFrontendCommand(s string) (string, bool) {
 		return "", false
 	}
 
-	if command := strings.TrimSuffix(s[i+len(frontendCommandMark):], "\n"); strings.Contains(command, "\n") {
+	if command := strings.TrimRight(s[i+len(frontendCommandMark):], "\n"); strings.Contains(command, "\n") {
 		return "", false
 	}
 

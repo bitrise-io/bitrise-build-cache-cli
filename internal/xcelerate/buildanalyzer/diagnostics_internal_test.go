@@ -180,6 +180,7 @@ func TestAddOutputs_DropsATrailingFrontendCommand(t *testing.T) {
 		activitylog.Command{Failed: true, Output: errorAndExcerpt + "Failed frontend command:\r" + command},
 		activitylog.Command{Failed: true, Output: "Failed frontend command:\r" + command},
 		activitylog.Command{Failed: true, Output: errorAndExcerpt + "Failed frontend command:\r/usr/bin/swift-frontend -c\r"},
+		activitylog.Command{Failed: true, Output: errorAndExcerpt + "Failed frontend command:\r" + command + "\r\n\r"},
 	)
 
 	assert.Equal(t, strings.ReplaceAll(errorAndExcerpt, "\r", "\n"), tasks[0].Output)
@@ -188,6 +189,7 @@ func TestAddOutputs_DropsATrailingFrontendCommand(t *testing.T) {
 	assert.True(t, tasks[1].OutputTruncated)
 	assert.Contains(t, tasks[2].Output, "Failed frontend command:\n", "a text within the cap is kept whole")
 	assert.False(t, tasks[2].OutputTruncated)
+	assert.Equal(t, tasks[0].Output, tasks[3].Output, "blank lines after the command")
 }
 
 func TestCutOutput_KeepsAFrontendCommandThatIsNotTheTrailingBlock(t *testing.T) {
