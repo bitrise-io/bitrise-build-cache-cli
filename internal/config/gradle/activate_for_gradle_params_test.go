@@ -770,6 +770,8 @@ func Test_TemplateInventory_RejectsAnInvalidAnalyticsEndpoint(t *testing.T) {
 		"gRPC endpoint without a host":                      {analytics: AnalyticsParams{Enabled: true, GRPCEndpoint: "grpc://:50051"}, wantErr: "analytics gRPC endpoint"},
 		"gRPC endpoint with credentials and an HTTP scheme": {analytics: AnalyticsParams{Enabled: true, GRPCEndpoint: "https://user:secret@gradle-sink:50051"}, wantErr: "analytics gRPC endpoint"},
 		"HTTP endpoint with credentials and a bad escape":   {analytics: AnalyticsParams{Enabled: true, HTTPEndpoint: "http://user:secret@gradle-sink:8080/%zz"}, wantErr: "analytics HTTP endpoint"},
+		"endpoint with a token before the host":             {analytics: AnalyticsParams{Enabled: true, Endpoint: "secret@gradle-sink:5050"}, wantErr: "analytics endpoint"},
+		"HTTP endpoint with credentials and a quote":        {analytics: AnalyticsParams{Enabled: true, HTTPEndpoint: `http://user:secret@gradle-sink:8080/"x`}, wantErr: "analytics HTTP endpoint"},
 		"endpoint with credentials":                         {analytics: AnalyticsParams{Enabled: true, Endpoint: "user:secret@gradle-sink:5050"}, wantErr: "analytics endpoint"},
 		"gRPC endpoint with credentials":                    {analytics: AnalyticsParams{Enabled: true, GRPCEndpoint: "grpc://user:secret@gradle-sink:50051"}, wantErr: "analytics gRPC endpoint"},
 		"HTTP endpoint with a dollar":                       {analytics: AnalyticsParams{Enabled: true, HTTPEndpoint: "http://gradle-sink:8080/${x}"}, wantErr: "analytics HTTP endpoint"},

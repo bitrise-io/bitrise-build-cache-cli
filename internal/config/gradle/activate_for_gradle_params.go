@@ -435,8 +435,8 @@ func validateGRPCEndpoint(endpoint string) error {
 	return nil
 }
 
-// Echoing a value would print any password in it into build logs.
-var errEndpointCredentials = errors.New("an analytics endpoint can't have credentials")
+// No validation error echoes the value: an earlier check can fail on one that carries credentials.
+var errEndpointCredentials = errors.New("can't have credentials")
 
 func parsePort(text string) (int, error) {
 	port, err := strconv.Atoi(text)
