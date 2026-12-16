@@ -334,6 +334,7 @@ func TestRedactor_ScrubsTheHomeDir(t *testing.T) {
 		"every occurrence":            {"/Users/u", "/Users/u/a:/Users/u/b", "/^home/a:/^home/b"},
 		"file URL with a query":       {"/Users/u", "file:///Users/u?mode=ro", "file:///^home?mode=ro"},
 		"file URL with a fragment":    {"/Users/u", "file:///Users/u#section", "file:///^home#section"},
+		"URL query value":             {"/Users/u", "https://h/x?path=/Users/u&mode=1", "https://h/x?path=/^home&mode=1"},
 		"longer user name untouched":  {"/Users/u", "/Users/u2/x /Users/u.bak", "/Users/u2/x /Users/u.bak"},
 		"empty home is a no-op":       {"", "/Users/u/x", "/Users/u/x"},
 		"root home is a no-op":        {"/", "/Users/u/x", "/Users/u/x"},

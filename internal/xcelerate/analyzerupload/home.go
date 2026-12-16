@@ -59,5 +59,5 @@ func replaceAtBoundary(s, old, replacement string) string {
 	return b.String()
 }
 
-// endsHome adds a URI's query and fragment to the path ends, which no macOS short name contains.
-func endsHome(c byte) bool { return c == '?' || c == '#' || prefixmap.EndsTextComponent(c) }
+// endsHome adds a URI's query, query parameter and fragment to the path ends, which no macOS short name contains.
+func endsHome(c byte) bool { return c == '?' || c == '#' || c == '&' || prefixmap.EndsTextComponent(c) }
