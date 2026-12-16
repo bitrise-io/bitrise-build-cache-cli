@@ -351,6 +351,8 @@ func TestRedactor_ScrubsTheHomeDir(t *testing.T) {
 		"form-encoded space":          {"/Users/John Doe", "?path=%2FUsers%2FJohn+Doe%2FApp", "?path=/^home%2FApp"},
 		"encoded longer user name":    {"/Users/u", "?a=%2FUsers%2Fu2%2Fx&b=%2FUsers%2Fu%32", "?a=%2FUsers%2Fu2%2Fx&b=%2FUsers%2Fu%32"},
 		"plus in the home":            {"/Users/a+b", "/Users/a+b/x %2FUsers%2Fa%2Bb", "/^home/x /^home"},
+		"percent in the home":         {"/Users/a%b", "/Users/a%b/x file:///Users/a%25b/App", "/^home/x file:///^home/App"},
+		"percent-encoded percent":     {"/Users/a%b", "?path=%2FUsers%2Fa%25b%2FApp", "?path=/^home%2FApp"},
 		"empty home is a no-op":       {"", "/Users/u/x", "/Users/u/x"},
 		"root home is a no-op":        {"/", "/Users/u/x", "/Users/u/x"},
 		"relative home is a no-op":    {"Users/u", "/Users/u/x", "/Users/u/x"},

@@ -15,8 +15,8 @@ func scrubHome(s, home string) string {
 	var b strings.Builder
 	last := 0
 	for i := 0; i < len(s); i++ {
-		n := matchHome(s[i:], home)
-		if n == 0 || !endsHomeAt(s[i+n:]) {
+		n, ok := matchHome(s[i:], home)
+		if !ok {
 			continue
 		}
 
@@ -34,24 +34,25 @@ func scrubHome(s, home string) string {
 	return b.String()
 }
 
-// matchHome returns how many bytes of s spell home, 0 when s does not start with it.
-func matchHome(s, home string) int {
-	n := 0
-	for i := range len(home) {
-		if n < len(s) && s[n] == home[i] {
-			n++
-
-			continue
-		}
-
-		c, w := decodeByte(s[n:])
-		if w == 0 || c != home[i] {
-			return 0
-		}
-		n += w
+// matchHome reports how many bytes of s spell home up to a component end, trying a raw byte before its escape since '%' can be either.
+func matchHome(s, home string) (int, bool) {
+	if home == "" {
+		return 0, endsHomeAt(s)
 	}
 
-	return n
+	if s != "" && s[0] == home[0] {
+		if n, ok := matchHome(s[1:], home[1:]); ok {
+			return n + 1, true
+		}
+	}
+
+	if c, w := decodeByte(s); w > 0 && c == home[0] {
+		if n, ok := matchHome(s[w:], home[1:]); ok {
+			return n + w, true
+		}
+	}
+
+	return 0, false
 }
 
 func endsHomeAt(s string) bool {
