@@ -209,7 +209,7 @@ func (p *Producer) run(job Job, analysisDeadline time.Time) {
 
 		return
 	case err != nil:
-		p.logSkipped(id, skipReason{"analysis failed", "analysis failed: " + describe(err)})
+		p.logSkipped(id, skipReason{skipAnalysisFailed, "analysis failed: " + describe(err)})
 
 		return
 	case report.Partial == buildanalyzer.PartialLogUnreadable:
@@ -217,7 +217,7 @@ func (p *Producer) run(job Job, analysisDeadline time.Time) {
 
 		return
 	case report.Partial == buildanalyzer.PartialLogTimeout:
-		p.logSkipped(id, skipReason{"analysis failed", "the analysis ran out of time reading the build log " + logPath})
+		p.logSkipped(id, skipReason{skipAnalysisFailed, "the analysis ran out of time reading the build log " + logPath})
 
 		return
 	}
@@ -254,8 +254,9 @@ func (p *Producer) logSkipped(invocationID string, skip skipReason) {
 }
 
 const (
-	skipNoLog      = "no build log"
-	skipUnreadable = "build log missing or unreadable"
+	skipNoLog          = "no build log"
+	skipUnreadable     = "build log missing or unreadable"
+	skipAnalysisFailed = "analysis failed"
 )
 
 // resolveLog returns the log to analyze, or why the job is skipped.
