@@ -88,9 +88,6 @@ func TestReadBody_FallsBackToFlat(t *testing.T) {
 	flat, err := parse(body)
 	require.NoError(t, err)
 	require.Len(t, flat.Commands, 2)
-	for i := range flat.Commands {
-		flat.Commands[i].Parent = NoParent
-	}
 	flat.Fallback = log.Fallback
 	assert.Equal(t, flat, log)
 

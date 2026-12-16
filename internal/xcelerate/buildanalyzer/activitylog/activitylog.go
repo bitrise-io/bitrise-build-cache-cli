@@ -112,9 +112,6 @@ func readBody(body []byte) (Log, error) {
 		return Log{}, err
 	}
 	log.Fallback = treeErr
-	for i := range log.Commands {
-		log.Commands[i].Parent = NoParent
-	}
 
 	return log, nil
 }
@@ -363,6 +360,7 @@ func commandFromFields(fields []slf.Token) (Command, bool) {
 		Signature: h.signature,
 		StartedAt: absoluteTimeToTime(h.started),
 		Duration:  durationBetween(h.started, h.stopped),
+		Parent:    NoParent,
 	}, true
 }
 
