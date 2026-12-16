@@ -58,7 +58,7 @@ type Producer struct {
 	runFn   runFunc
 	slots   chan struct{}
 
-	// stopCtx ends at StopBy's deadline; every job's analysis, slot wait and upload derive from it.
+	// stopCtx ends at StopBy's deadline.
 	stopCtx    context.Context //nolint:containedctx
 	stopCancel context.CancelFunc
 
@@ -259,7 +259,6 @@ const (
 	skipAnalysisFailed = "analysis failed"
 )
 
-// resolveLog returns the log to analyze, or why the job is skipped.
 func resolveLog(job Job) (string, skipReason) {
 	dd := job.Roots.DerivedDataPath
 	switch {

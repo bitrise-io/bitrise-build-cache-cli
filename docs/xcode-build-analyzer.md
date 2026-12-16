@@ -1698,7 +1698,7 @@ key names one task.
 | S6b | `Report.InputFiles` from build.db: the plan's Commands' input file nodes, directory trees expanded through their `S` and `D` rules, Xcode and toolchain files left out, and the container's `Package.resolved`, which no Command reads, capped at 20,000 by class; project regular files hashed (`filehash.HashAll`) while their stat matches llbuild's, within `HashBudget`; `InputFilesTruncated`, `InputFileHashesIncomplete`. `PlanRoots`, and `Report.NormalizePaths` over every path in the report, one key space kept, through the new `prefixmap` package the wrapper's prefix maps also use. |
 | S7 | `Run`, one entry point: a share of the deadline per stage with a 10 % reserve, `partial` and `unjoined`, a warning for each, build.db paired with the log by its mtime and a plan standing in for an unnamed one by its dir's, `build.planHash`, `build.derivedDataPath`, `build.iteration`, `build.scheme`, `build.command`. |
 | S9 | The wire contract: `analytics.PutInvocationDetails` (`{schemaVersion, report}` envelope, gzipped, `Version: 1`); `analyzerupload.Redactor`; golden v1 bodies (full, partial, synthetic edges), a field-classification guard and a field-coverage guard. |
-| S10 | `analyzerupload.Producer` and `Job`, gated by construction (a nil Producer runs nothing): `Spawn` never blocks; two jobs at once, each holding its slot through the upload, and a job waiting for one gives up at its analysis deadline; host-set analysis and upload budgets (default 60 s and 20 s); `StopBy`, the host's exit deadline; a DerivedData's newest log unless it predates the build. |
+| S10 | `analyzerupload.Producer` and `Job`, gated by construction (a nil Producer runs nothing): `Spawn` never blocks; two jobs at once; host-set analysis and upload budgets (default 60 s and 20 s); `StopBy`, the host's exit deadline; a DerivedData's newest log unless it predates the build. |
 | S11 | The details-upload switch and the wrapper host. |
 | S12 | The proxy hosts (enricher, wrapperless emitter) with the shutdown budget. |
 
@@ -1792,11 +1792,10 @@ upload is logged at Info, and so is a skipped job, by its reason and
 without host paths: no build log, build log missing or unreadable, build
 log predates the build, no free analysis slot, analysis failed, or past
 the exit deadline. A failed or cut-off upload and a recovered panic are
-logged at Warn; the rest is at Debug, as it can name host paths: a job
-without an invocation ID, the paths and errors behind a skip, and Run's
-warnings. While it analyzes, a job holds its log and build.db snapshot;
-through its upload, its Report, the redacted copy and the gzipped body.
-Tasks reach gzip one at a time, the rest of the JSON whole. One M-series
+logged at Warn; the rest is at Debug, as it can name host paths. While it
+analyzes, a job holds its log and build.db snapshot; through its upload,
+its Report, the redacted copy and the gzipped body. Tasks reach gzip one
+at a time, the rest of the JSON whole. One M-series
 Mac measured a peak heap of ~2.5 MiB for Nuke's edit build (261 KB of
 JSON, 17 KB gzipped; ~4 MiB for two at once) and, for a synthetic report
 of 15,000 tasks with 40 args each, 1 dependency edge per task and 20,000
@@ -1818,10 +1817,8 @@ whole build; a read that overlaps a write is dropped and the report marked
 `build-db-in-flux`. Each of Run's stages gets a share of the analysis's
 deadline (see [Budgets](#budgets)); a stage past its share leaves the
 report partial, and it is uploaded so. A `log-unreadable` or `log-timeout`
-report is not, as it carries no tasks: the first's log was gone by the
-read, or is not one Run reads, and the job is skipped as build log missing
-or unreadable; the second's read ran out of time, and the job is skipped
-as analysis failed.
+report is not, as it carries no tasks; the job is skipped as build log
+missing or unreadable, or as analysis failed, respectively.
 
 ## Tradeoffs considered
 

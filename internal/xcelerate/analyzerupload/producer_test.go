@@ -741,7 +741,6 @@ func putIDs(putter *detailsPutterMock) []string {
 	return ids
 }
 
-// recordingLogger keeps every line with its level.
 type recordingLogger struct {
 	mu      sync.Mutex
 	entries []logEntry
