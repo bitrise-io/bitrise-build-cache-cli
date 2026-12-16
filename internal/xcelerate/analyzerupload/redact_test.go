@@ -172,9 +172,18 @@ func TestNewRedactor_ParsesTheDeclaredList(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			assert.Equal(t, tc.want, NewRedactor(tc.envs, "").secretValues)
+			assert.Equal(t, tc.want, strs(NewRedactor(tc.envs, "").secretValues))
 		})
 	}
+}
+
+func strs(needles [][]byte) []string {
+	var out []string
+	for _, n := range needles {
+		out = append(out, string(n))
+	}
+
+	return out
 }
 
 func TestRedactor_HoldsWhicheverRuleRunsFirst(t *testing.T) {

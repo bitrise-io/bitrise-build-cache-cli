@@ -62,7 +62,7 @@ var _ redactor = Redactor{}
 
 // Redactor masks secrets in, and scrubs the home dir from, a Report's argv and free-text fields, the tasks' diagnostics and output included.
 type Redactor struct {
-	secretValues []string
+	secretValues [][]byte
 	declared     int
 	home         string
 }
@@ -94,7 +94,7 @@ func NewRedactor(envs map[string]string, home string) Redactor {
 	// Longest first, so a secret containing another is masked whole.
 	slices.SortFunc(values, func(a, b string) int { return cmp.Or(cmp.Compare(len(b), len(a)), strings.Compare(a, b)) })
 
-	return Redactor{secretValues: slices.Compact(values), declared: len(declared), home: prefixmap.CleanRoot(home)}
+	return Redactor{secretValues: needles(slices.Compact(values)), declared: len(declared), home: prefixmap.CleanRoot(home)}
 }
 
 // Redact returns a redacted copy of rep, leaving rep intact; the copy shares unredacted slices with rep, so treat it as read-only.
@@ -235,8 +235,7 @@ func (r Redactor) markSecrets(s string) string {
 func (r Redactor) declaredSpans(s string) ([]span, string) {
 	var spans []span
 	blanked := []byte(s)
-	for _, secret := range r.secretValues {
-		needle := []byte(secret)
+	for _, needle := range r.secretValues {
 		for pos := 0; ; {
 			i := bytes.Index(blanked[pos:], needle)
 			if i < 0 {
@@ -251,6 +250,16 @@ func (r Redactor) declaredSpans(s string) ([]span, string) {
 	}
 
 	return spans, string(blanked)
+}
+
+// needles converts once what every redaction searches for, which would otherwise allocate per call.
+func needles(values []string) [][]byte {
+	out := make([][]byte, len(values))
+	for i, v := range values {
+		out[i] = []byte(v)
+	}
+
+	return out
 }
 
 func userinfoSpans(text string) []span {
