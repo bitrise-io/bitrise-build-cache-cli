@@ -1153,6 +1153,29 @@ func TestJoinManifest_ASwiftSubEventOfAScopeNoDriverHasJoinsItsProjectsDriver(t 
 	assert.Equal(t, b, report.Tasks[0].ManifestKey)
 }
 
+// The key scope is the build's own record of which driver ran a row, so it outranks the project its signature names.
+func TestJoinManifest_ASwiftSubEventsKeyScopeOutranksItsProject(t *testing.T) {
+	const (
+		core          = "SwiftDriver Compilation Core normal arm64 com.apple.xcode.tools.swift.compiler"
+		compile       = "SwiftCompile normal arm64 Compiling Core.swift /src/Core.swift"
+		intermediates = "/dd/Build/Intermediates.noindex/"
+	)
+	coreKey := func(priority int, sdk, description string) string {
+		return fmt.Sprintf("P%d:target-Core-%s-SDKROOT:%s:Debug:%s", priority, nukeGUID, sdk, description)
+	}
+	a, b := coreKey(2, simulatorSDK, core), coreKey(2, macosSDK, core)
+	manifest := buildplan.Manifest{Commands: map[string]buildplan.Command{
+		a: {Tool: "swift-driver-compilation", Description: core, Outputs: []string{intermediates + "A.build/Debug/Core.build/Objects-normal/arm64/Core.o"}},
+		b: {Tool: "swift-driver-compilation", Description: core, Outputs: []string{intermediates + "B.build/Debug/Core.build/Objects-normal/arm64/Core.o"}},
+	}}
+	row := buildanalyzer.Task{Key: projectLogKey(`SwiftCompile normal arm64 Compiling\ Core.swift /src/Core.swift`, "Core", "A"), Ran: true}
+	report := buildanalyzer.Report{Tasks: []buildanalyzer.Task{buildanalyzer.WithLLBuildKey(row, coreKey(0, macosSDK, compile))}}
+
+	buildanalyzer.JoinManifest(&report, manifest)
+
+	assert.Equal(t, b, report.Tasks[0].ManifestKey)
+}
+
 func TestJoinManifest_ASwiftSubEventJoinsALoneDriverOfAnotherScope(t *testing.T) {
 	const compile = "SwiftCompile normal arm64 Compiling Shared.swift /src/Shared.swift"
 	macos := sharedKey(2, macosSDK, "SwiftDriver Compilation Shared normal arm64 com.apple.xcode.tools.swift.compiler")
