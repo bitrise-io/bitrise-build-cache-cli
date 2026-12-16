@@ -69,8 +69,8 @@ const (
 // Run reads the log at logPath, joins the plan it names and the build.db its build left, lists the
 // plan's input files and normalizes the report's paths. A stage that fails or runs out of its share
 // of ctx's deadline makes the report partial and skips the stages that need it: Partial names the
-// first, Unjoined what was left out, and a warning says why. Run fails only when ctx has ended before
-// NormalizePaths, which, last, may finish past ctx's deadline.
+// first, Unjoined what was left out, and a warning says why; a log read flat only adds a warning. Run
+// fails only when ctx has ended before NormalizePaths, which, last, may finish past ctx's deadline.
 // The warnings are for the host's log, not for upload: their host paths are not normalized.
 func Run(ctx context.Context, logPath string, opts RunOptions) (Report, []error, error) {
 	if err := ctx.Err(); err != nil {
@@ -179,7 +179,7 @@ func (r *runner) readLog(ctx context.Context, logPath string) bool {
 	ctx, cancel := r.stage(ctx, logShare)
 	defer cancel()
 
-	report, err := readReport(ctx, logPath)
+	report, warnings, err := readReport(ctx, logPath)
 	if err != nil {
 		r.report.Tasks = []Task{}
 		r.degrade(stageReason(err, PartialLogUnreadable, PartialLogTimeout), err)
@@ -188,6 +188,7 @@ func (r *runner) readLog(ctx context.Context, logPath string) bool {
 	}
 
 	r.report = report
+	r.warnings = append(r.warnings, warnings...)
 
 	return true
 }

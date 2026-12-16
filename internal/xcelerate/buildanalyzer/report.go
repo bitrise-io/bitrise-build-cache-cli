@@ -12,13 +12,21 @@ import (
 // ReadReport decompresses a .xcactivitylog and returns a Report with one
 // Task per IDEActivityLogCommandInvocationSection found in the log.
 func ReadReport(path string) (Report, error) {
-	return readReport(context.Background(), path)
+	report, _, err := readReport(context.Background(), path)
+
+	return report, err
 }
 
-func readReport(ctx context.Context, path string) (Report, error) {
+// readReport warns when the log was read flat, without its nesting.
+func readReport(ctx context.Context, path string) (Report, []error, error) {
 	activity, err := activitylog.Read(ctx, path)
 	if err != nil {
-		return Report{}, fmt.Errorf("read report: %w", err)
+		return Report{}, nil, fmt.Errorf("read report: %w", err)
+	}
+
+	var warnings []error
+	if activity.Fallback != nil {
+		warnings = append(warnings, fmt.Errorf("read the log flat, without its nesting: %w", activity.Fallback))
 	}
 
 	report := Report{Build: BuildMeta{
@@ -32,7 +40,7 @@ func readReport(ctx context.Context, path string) (Report, error) {
 		report.Tasks = append(report.Tasks, taskFromCommand(cmd))
 	}
 
-	return report, nil
+	return report, warnings, nil
 }
 
 // Private — signature grammar
