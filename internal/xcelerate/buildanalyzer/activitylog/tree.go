@@ -16,7 +16,7 @@ func decodeTree(body []byte) (Log, error) {
 	}
 
 	// The decoder keeps every section's int counts the first's.
-	w := &treeWalk{statusKnown: tree.Version == statusVersion && len(tree.Sections) > 0 && len(tree.Sections[0].Ints) == 4}
+	w := &treeWalk{statusKnown: verifiedStatus(tree.Version) && len(tree.Sections) > 0 && len(tree.Sections[0].Ints) == 4}
 	for i := range tree.Sections {
 		w.topLevel = &tree.Sections[i]
 		w.visit(w.topLevel, NoParent)
@@ -31,8 +31,10 @@ func decodeTree(body []byte) (Log, error) {
 	return log, nil
 }
 
-// statusVersion is the one SLF version whose status ints are checked against failed and stopped builds.
-const statusVersion = 13
+// verifiedStatus reports whether SLF version's status ints are checked against failed and stopped builds.
+func verifiedStatus(version int64) bool {
+	return version == 12 || version == 13
+}
 
 type treeWalk struct {
 	statusKnown bool
@@ -65,7 +67,7 @@ func (w *treeWalk) visit(s *slf.Section, parent int) {
 }
 
 func commandFromSection(s *slf.Section, parent int, statusKnown bool) Command {
-	// SLF 13 writes [failedOrStopped, wasCancelled, ?, replayed].
+	// SLF 12 and 13 write [failedOrStopped, wasCancelled, ?, replayed].
 	var failed, cancelled bool
 	if statusKnown && len(s.Ints) == 4 {
 		cancelled = s.Ints[1] != 0
