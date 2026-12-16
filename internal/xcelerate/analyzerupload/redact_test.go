@@ -206,9 +206,13 @@ func TestRedactor_MasksAMultiWordSecretsPiecesOnlyInTheCutFields(t *testing.T) {
 }
 
 func strs(needles [][]byte) []string {
-	var out []string
-	for _, n := range needles {
-		out = append(out, string(n))
+	if len(needles) == 0 {
+		return nil
+	}
+
+	out := make([]string, len(needles))
+	for i, n := range needles {
+		out[i] = string(n)
 	}
 
 	return out
