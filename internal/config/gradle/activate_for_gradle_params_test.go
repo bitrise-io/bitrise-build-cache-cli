@@ -659,3 +659,92 @@ func Test_TemplateInventory_AnalyticsFollowsTheServicesDomain(t *testing.T) {
 	assert.Contains(t, script, `grpcEndpoint.set("grpcs://gradle-analytics.services.bitrise.dev:444")`)
 	assert.NotContains(t, script, "services.bitrise.io")
 }
+
+func analyticsTestLogger() *mocks.Logger {
+	mockLogger := &mocks.Logger{}
+	mockLogger.On("Infof", mock.Anything).Return()
+	mockLogger.On("Infof", mock.Anything, mock.Anything).Return()
+	mockLogger.On("Infof", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return()
+	mockLogger.On("Debugf", mock.Anything).Return()
+	mockLogger.On("Debugf", mock.Anything, mock.Anything).Return()
+	mockLogger.On("Warnf", mock.Anything).Return()
+	mockLogger.On("Warnf", mock.Anything, mock.Anything).Return()
+
+	return mockLogger
+}
+
+func Test_TemplateInventory_AnalyticsEndpointsFromParams(t *testing.T) {
+	tempHome := t.TempDir()
+	t.Setenv("HOME", tempHome)
+	t.Chdir(tempHome)
+
+	params := ActivateGradleParams{
+		Analytics: AnalyticsParams{
+			Enabled:      true,
+			Endpoint:     "gradle-sink:5050",
+			HTTPEndpoint: "http://gradle-sink:5051",
+			GRPCEndpoint: "grpc://gradle-sink:5052",
+		},
+	}
+	envs := map[string]string{
+		"BITRISE_BUILD_CACHE_AUTH_TOKEN":   "AuthTokenValue",
+		"BITRISE_BUILD_CACHE_WORKSPACE_ID": "WorkspaceIDValue",
+		consts.EnvServicesDomain:           "bitrise.dev",
+	}
+
+	inv, err := params.TemplateInventory(context.Background(), analyticsTestLogger(), envs, false, nil, utils.DefaultOsProxy{})
+	require.NoError(t, err)
+	assert.Equal(t, AnalyticsTemplateInventory{
+		Usage:        UsageLevelEnabled,
+		Version:      consts.GradleAnalyticsPluginDepVersion,
+		Endpoint:     "gradle-sink",
+		Port:         5050,
+		HTTPEndpoint: "http://gradle-sink:5051",
+		GRPCEndpoint: "grpc://gradle-sink:5052",
+	}, inv.Analytics)
+
+	script, err := inv.GenerateInitGradle(GradleTemplateProxy())
+	require.NoError(t, err)
+	assert.Contains(t, script, `endpoint.set("gradle-sink:5050")`)
+	assert.Contains(t, script, `httpEndpoint.set("http://gradle-sink:5051")`)
+	assert.Contains(t, script, `grpcEndpoint.set("grpc://gradle-sink:5052")`)
+	assert.NotContains(t, script, "gradle-analytics.services")
+}
+
+func Test_TemplateInventory_AnalyticsEndpointKeepsTheOtherDefaults(t *testing.T) {
+	tempHome := t.TempDir()
+	t.Setenv("HOME", tempHome)
+	t.Chdir(tempHome)
+
+	params := ActivateGradleParams{Analytics: AnalyticsParams{Enabled: true, Endpoint: "gradle-sink:5050"}}
+	envs := map[string]string{
+		"BITRISE_BUILD_CACHE_AUTH_TOKEN":   "AuthTokenValue",
+		"BITRISE_BUILD_CACHE_WORKSPACE_ID": "WorkspaceIDValue",
+	}
+
+	inv, err := params.TemplateInventory(context.Background(), analyticsTestLogger(), envs, false, nil, utils.DefaultOsProxy{})
+	require.NoError(t, err)
+	assert.Equal(t, "gradle-sink", inv.Analytics.Endpoint)
+	assert.Equal(t, 5050, inv.Analytics.Port)
+	assert.Equal(t, consts.GradleAnalyticsHTTPEndpoint, inv.Analytics.HTTPEndpoint)
+	assert.Equal(t, consts.GradleAnalyticsGRPCEndpoint, inv.Analytics.GRPCEndpoint)
+}
+
+func Test_TemplateInventory_RejectsAnAnalyticsEndpointWithoutAPort(t *testing.T) {
+	for _, endpoint := range []string{"gradle-sink", "gradle-sink:http", "gradle-sink:0", ":5050"} {
+		t.Run(endpoint, func(t *testing.T) {
+			tempHome := t.TempDir()
+			t.Setenv("HOME", tempHome)
+			t.Chdir(tempHome)
+
+			params := ActivateGradleParams{Analytics: AnalyticsParams{Enabled: true, Endpoint: endpoint}}
+			envs := map[string]string{
+				"BITRISE_BUILD_CACHE_AUTH_TOKEN":   "AuthTokenValue",
+				"BITRISE_BUILD_CACHE_WORKSPACE_ID": "WorkspaceIDValue",
+			}
+
+			_, err := params.TemplateInventory(context.Background(), analyticsTestLogger(), envs, false, nil, utils.DefaultOsProxy{})
+			require.ErrorContains(t, err, "analytics endpoint")
+		})
+	}
+}

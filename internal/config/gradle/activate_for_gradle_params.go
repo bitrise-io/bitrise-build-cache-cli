@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"os/exec"
+	"strconv"
 	"strings"
 
 	"github.com/bitrise-io/go-utils/v2/log"
@@ -25,6 +27,7 @@ const (
 	ErrFmtReadAuthConfig           = "resolve auth config: %w"
 	errFmtCacheConfigCreation      = "couldn't create cache configuration: %w"
 	errFmtTestDistroConfigCreation = "couldn't create test distribution configuration: %w"
+	errFmtAnalyticsConfigCreation  = "couldn't create analytics configuration: %w"
 	errFmtInvalidValidationLevel   = "invalid validation level: '%s'"
 )
 
@@ -39,6 +42,10 @@ type CacheParams struct {
 type AnalyticsParams struct {
 	Enabled        bool
 	JustDependency bool
+	// Endpoint (host:port), HTTPEndpoint and GRPCEndpoint replace the Bitrise analytics services when set.
+	Endpoint     string
+	HTTPEndpoint string
+	GRPCEndpoint string
 }
 
 type TestDistroParams struct {
@@ -156,7 +163,10 @@ func (params ActivateGradleParams) TemplateInventory(
 		return TemplateInventory{}, fmt.Errorf(errFmtCacheConfigCreation, err)
 	}
 
-	analyticsInventory := params.analyticsTemplateInventory(logger, optedOut, envs)
+	analyticsInventory, err := params.analyticsTemplateInventory(logger, optedOut, envs)
+	if err != nil {
+		return TemplateInventory{}, fmt.Errorf(errFmtAnalyticsConfigCreation, err)
+	}
 
 	testDistroInventory, err := params.testDistroTemplateInventory(logger, isDebug)
 	if err != nil {
@@ -244,13 +254,13 @@ func (params ActivateGradleParams) analyticsTemplateInventory(
 	logger log.Logger,
 	optedOut bool,
 	envs map[string]string,
-) AnalyticsTemplateInventory {
+) (AnalyticsTemplateInventory, error) {
 	if optedOut {
 		logger.Infof("(i) Analytics plugin usage: %+v (project opted out)", UsageLevelNone)
 
 		return AnalyticsTemplateInventory{
 			Usage: UsageLevelNone,
-		}
+		}, nil
 	}
 
 	if !params.Analytics.JustDependency && !params.Analytics.Enabled {
@@ -258,7 +268,7 @@ func (params ActivateGradleParams) analyticsTemplateInventory(
 
 		return AnalyticsTemplateInventory{
 			Usage: UsageLevelNone,
-		}
+		}, nil
 	}
 
 	if params.Analytics.JustDependency && !params.Analytics.Enabled {
@@ -267,12 +277,12 @@ func (params ActivateGradleParams) analyticsTemplateInventory(
 		return AnalyticsTemplateInventory{
 			Usage:   UsageLevelDependency,
 			Version: consts.GradleAnalyticsPluginDepVersion,
-		}
+		}, nil
 	}
 
 	logger.Infof("(i) Analytics plugin usage: %+v", UsageLevelEnabled)
 
-	return AnalyticsTemplateInventory{
+	inventory := AnalyticsTemplateInventory{
 		Usage:        UsageLevelEnabled,
 		Version:      consts.GradleAnalyticsPluginDepVersion,
 		Endpoint:     common.ServicesURL(consts.GradleAnalyticsEndpoint, envs),
@@ -280,6 +290,44 @@ func (params ActivateGradleParams) analyticsTemplateInventory(
 		HTTPEndpoint: common.ServicesURL(consts.GradleAnalyticsHTTPEndpoint, envs),
 		GRPCEndpoint: common.ServicesURL(consts.GradleAnalyticsGRPCEndpoint, envs),
 	}
+
+	if params.Analytics.Endpoint != "" {
+		host, port, err := parseHostPort(params.Analytics.Endpoint)
+		if err != nil {
+			return AnalyticsTemplateInventory{}, fmt.Errorf("analytics endpoint: %w", err)
+		}
+
+		inventory.Endpoint, inventory.Port = host, port
+	}
+
+	if params.Analytics.HTTPEndpoint != "" {
+		inventory.HTTPEndpoint = params.Analytics.HTTPEndpoint
+	}
+
+	if params.Analytics.GRPCEndpoint != "" {
+		inventory.GRPCEndpoint = params.Analytics.GRPCEndpoint
+	}
+
+	if params.Analytics.Endpoint != "" || params.Analytics.HTTPEndpoint != "" || params.Analytics.GRPCEndpoint != "" {
+		logger.Infof("(i) Analytics endpoints: %s:%d, %s, %s", inventory.Endpoint, inventory.Port, inventory.HTTPEndpoint, inventory.GRPCEndpoint)
+	}
+
+	return inventory, nil
+}
+
+// parseHostPort takes the analytics plugin's endpoint as host:port; the plugin uses TLS only on port 443.
+func parseHostPort(endpoint string) (string, int, error) {
+	host, portText, err := net.SplitHostPort(endpoint)
+	if err != nil {
+		return "", 0, fmt.Errorf("%q isn't host:port: %w", endpoint, err)
+	}
+
+	port, err := strconv.Atoi(portText)
+	if err != nil || port < 1 || port > 65535 || host == "" {
+		return "", 0, fmt.Errorf("%q isn't host:port with a port from 1 to 65535", endpoint)
+	}
+
+	return host, port, nil
 }
 
 func (params ActivateGradleParams) testDistroTemplateInventory(
