@@ -636,7 +636,7 @@ The cuts happen before redaction and never inside a token: a text with
 no line start or whitespace in its window keeps none of it. A
 whitespace-free secret a cut runs through is left out whole rather than
 leaving a fragment the redactor would not recognize; of a multi-word
-declared value it keeps whole pieces, each masked on its own.
+declared value it keeps whole pieces, each of 8+ characters masked on its own.
 
 ### Dependency
 

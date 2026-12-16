@@ -428,7 +428,7 @@ func pemKey(eol string) string {
 	return strings.Join(append(lines, "-----END PRIVATE KEY-----"), eol)
 }
 
-// A cut through a declared value holding whitespace keeps whole pieces of it, each masked on its own.
+// A cut through a declared value holding whitespace keeps whole pieces of it, each of 8+ characters masked on its own.
 func TestRedactor_NoPieceOfAMultiWordSecretACutRunsThroughSurvives(t *testing.T) {
 	const (
 		passphrase = "vault-alpha-0001 vault-bravo-0002 vault-charlie-0003 vault-delta-0004"
