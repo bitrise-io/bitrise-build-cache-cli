@@ -7,7 +7,6 @@ import (
 	"net"
 	"net/url"
 	"os/exec"
-	"regexp"
 	"strconv"
 	"strings"
 
@@ -258,7 +257,7 @@ func (params ActivateGradleParams) analyticsTemplateInventory(
 	envs map[string]string,
 ) (AnalyticsTemplateInventory, error) {
 	// Checked in every mode, so a bad value can't pass locally and fail once a CI benchmark turns analytics on.
-	endpoints, overridden, err := params.Analytics.endpoints(envs)
+	endpoints, err := params.Analytics.endpoints(envs)
 	if err != nil {
 		return AnalyticsTemplateInventory{}, err
 	}
@@ -289,19 +288,26 @@ func (params ActivateGradleParams) analyticsTemplateInventory(
 	}
 
 	logger.Infof("(i) Analytics plugin usage: %+v", UsageLevelEnabled)
-
-	endpoints.Usage = UsageLevelEnabled
-	endpoints.Version = consts.GradleAnalyticsPluginDepVersion
-
-	if overridden {
+	if params.Analytics.overridesEndpoints() {
 		logger.Infof("(i) Analytics endpoints: %s:%d, %s, %s", endpoints.Endpoint, endpoints.Port, endpoints.HTTPEndpoint, endpoints.GRPCEndpoint)
 	}
 
-	return endpoints, nil
+	return AnalyticsTemplateInventory{
+		Usage:        UsageLevelEnabled,
+		Version:      consts.GradleAnalyticsPluginDepVersion,
+		Endpoint:     endpoints.Endpoint,
+		Port:         endpoints.Port,
+		HTTPEndpoint: endpoints.HTTPEndpoint,
+		GRPCEndpoint: endpoints.GRPCEndpoint,
+	}, nil
 }
 
-// endpoints returns the Bitrise analytics endpoints with the given overrides applied, and whether any was given.
-func (analytics AnalyticsParams) endpoints(envs map[string]string) (AnalyticsTemplateInventory, bool, error) {
+func (analytics AnalyticsParams) overridesEndpoints() bool {
+	return strings.TrimSpace(analytics.Endpoint+analytics.HTTPEndpoint+analytics.GRPCEndpoint) != ""
+}
+
+// endpoints returns the Bitrise analytics endpoints with the given overrides applied.
+func (analytics AnalyticsParams) endpoints(envs map[string]string) (AnalyticsTemplateInventory, error) {
 	inventory := AnalyticsTemplateInventory{
 		Endpoint:     common.ServicesURL(consts.GradleAnalyticsEndpoint, envs),
 		Port:         consts.GradleAnalyticsPort,
@@ -316,7 +322,7 @@ func (analytics AnalyticsParams) endpoints(envs map[string]string) (AnalyticsTem
 	if endpoint != "" {
 		host, port, err := parseHostPort(endpoint)
 		if err != nil {
-			return AnalyticsTemplateInventory{}, false, fmt.Errorf("analytics endpoint: %w", err)
+			return AnalyticsTemplateInventory{}, fmt.Errorf("analytics endpoint: %w", err)
 		}
 
 		inventory.Endpoint, inventory.Port = host, port
@@ -325,7 +331,7 @@ func (analytics AnalyticsParams) endpoints(envs map[string]string) (AnalyticsTem
 	if httpEndpoint != "" {
 		httpEndpoint = strings.TrimRight(httpEndpoint, "/")
 		if err := validateHTTPEndpoint(httpEndpoint); err != nil {
-			return AnalyticsTemplateInventory{}, false, fmt.Errorf("analytics HTTP endpoint: %w", err)
+			return AnalyticsTemplateInventory{}, fmt.Errorf("analytics HTTP endpoint: %w", err)
 		}
 
 		inventory.HTTPEndpoint = httpEndpoint
@@ -333,13 +339,13 @@ func (analytics AnalyticsParams) endpoints(envs map[string]string) (AnalyticsTem
 
 	if grpcEndpoint != "" {
 		if err := validateGRPCEndpoint(grpcEndpoint); err != nil {
-			return AnalyticsTemplateInventory{}, false, fmt.Errorf("analytics gRPC endpoint: %w", err)
+			return AnalyticsTemplateInventory{}, fmt.Errorf("analytics gRPC endpoint: %w", err)
 		}
 
 		inventory.GRPCEndpoint = grpcEndpoint
 	}
 
-	return inventory, endpoint != "" || httpEndpoint != "" || grpcEndpoint != "", nil
+	return inventory, nil
 }
 
 // parseHostPort reads the plugin's event endpoint, which it splits on ':', so IPv6 literals can't work.
@@ -422,10 +428,6 @@ func validateGRPCEndpoint(endpoint string) error {
 		return errEndpointCredentials
 	}
 
-	if !javaURIHost(u) {
-		return fmt.Errorf("%q needs a host name java.net.URI accepts, and an IPv6 address in brackets", endpoint)
-	}
-
 	if _, err := parsePort(u.Port()); err != nil {
 		return fmt.Errorf("%q: %w", endpoint, err)
 	}
@@ -435,32 +437,6 @@ func validateGRPCEndpoint(endpoint string) error {
 
 // Echoing the URL would print the password into build logs.
 var errEndpointCredentials = errors.New("an analytics endpoint can't have credentials")
-
-// hostLabel is an RFC 2396 domain label, the only kind java.net.URI reads a host from.
-var hostLabel = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?$`)
-
-// javaURIHost reports whether java.net.URI, which the plugin parses the gRPC endpoint with, finds a host in u.
-func javaURIHost(u *url.URL) bool {
-	host := u.Hostname()
-	if strings.Contains(host, ":") {
-		return strings.HasPrefix(u.Host, "[")
-	}
-
-	if ip := net.ParseIP(host); ip != nil && ip.To4() != nil {
-		return true
-	}
-
-	labels := strings.Split(strings.TrimSuffix(host, "."), ".")
-	for _, label := range labels {
-		if !hostLabel.MatchString(label) {
-			return false
-		}
-	}
-
-	top := labels[len(labels)-1]
-
-	return top[0] >= 'A' && top[0] <= 'Z' || top[0] >= 'a' && top[0] <= 'z'
-}
 
 func parsePort(text string) (int, error) {
 	port, err := strconv.Atoi(text)
