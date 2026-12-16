@@ -160,7 +160,14 @@ func TestRead_FailedAndCancelled(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			log := readTree(t, slftest.BuildLog(t, "Build App", treeBase, treeBase+1, []slftest.Section{{Title: "Task", Signature: "Task", Ints: tc.ints}}))
+			log := readTree(t, slftest.TreeLog(t, slftest.Section{
+				Class:    "IDEActivityLogSection",
+				Title:    "Build App",
+				Started:  treeBase,
+				Stopped:  treeBase + 1,
+				Ints:     make([]int64, len(tc.ints)),
+				Children: []slftest.Section{{Title: "Task", Signature: "Task", Ints: tc.ints}},
+			}))
 
 			require.Len(t, log.Commands, 1)
 			assert.Equal(t, tc.wantFailed, log.Commands[0].Failed)

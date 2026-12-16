@@ -102,7 +102,13 @@ type decoder struct {
 	tokPos   int
 
 	depth int
+
+	shape     intShape
+	haveShape bool
 }
+
+// intShape is how many status and trailing ints a section writes.
+type intShape struct{ status, trailing int }
 
 // fill buffers the next token past any class declarations; false at EOF.
 func (d *decoder) fill() (bool, error) {
@@ -397,6 +403,9 @@ func (d *decoder) sectionTail(s *Section) error {
 	if s.Trailing, err = d.trailing(s.Class); err != nil {
 		return err
 	}
+	if err := d.sameShape(s); err != nil {
+		return err
+	}
 	if s.Class == unitTestSectionClass {
 		s.UnitTest, err = d.unitTest()
 	}
@@ -449,6 +458,22 @@ func (d *decoder) trailing(class string) ([]int64, error) {
 		}
 		ints = append(ints, n)
 	}
+}
+
+// sameShape rejects a section whose int counts differ from the first section's: real logs never mix them.
+func (d *decoder) sameShape(s *Section) error {
+	got := intShape{status: len(s.Ints), trailing: len(s.Trailing)}
+	if !d.haveShape {
+		d.shape, d.haveShape = got, true
+
+		return nil
+	}
+	if got != d.shape {
+		return fmt.Errorf("%w at %d: %s: %d status and %d trailing ints, the log's first section %d and %d",
+			ErrLayout, d.offset(), s.Class, got.status, got.trailing, d.shape.status, d.shape.trailing)
+	}
+
+	return nil
 }
 
 func (d *decoder) unitTest() (*UnitTest, error) {

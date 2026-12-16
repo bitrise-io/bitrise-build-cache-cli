@@ -98,7 +98,7 @@ func TestDecode_RealShapedTree(t *testing.T) {
 		Messages:  []slftest.Message{{Class: "IDEActivityLogMessage", Title: "XCTAssertEqual failed", Severity: 2}},
 		UnitTest:  &slftest.UnitTest{TestsPassed: "0", Duration: "0.01s", Summary: "failed", SuiteName: "CalcTests", TestName: "testAddFails"},
 	}
-	link := slftest.Section{Title: "Link App", Signature: "Ld /App normal", Started: base + 6, Stopped: base + 7, Ints: []int64{0, 0, 0}, Trailing: []int64{}}
+	link := slftest.Section{Title: "Link App", Signature: "Ld /App normal", Started: base + 6, Stopped: base + 7}
 	root := slftest.Section{
 		Class:     "IDECommandLineBuildLog",
 		Title:     "Building project App",
@@ -193,8 +193,7 @@ func TestDecode_RealShapedTree(t *testing.T) {
 
 	l := r.Children[3]
 	assert.Equal(t, "Ld /App normal", l.Signature)
-	assert.Equal(t, []int64{0, 0, 0}, l.Ints)
-	assert.Empty(t, l.Trailing)
+	assert.Equal(t, []int64{0, 0, 0, 0}, l.Ints)
 	assert.Empty(t, l.Messages)
 
 	s := log.Sections[1]
@@ -232,9 +231,14 @@ func TestDecode_PostMessageAndTrailingInts(t *testing.T) {
 	for ints := 2; ints <= 5; ints++ {
 		for trailing := range 3 {
 			t.Run(fmt.Sprintf("%d ints, %d trailing", ints, trailing), func(t *testing.T) {
-				cmd := slftest.Section{Title: "Compile A", Signature: "SwiftCompile A", Ints: make([]int64, ints), Trailing: make([]int64, trailing)}
-				next := slftest.Section{Title: "Link", Signature: "Ld App"}
-				body := gunzip(t, slftest.TreeLog(t, slftest.Section{Class: "IDEActivityLogSection", Title: "Build", Children: []slftest.Section{cmd, next}}))
+				shaped := func(s slftest.Section) slftest.Section {
+					s.Ints, s.Trailing = make([]int64, ints), make([]int64, trailing)
+
+					return s
+				}
+				cmd := shaped(slftest.Section{Title: "Compile A", Signature: "SwiftCompile A"})
+				next := shaped(slftest.Section{Title: "Link", Signature: "Ld App"})
+				body := gunzip(t, slftest.TreeLog(t, shaped(slftest.Section{Class: "IDEActivityLogSection", Title: "Build", Children: []slftest.Section{cmd, next}})))
 
 				log, err := slf.Decode(body)
 				switch {
@@ -254,6 +258,26 @@ func TestDecode_PostMessageAndTrailingInts(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestDecode_MixedIntShapes(t *testing.T) {
+	tests := []struct {
+		name string
+		next slftest.Section
+		want string
+	}{
+		{name: "status ints", next: slftest.Section{Ints: []int64{0, 0, 0}}, want: "3 status and 1 trailing ints, the log's first section 4 and 1"},
+		{name: "trailing int", next: slftest.Section{Trailing: []int64{}}, want: "4 status and 0 trailing ints, the log's first section 4 and 1"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.next.Title, tc.next.Signature = "Link", "Ld App"
+			first := slftest.Section{Title: "Compile A", Signature: "SwiftCompile A"}
+
+			requireLayoutError(t, gunzip(t, slftest.TreeLog(t, slftest.Section{Class: "IDEActivityLogSection", Title: "Build", Children: []slftest.Section{first, tc.next}})), tc.want)
+		})
 	}
 }
 
