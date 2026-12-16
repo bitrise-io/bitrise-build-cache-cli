@@ -25,6 +25,10 @@ type Client struct {
 func NewClient(baseURL string, tokenSupplier func() string, logger log.Logger) (*Client, error) {
 	httpClient := retryhttp.NewClient(logger)
 	httpClient.RetryMax = maxHTTPClientRetries
+	// A followed 3xx re-sends the PUT elsewhere (as a body-less GET for 301-303) and its 2xx would pass as stored.
+	httpClient.HTTPClient.CheckRedirect = func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}
 
 	if tokenSupplier == nil {
 		tokenSupplier = func() string { return "" }
@@ -41,10 +45,15 @@ func NewClient(baseURL string, tokenSupplier func() string, logger log.Logger) (
 func (c *Client) BaseURL() string { return c.baseURL }
 
 func unwrapError(resp *http.Response) error {
-	errorResp, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return fmt.Errorf("HTTP %d: failed to read response body: %w", resp.StatusCode, err)
+	status := fmt.Sprintf("HTTP %d", resp.StatusCode)
+	if location := resp.Header.Get("Location"); location != "" {
+		status += " (Location: " + location + ")"
 	}
 
-	return fmt.Errorf("HTTP %d: %s", resp.StatusCode, errorResp)
+	errorResp, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return fmt.Errorf("%s: failed to read response body: %w", status, err)
+	}
+
+	return fmt.Errorf("%s: %s", status, errorResp)
 }
