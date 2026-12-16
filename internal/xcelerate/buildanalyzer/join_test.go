@@ -1073,14 +1073,14 @@ func TestJoinManifest_ARepeatOfAKeyedRowJoinsNoOtherCommand(t *testing.T) {
 	assert.False(t, report.Tasks[2].Ran)
 }
 
-// sharedDrivers are the Shared target's plain and Requirements drivers for both SDKs, all under one project.
-func sharedDrivers(variantArch string) map[string]buildplan.Command {
+// sharedDrivers are the Shared target's plain and Requirements arm64 drivers for both SDKs, all under one project.
+func sharedDrivers() map[string]buildplan.Command {
 	commands := map[string]buildplan.Command{}
 	for sdk, dir := range map[string]string{simulatorSDK: "Debug-iphonesimulator", macosSDK: "Debug"} {
-		outputs := []string{"/dd/Build/Intermediates.noindex/TwoSDK.build/" + dir + "/Shared-t.build/Objects-" + strings.ReplaceAll(variantArch, " ", "/") + "/Shared.o"}
+		outputs := []string{"/dd/Build/Intermediates.noindex/TwoSDK.build/" + dir + "/Shared-t.build/Objects-normal/arm64/Shared.o"}
 		for _, driver := range []struct{ tool, description string }{
-			{"swift-driver-compilation", "SwiftDriver Compilation Shared " + variantArch + " com.apple.xcode.tools.swift.compiler"},
-			{"swift-driver-compilation-requirement", "SwiftDriver Compilation Requirements Shared " + variantArch + " com.apple.xcode.tools.swift.compiler"},
+			{"swift-driver-compilation", "SwiftDriver Compilation Shared normal arm64 com.apple.xcode.tools.swift.compiler"},
+			{"swift-driver-compilation-requirement", "SwiftDriver Compilation Requirements Shared normal arm64 com.apple.xcode.tools.swift.compiler"},
 		} {
 			commands[sharedKey(2, sdk, driver.description)] = buildplan.Command{Tool: driver.tool, Description: driver.description, Outputs: outputs}
 		}
@@ -1120,7 +1120,7 @@ func TestJoinManifest_ASwiftSubEventJoinsTheDriverOfItsKeyScope(t *testing.T) {
 		}
 	}
 
-	buildanalyzer.JoinManifest(&report, buildplan.Manifest{Commands: sharedDrivers("normal arm64")})
+	buildanalyzer.JoinManifest(&report, buildplan.Manifest{Commands: sharedDrivers()})
 
 	for i, key := range want {
 		assert.True(t, report.Tasks[i].Planned, report.Tasks[i].Key)
@@ -1179,7 +1179,7 @@ func TestJoinManifest_ASwiftSubEventsKeyScopeOutranksItsProject(t *testing.T) {
 func TestJoinManifest_ASwiftSubEventJoinsALoneDriverOfAnotherScope(t *testing.T) {
 	const compile = "SwiftCompile normal arm64 Compiling Shared.swift /src/Shared.swift"
 	macos := sharedKey(2, macosSDK, "SwiftDriver Compilation Shared normal arm64 com.apple.xcode.tools.swift.compiler")
-	commands := sharedDrivers("normal arm64")
+	commands := sharedDrivers()
 	report := buildanalyzer.Report{Tasks: []buildanalyzer.Task{buildanalyzer.WithLLBuildKey(
 		buildanalyzer.Task{Key: projectLogKey(`SwiftCompile normal arm64 Compiling\ Shared.swift /src/Shared.swift`, "Shared", "TwoSDK"), Ran: true},
 		sharedKey(0, simulatorSDK, compile),

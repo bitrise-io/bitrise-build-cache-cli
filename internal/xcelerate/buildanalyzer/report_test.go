@@ -131,7 +131,7 @@ func TestReadReport_ASectionWithoutAKeyJoinsItsParentsScopesDriver(t *testing.T)
 
 	report, err := buildanalyzer.ReadReport(path)
 	require.NoError(t, err)
-	buildanalyzer.JoinManifest(&report, buildplan.Manifest{Commands: sharedDrivers("normal arm64")})
+	buildanalyzer.JoinManifest(&report, buildplan.Manifest{Commands: sharedDrivers()})
 
 	require.Len(t, report.Tasks, 8, "every driver joins a row")
 	plain := "SwiftDriver Compilation Shared normal arm64 com.apple.xcode.tools.swift.compiler"
@@ -172,7 +172,7 @@ func TestReadReport_ASectionWhoseKeyHasNoScopeJoinsItsParentsScopesDriver(t *tes
 
 	report, err := buildanalyzer.ReadReport(path)
 	require.NoError(t, err)
-	buildanalyzer.JoinManifest(&report, buildplan.Manifest{Commands: sharedDrivers("normal arm64")})
+	buildanalyzer.JoinManifest(&report, buildplan.Manifest{Commands: sharedDrivers()})
 
 	plain := "SwiftDriver Compilation Shared normal arm64 com.apple.xcode.tools.swift.compiler"
 	require.GreaterOrEqual(t, len(report.Tasks), 4)
