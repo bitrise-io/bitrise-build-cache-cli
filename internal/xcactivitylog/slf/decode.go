@@ -107,7 +107,6 @@ type decoder struct {
 	haveShape bool
 }
 
-// intShape is how many status and trailing ints a section writes.
 type intShape struct{ status, trailing int }
 
 // fill buffers the next token past any class declarations; false at EOF.

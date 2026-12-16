@@ -100,7 +100,7 @@ func Read(ctx context.Context, path string) (Log, error) {
 	return readBody(body)
 }
 
-// readBody reads body's section tree, else walks it flat as before the tree; a token error fails both.
+// readBody reads body's section tree, else walks it flat; a token error fails both.
 func readBody(body []byte) (Log, error) {
 	log, treeErr := decodeTree(body)
 	if treeErr == nil {

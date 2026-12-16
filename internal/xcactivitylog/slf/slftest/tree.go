@@ -15,7 +15,6 @@ func TreeLog(tb testing.TB, roots ...Section) []byte {
 	return VersionedTreeLog(tb, 13, roots...)
 }
 
-// VersionedTreeLog is TreeLog with version as the log's SLF version.
 func VersionedTreeLog(tb testing.TB, version int64, roots ...Section) []byte {
 	tb.Helper()
 

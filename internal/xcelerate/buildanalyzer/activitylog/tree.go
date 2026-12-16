@@ -19,8 +19,8 @@ func decodeTree(body []byte) (Log, error) {
 	// The decoder keeps every section's int counts the first's.
 	w := &treeWalk{statusKnown: tree.Version == statusVersion && len(tree.Sections) > 0 && len(tree.Sections[0].Ints) == 4}
 	for i := range tree.Sections {
-		w.root = &tree.Sections[i]
-		w.visit(w.root, NoParent)
+		w.topLevel = &tree.Sections[i]
+		w.visit(w.topLevel, NoParent)
 	}
 
 	log := Log{Commands: w.commands, StatusKnown: w.statusKnown}
@@ -37,8 +37,7 @@ const statusVersion = 13
 
 type treeWalk struct {
 	statusKnown bool
-	// root is the top-level section being visited.
-	root       *slf.Section
+	topLevel   *slf.Section
 	commands   []Command
 	builds     []Build
 	buildRoots []*slf.Section
@@ -58,7 +57,7 @@ func (w *treeWalk) visit(s *slf.Section, parent int) {
 			FinishedAt: absoluteTimeToTime(s.Stopped),
 			Duration:   durationBetween(s.Started, s.Stopped),
 		})
-		w.buildRoots = append(w.buildRoots, w.root)
+		w.buildRoots = append(w.buildRoots, w.topLevel)
 	}
 
 	for i := range s.Children {
