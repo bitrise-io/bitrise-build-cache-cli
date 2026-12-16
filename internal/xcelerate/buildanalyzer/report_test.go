@@ -3,6 +3,7 @@
 package buildanalyzer_test
 
 import (
+	"encoding/hex"
 	"io/fs"
 	"path/filepath"
 	"testing"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcactivitylog/slf/slftest"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/buildanalyzer"
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/buildanalyzer/buildplan"
 )
 
 func TestReadReport_Synthesized(t *testing.T) {
@@ -69,6 +71,31 @@ func TestReadReport_Synthesized(t *testing.T) {
 			},
 		},
 	}, report)
+}
+
+func TestReadReport_JoinsByTheSectionsLLBuildKey(t *testing.T) {
+	const (
+		base    = 812533954.0
+		intents = "ExtractAppIntentsMetadata"
+		row     = intents + " (in target 'Shared' from project 'TwoSDK')"
+	)
+	simulator, macos := twoSDKKeys(intents)
+	keyed := func(key string) string { return hex.EncodeToString(append([]byte{0x00}, key...)) }
+	path := slftest.WriteLog(t, "build.xcactivitylog", slftest.BuildLog(t, "Build TwoSDK", base, base+10, []slftest.Section{
+		{Title: intents, Signature: row, Started: base + 1, Stopped: base + 2, XCBuildSignature: keyed(macos)},
+		{Title: intents, Signature: row, Started: base + 3, Stopped: base + 4, XCBuildSignature: keyed(simulator)},
+	}))
+
+	report, err := buildanalyzer.ReadReport(path)
+	require.NoError(t, err)
+	buildanalyzer.JoinManifest(&report, buildplan.Manifest{Commands: map[string]buildplan.Command{
+		simulator: {Tool: "shell", Description: intents},
+		macos:     {Tool: "shell", Description: intents},
+	}})
+
+	require.Len(t, report.Tasks, 2)
+	assert.Equal(t, macos, report.Tasks[0].ManifestKey)
+	assert.Equal(t, simulator, report.Tasks[1].ManifestKey)
 }
 
 func TestReadReport_NoCommands(t *testing.T) {

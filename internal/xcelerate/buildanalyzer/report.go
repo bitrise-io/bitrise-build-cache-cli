@@ -46,12 +46,13 @@ func readReport(ctx context.Context, path string) (Report, []error, error) {
 
 func taskFromCommand(cmd activitylog.Command) Task {
 	return Task{
-		Key:       cmd.Signature,
-		Target:    extractTarget(cmd.Signature),
-		Tool:      extractTool(cmd.Signature),
-		StartedAt: cmd.StartedAt,
-		Duration:  cmd.Duration,
-		Ran:       true,
+		Key:        cmd.Signature,
+		Target:     extractTarget(cmd.Signature),
+		Tool:       extractTool(cmd.Signature),
+		StartedAt:  cmd.StartedAt,
+		Duration:   cmd.Duration,
+		Ran:        true,
+		llbuildKey: cmd.LLBuildKey,
 	}
 }
 

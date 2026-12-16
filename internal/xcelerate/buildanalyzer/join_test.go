@@ -981,6 +981,91 @@ func TestJoinManifest_SameTargetTwiceTakesTheNextUnmatchedCommand(t *testing.T) 
 	}
 }
 
+// twoSDKKeys are one package target's manifest keys for a command it runs for the simulator and macOS.
+func twoSDKKeys(description string) (string, string) {
+	const scope = "target-Shared-PACKAGE-TARGET:Shared-SDKROOT:"
+
+	return "P0:" + scope + "iphonesimulator27.0:SDK_VARIANT:iphonesimulator:Debug:" + description,
+		"P2:" + scope + "macosx:SDK_VARIANT:macos:Debug:" + description
+}
+
+// Description and target pair same-signature rows with commands in key order; the llbuild key names each row's own.
+func TestJoinManifest_ARowJoinsTheCommandItsLLBuildKeyNames(t *testing.T) {
+	const intents = "ExtractAppIntentsMetadata"
+	simulator, macos := twoSDKKeys(intents)
+	row := buildanalyzer.Task{Key: projectLogKey(intents, "Shared", "TwoSDK"), Ran: true}
+	report := buildanalyzer.Report{Tasks: []buildanalyzer.Task{
+		buildanalyzer.WithLLBuildKey(row, macos),
+		buildanalyzer.WithLLBuildKey(row, simulator),
+	}}
+	manifest := buildplan.Manifest{Commands: map[string]buildplan.Command{
+		simulator: {Tool: "shell", Description: intents, Args: []string{"simulator"}, Outputs: []string{"/dd/Debug-iphonesimulator/Shared.appintents"}},
+		macos:     {Tool: "shell", Description: intents, Args: []string{"macos"}, Outputs: []string{"/dd/Debug/Shared.appintents"}},
+	}}
+
+	buildanalyzer.JoinManifest(&report, manifest)
+
+	require.Len(t, report.Tasks, 2, "both commands ran")
+	for i, want := range []struct {
+		key      string
+		priority int
+		args     string
+	}{{macos, 2, "macos"}, {simulator, 0, "simulator"}} {
+		assert.Equal(t, want.key, report.Tasks[i].ManifestKey)
+		assert.Equal(t, want.priority, report.Tasks[i].Priority)
+		assert.Equal(t, []string{want.args}, report.Tasks[i].Args)
+		assert.Equal(t, manifest.Commands[want.key].Outputs, report.Tasks[i].Outputs)
+	}
+}
+
+func TestJoinManifest_ARowWhoseKeyNamesNoCommandJoinsByDescription(t *testing.T) {
+	const ld = "Ld /dd/Nuke normal"
+	key := targetKey(2, "Nuke", ld)
+	report := buildanalyzer.Report{Tasks: []buildanalyzer.Task{
+		buildanalyzer.WithLLBuildKey(buildanalyzer.Task{Key: logKey(ld, "Nuke"), Ran: true}, targetKey(2, "Nuke", "Ld /elsewhere")),
+	}}
+
+	buildanalyzer.JoinManifest(&report, buildplan.Manifest{Commands: map[string]buildplan.Command{key: {Tool: "linker", Description: ld}}})
+
+	require.Len(t, report.Tasks, 1)
+	assert.Equal(t, key, report.Tasks[0].ManifestKey)
+}
+
+// Keyed rows join first, so an earlier row matched by description can't take a keyed row's command.
+func TestJoinManifest_ADescriptionMatchLeavesAKeyedRowsCommand(t *testing.T) {
+	const driver = "SwiftDriver Compilation Shared normal arm64 com.apple.xcode.tools.swift.compiler"
+	simulator, macos := twoSDKKeys(driver)
+	row := buildanalyzer.Task{Key: projectLogKey(`SwiftDriver\ Compilation Shared normal arm64 com.apple.xcode.tools.swift.compiler`, "Shared", "TwoSDK"), Ran: true}
+	report := buildanalyzer.Report{Tasks: []buildanalyzer.Task{row, buildanalyzer.WithLLBuildKey(row, simulator)}}
+
+	buildanalyzer.JoinManifest(&report, buildplan.Manifest{Commands: map[string]buildplan.Command{
+		simulator: {Tool: "swift-driver-compilation", Description: driver},
+		macos:     {Tool: "swift-driver-compilation", Description: driver},
+	}})
+
+	require.Len(t, report.Tasks, 2)
+	assert.Equal(t, macos, report.Tasks[0].ManifestKey)
+	assert.Equal(t, simulator, report.Tasks[1].ManifestKey)
+}
+
+func TestJoinManifest_ARepeatOfAKeyedRowJoinsNoOtherCommand(t *testing.T) {
+	const intents = "ExtractAppIntentsMetadata"
+	simulator, macos := twoSDKKeys(intents)
+	row := buildanalyzer.WithLLBuildKey(buildanalyzer.Task{Key: projectLogKey(intents, "Shared", "TwoSDK"), Ran: true}, simulator)
+	report := buildanalyzer.Report{Tasks: []buildanalyzer.Task{row, row}}
+
+	buildanalyzer.JoinManifest(&report, buildplan.Manifest{Commands: map[string]buildplan.Command{
+		simulator: {Tool: "shell", Description: intents},
+		macos:     {Tool: "shell", Description: intents},
+	}})
+
+	require.Len(t, report.Tasks, 3, "the macOS command is appended as planned-only")
+	assert.Equal(t, simulator, report.Tasks[0].ManifestKey)
+	assert.False(t, report.Tasks[1].Planned)
+	assert.Equal(t, macos, report.Tasks[2].ManifestKey)
+	assert.False(t, report.Tasks[2].Ran)
+}
+
 func TestJoinManifest_ARowWhoseCommandsAreAllTakenStaysUnmatched(t *testing.T) {
 	const desc = "ExtractAppIntentsMetadata"
 	row := buildanalyzer.Task{Key: logKey(desc, "Nuke"), Ran: true}

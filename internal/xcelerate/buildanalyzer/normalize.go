@@ -56,6 +56,7 @@ func normalizeTask(task *Task, mapper prefixmap.Mapper, rename func(string) stri
 	task.Inputs = mapAll(task.Inputs, node)
 	task.Outputs = mapAll(task.Outputs, node)
 	task.Args = mapAll(task.Args, mapper.NormalizeText)
+	task.llbuildKey = ""
 
 	all := task.allCauseKeys
 	if len(all) < len(task.ChangeCauseKeys) {

@@ -29,8 +29,8 @@ type Task struct {
 	Duration  time.Duration `json:"duration,omitzero"`
 
 	// Planned is true when JoinManifest matched this Task to a Command: by
-	// description and target, or, for a swift-driver sub-event row, to its
-	// target's driver.
+	// llbuild key, else by description and target, or, for a swift-driver
+	// sub-event row, to its target's driver.
 	Planned bool `json:"planned,omitempty"`
 	// Ran is true when the Task appears in the activity log.
 	Ran bool `json:"ran,omitempty"`
@@ -89,6 +89,9 @@ type Task struct {
 	ValueChanged bool `json:"valueChanged,omitempty"`
 	// ValueHash is the first 8 bytes of the rule value's SHA-256, hex, for comparing two builds' reports.
 	ValueHash string `json:"valueHash,omitempty"`
+
+	// llbuildKey is the llbuild key the Task's log section names; "" when it names none.
+	llbuildKey string
 }
 
 // BuildMeta is the log's longest build section.

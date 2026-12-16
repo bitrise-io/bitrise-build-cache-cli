@@ -10,7 +10,8 @@ import (
 )
 
 // JoinManifest extends report in place: it matches each ran Task to the
-// Command of its normalized description and target, sets Planned=true and
+// Command its llbuild key names, else to the one of its normalized
+// description and target, sets Planned=true and
 // fills Inputs/Outputs/Args; appends a synthetic Task (Ran=false,
 // Planned=true) for every Command that had no activity-log section; and
 // derives Dependency edges from the Commands' input/output file paths.
@@ -22,6 +23,7 @@ import (
 func JoinManifest(report *Report, manifest buildplan.Manifest) {
 	entries := describedCommands(manifest)
 
+	byKey := make(map[string]commandEntry, len(entries))
 	byDescription := make(map[string][]commandEntry, len(entries))
 	// Swift sub-event rows have no command of their own and attach to their target's driver.
 	swiftDrivers := make(swiftDriverIndex)
@@ -33,36 +35,15 @@ func JoinManifest(report *Report, manifest buildplan.Manifest) {
 			swiftDrivers.add(driver, *entry)
 		}
 
+		byKey[entry.manifestKey] = *entry
 		desc := normalizeMatchKey(entry.cmd.Description)
 		byDescription[desc] = append(byDescription[desc], *entry)
 	}
 
-	// rows maps a manifest key to the index of the row that represents its Command.
-	rows := make(map[string]int, len(entries))
-	matched := make([]bool, len(report.Tasks))
-
-	// Untargeted rows match last, so they can't take a command from its own target's row.
-	for _, match := range []targetMatch{sameTarget, oneUntargeted} {
-		for i := range report.Tasks {
-			if matched[i] {
-				continue
-			}
-
-			task := &report.Tasks[i]
-
-			hit, ok := pickCommand(byDescription[normalizeMatchKey(stripInTargetSuffix(task.Key))], extractTarget(task.Key), extractProject(task.Key), match, rows)
-			if !ok {
-				continue
-			}
-
-			matched[i] = true
-			rows[hit.manifestKey] = i
-			task.Planned = true
-			task.ManifestKey = hit.manifestKey
-			task.Priority = hit.priority
-			task.Inputs, task.Outputs, task.Args = hit.cmd.Inputs, hit.cmd.Outputs, hit.cmd.Args
-		}
-	}
+	j := rowJoin{tasks: report.Tasks, rows: make(map[string]int, len(entries)), matched: make([]bool, len(report.Tasks))}
+	j.byLLBuildKey(byKey)
+	j.byDescription(byDescription)
+	rows, matched := j.rows, j.matched
 
 	// A driver's file lists go on one task only: its own row, else its first sub-event.
 	for i := range report.Tasks {
@@ -129,6 +110,53 @@ func JoinManifest(report *Report, manifest buildplan.Manifest) {
 }
 
 // Private — manifest join
+
+// rowJoin records which row represents each Command.
+type rowJoin struct {
+	tasks []Task
+	// rows maps a manifest key to the index of the row that represents its Command.
+	rows    map[string]int
+	matched []bool
+}
+
+func (j *rowJoin) join(i int, hit commandEntry) {
+	j.matched[i] = true
+	j.rows[hit.manifestKey] = i
+	task := &j.tasks[i]
+	task.Planned = true
+	task.ManifestKey = hit.manifestKey
+	task.Priority = hit.priority
+	task.Inputs, task.Outputs, task.Args = hit.cmd.Inputs, hit.cmd.Outputs, hit.cmd.Args
+}
+
+// byLLBuildKey joins each row to the Command its llbuild key names; a second row naming one is a repeat of it, not another Command's row.
+func (j *rowJoin) byLLBuildKey(byKey map[string]commandEntry) {
+	for i := range j.tasks {
+		hit, ok := byKey[j.tasks[i].llbuildKey]
+		if _, done := j.rows[hit.manifestKey]; ok {
+			j.matched[i] = true
+			if !done {
+				j.join(i, hit)
+			}
+		}
+	}
+}
+
+// byDescription joins the rows left to a Command of their description, of their own target first: untargeted rows match last, so they can't take a command from its own target's row.
+func (j *rowJoin) byDescription(byDescription map[string][]commandEntry) {
+	for _, match := range []targetMatch{sameTarget, oneUntargeted} {
+		for i := range j.tasks {
+			if j.matched[i] {
+				continue
+			}
+
+			key := j.tasks[i].Key
+			if hit, ok := pickCommand(byDescription[normalizeMatchKey(stripInTargetSuffix(key))], extractTarget(key), extractProject(key), match, j.rows); ok {
+				j.join(i, hit)
+			}
+		}
+	}
+}
 
 // describedCommands lists the Commands that carry a description, sorted by
 // key since map order would shuffle the planned-only Tasks between runs.
