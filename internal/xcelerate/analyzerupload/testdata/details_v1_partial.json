@@ -1,0 +1,84 @@
+{
+  "schemaVersion": 1,
+  "report": {
+    "partial": "newer-build-data",
+    "unjoined": [
+      "build.db",
+      "inputFiles"
+    ],
+    "build": {
+      "title": "Building project Nuke with scheme Nuke",
+      "scheme": "Nuke",
+      "command": "build [Nuke / Debug]",
+      "startedAt": "2026-12-09T12:59:23.548329949Z",
+      "finishedAt": "2026-12-09T12:59:33.985543966Z",
+      "duration": 10437214016,
+      "buildDescriptionHash": "4b5cdd7d0e30deeb4e0da43f7f45474d",
+      "planHash": "4b5cdd7d0e30deeb4e0da43f7f45474d",
+      "derivedDataPath": "/^home/dd/nuke"
+    },
+    "tasks": [
+      {
+        "key": "Compute target dependency graph for package preparation",
+        "tool": "Compute",
+        "startedAt": "2026-12-09T12:59:23.781389951Z",
+        "duration": 79343080,
+        "ran": true
+      },
+      {
+        "key": "CreateUniversalBinary /^home/dd/nuke/Build/Products/Debug/Nuke.framework/Versions/A/Nuke normal arm64\\ x86_64 (in target 'Nuke' from project 'Nuke')",
+        "target": "Nuke",
+        "tool": "CreateUniversalBinary",
+        "startedAt": "2026-12-09T12:59:33.792690038Z",
+        "duration": 9176015,
+        "planned": true,
+        "ran": true,
+        "inputs": [
+          "/^home/dd/nuke/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/Objects-normal/arm64/Binary/Nuke",
+          "/^home/dd/nuke/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/Objects-normal/x86_64/Binary/Nuke",
+          "<target-Nuke-3bebe025f6553e4f4763e06c2b1fbff0a44a791fbff50acbc3175a13e3689a81-SDKROOT:macosx27.0:SDK_VARIANT:macos-fused-phase0-lint>",
+          "<target-Nuke-3bebe025f6553e4f4763e06c2b1fbff0a44a791fbff50acbc3175a13e3689a81-SDKROOT:macosx27.0:SDK_VARIANT:macos-begin-linking>"
+        ],
+        "outputs": [
+          "/^home/dd/nuke/Build/Products/Debug/Nuke.framework/Versions/A/Nuke",
+          "<Linked Binary /^home/dd/nuke/Build/Products/Debug/Nuke.framework/Versions/A/Nuke>",
+          "<TRIGGER: CreateUniversalBinary /^home/dd/nuke/Build/Products/Debug/Nuke.framework/Versions/A/Nuke normal arm64\\ x86_64>"
+        ],
+        "args": [
+          "/^xcode/Toolchains/XcodeDefault.xctoolchain/usr/bin/lipo",
+          "-create",
+          "/^home/dd/nuke/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/Objects-normal/arm64/Binary/Nuke",
+          "/^home/dd/nuke/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/Objects-normal/x86_64/Binary/Nuke"
+        ],
+        "priority": 2,
+        "manifestKey": "P2:target-Nuke-3bebe025f6553e4f4763e06c2b1fbff0a44a791fbff50acbc3175a13e3689a81-SDKROOT:macosx27.0:SDK_VARIANT:macos:Debug:CreateUniversalBinary /^home/dd/nuke/Build/Products/Debug/Nuke.framework/Versions/A/Nuke normal arm64 x86_64"
+      },
+      {
+        "key": "CodeSign /^home/dd/nuke/Build/Products/Debug/Nuke.framework/Versions/A (in target 'Nuke' from project 'Nuke')",
+        "target": "Nuke",
+        "tool": "CodeSign",
+        "startedAt": "2026-12-09T12:59:33.878116011Z",
+        "duration": 32989978,
+        "planned": true,
+        "ran": true,
+        "inputs": [
+          "/^home/dd/nuke/Build/Products/Debug/Nuke.framework",
+          "/^src/Documentation/Nuke.docc/",
+          "/^src/Sources/Nuke/Caching/Cache.swift/",
+          "<target-Nuke-3bebe025f6553e4f4763e06c2b1fbff0a44a791fbff50acbc3175a13e3689a81-SDKROOT:macosx27.0:SDK_VARIANT:macos-Barrier-ChangeAlternatePermissions>"
+        ],
+        "outputs": [
+          "/^home/dd/nuke/Build/Products/Debug/Nuke.framework/Versions/A/_CodeSignature",
+          "<CodeSign /^home/dd/nuke/Build/Products/Debug/Nuke.framework/Versions/A>"
+        ],
+        "manifestKey": "P0:target-Nuke-3bebe025f6553e4f4763e06c2b1fbff0a44a791fbff50acbc3175a13e3689a81-SDKROOT:macosx27.0:SDK_VARIANT:macos:Debug:CodeSign /^home/dd/nuke/Build/Products/Debug/Nuke.framework/Versions/A"
+      }
+    ],
+    "dependencies": [
+      {
+        "from": "CreateUniversalBinary /^home/dd/nuke/Build/Products/Debug/Nuke.framework/Versions/A/Nuke normal arm64\\ x86_64 (in target 'Nuke' from project 'Nuke')",
+        "to": "CodeSign /^home/dd/nuke/Build/Products/Debug/Nuke.framework/Versions/A (in target 'Nuke' from project 'Nuke')"
+      }
+    ]
+  }
+}

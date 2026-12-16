@@ -1,0 +1,521 @@
+{
+  "schemaVersion": 1,
+  "report": {
+    "build": {
+      "title": "Building project Nuke with scheme Nuke",
+      "scheme": "Nuke",
+      "command": "build [Nuke / Debug]",
+      "startedAt": "2026-12-09T13:01:47.444188952Z",
+      "finishedAt": "2026-12-09T13:01:52.83435595Z",
+      "duration": 5390166997,
+      "buildDescriptionHash": "958aa5a5aff23179544adb48b3bcdf1b",
+      "planHash": "958aa5a5aff23179544adb48b3bcdf1b",
+      "derivedDataPath": "/^home/dd/nuke",
+      "iteration": 2
+    },
+    "tasks": [
+      {
+        "key": "ExecuteExternalTool /^xcode/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc --version",
+        "tool": "ExecuteExternalTool",
+        "startedAt": "2026-12-09T13:01:47.982275009Z",
+        "duration": 131404042,
+        "ran": true
+      },
+      {
+        "key": "ClangStatCache /^xcode/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang-stat-cache /^xcode/Platforms/MacOSX.platform/Developer/SDKs/MacOSX27.0.sdk /^home/dd/nuke/SDKStatCaches.noindex/macosx27.0-26A425-e829b21a6f8c9b70876ba0858053c04489db99fe7804849a4777d653a8cfc1be.sdkstatcache",
+        "tool": "ClangStatCache",
+        "startedAt": "2026-12-09T13:01:48.309121966Z",
+        "duration": 36756038,
+        "planned": true,
+        "ran": true,
+        "outputs": [
+          "/^home/dd/nuke/SDKStatCaches.noindex/macosx27.0-26A425-e829b21a6f8c9b70876ba0858053c04489db99fe7804849a4777d653a8cfc1be.sdkstatcache",
+          "<ClangStatCache /^home/dd/nuke/SDKStatCaches.noindex/macosx27.0-26A425-e829b21a6f8c9b70876ba0858053c04489db99fe7804849a4777d653a8cfc1be.sdkstatcache>"
+        ],
+        "args": [
+          "/^xcode/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang-stat-cache",
+          "/^xcode/Platforms/MacOSX.platform/Developer/SDKs/MacOSX27.0.sdk",
+          "-o",
+          "/^home/dd/nuke/SDKStatCaches.noindex/macosx27.0-26A425-e829b21a6f8c9b70876ba0858053c04489db99fe7804849a4777d653a8cfc1be.sdkstatcache"
+        ],
+        "manifestKey": "P0:::ClangStatCache /^xcode/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang-stat-cache /^xcode/Platforms/MacOSX.platform/Developer/SDKs/MacOSX27.0.sdk /^home/dd/nuke/SDKStatCaches.noindex/macosx27.0-26A425-e829b21a6f8c9b70876ba0858053c04489db99fe7804849a4777d653a8cfc1be.sdkstatcache",
+        "executionReason": "ran-this-build",
+        "iteration": 2,
+        "signature": "70787d6756064da8",
+        "rootCause": true,
+        "valueChanged": true,
+        "valueHash": "b4588bca44665440"
+      },
+      {
+        "key": "PhaseScriptExecution Lint /^home/dd/nuke/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/Script-0C06C96F22E47FD1000AA0A6.sh (in target 'Nuke' from project 'Nuke')",
+        "target": "Nuke",
+        "tool": "PhaseScriptExecution",
+        "startedAt": "2026-12-09T13:01:48.351423025Z",
+        "duration": 18553972,
+        "planned": true,
+        "ran": true,
+        "inputs": [
+          "/^home/dd/nuke/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/Script-0C06C96F22E47FD1000AA0A6.sh",
+          "<target-Nuke-3bebe025f6553e4f4763e06c2b1fbff0a44a791fbff50acbc3175a13e3689a81-SDKROOT:macosx27.0:SDK_VARIANT:macos-ModuleVerifierTaskProducer>",
+          "<target-Nuke-3bebe025f6553e4f4763e06c2b1fbff0a44a791fbff50acbc3175a13e3689a81-SDKROOT:macosx27.0:SDK_VARIANT:macos-entry>"
+        ],
+        "outputs": [
+          "<execute-shell-script-3bebe025f6553e4f4763e06c2b1fbff0b91be28adb6453f9384fb3adad92a575-target-Nuke-3bebe025f6553e4f4763e06c2b1fbff0a44a791fbff50acbc3175a13e3689a81-SDKROOT:macosx27.0:SDK_VARIANT:macos>"
+        ],
+        "args": [
+          "/bin/sh",
+          "-c",
+          "/^home/dd/nuke/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/Script-0C06C96F22E47FD1000AA0A6.sh"
+        ],
+        "priority": 2,
+        "manifestKey": "P2:target-Nuke-3bebe025f6553e4f4763e06c2b1fbff0a44a791fbff50acbc3175a13e3689a81-SDKROOT:macosx27.0:SDK_VARIANT:macos:Debug:PhaseScriptExecution Lint /^home/dd/nuke/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/Script-0C06C96F22E47FD1000AA0A6.sh",
+        "executionReason": "ran-this-build",
+        "iteration": 2,
+        "signature": "8440446438865949",
+        "rootCause": true,
+        "valueHash": "2453a6ace5912f95"
+      },
+      {
+        "key": "SwiftDriver\\ Compilation\\ Requirements Nuke normal arm64 com.apple.xcode.tools.swift.compiler (in target 'Nuke' from project 'Nuke')",
+        "target": "Nuke",
+        "tool": "SwiftDriver",
+        "startedAt": "2026-12-09T13:01:49.777014017Z",
+        "duration": 1176953,
+        "planned": true,
+        "ran": true,
+        "inputs": [
+          "/^src/Sources/Nuke/Caching/Cache.swift",
+          "/^src/Sources/Nuke/Caching/DataCache.swift",
+          "/^home/dd/nuke/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/Objects-normal/arm64/Nuke.SwiftFileList",
+          "<ClangStatCache /^home/dd/nuke/SDKStatCaches.noindex/macosx27.0-26A425-e829b21a6f8c9b70876ba0858053c04489db99fe7804849a4777d653a8cfc1be.sdkstatcache>"
+        ],
+        "outputs": [
+          "/^home/dd/nuke/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/Objects-normal/arm64/Nuke Swift Compilation Requirements Finished",
+          "/^home/dd/nuke/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/Objects-normal/arm64/Nuke.swiftmodule",
+          "/^home/dd/nuke/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/Objects-normal/arm64/Nuke-dependency-scan.dia",
+          "/^home/dd/nuke/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/Objects-normal/arm64/Nuke.swiftsourceinfo"
+        ],
+        "priority": 2,
+        "manifestKey": "P2:target-Nuke-3bebe025f6553e4f4763e06c2b1fbff0a44a791fbff50acbc3175a13e3689a81-SDKROOT:macosx27.0:SDK_VARIANT:macos:Debug:SwiftDriver Compilation Requirements Nuke normal arm64 com.apple.xcode.tools.swift.compiler",
+        "executionReason": "ran-this-build",
+        "iteration": 2,
+        "signature": "e35d7723dd8e0c09",
+        "rootCause": true,
+        "valueChanged": true,
+        "valueHash": "b6b7727cdd879dae"
+      },
+      {
+        "key": "SwiftDriver\\ Compilation Nuke normal arm64 com.apple.xcode.tools.swift.compiler (in target 'Nuke' from project 'Nuke')",
+        "target": "Nuke",
+        "tool": "SwiftDriver",
+        "startedAt": "2026-12-09T13:01:51.602295994Z",
+        "duration": 21942973,
+        "planned": true,
+        "ran": true,
+        "inputs": [
+          "/^src/Sources/Nuke/Caching/Cache.swift",
+          "/^src/Sources/Nuke/Caching/DataCache.swift",
+          "/^home/dd/nuke/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/Objects-normal/arm64/Nuke.SwiftFileList",
+          "<ClangStatCache /^home/dd/nuke/SDKStatCaches.noindex/macosx27.0-26A425-e829b21a6f8c9b70876ba0858053c04489db99fe7804849a4777d653a8cfc1be.sdkstatcache>"
+        ],
+        "outputs": [
+          "/^home/dd/nuke/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/Objects-normal/arm64/Nuke Swift Compilation Finished",
+          "/^home/dd/nuke/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/Objects-normal/arm64/Cache.o",
+          "/^home/dd/nuke/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/Objects-normal/arm64/DataCache.o",
+          "/^home/dd/nuke/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/Objects-normal/arm64/DataCaching.o"
+        ],
+        "manifestKey": "P0:target-Nuke-3bebe025f6553e4f4763e06c2b1fbff0a44a791fbff50acbc3175a13e3689a81-SDKROOT:macosx27.0:SDK_VARIANT:macos:Debug:SwiftDriver Compilation Nuke normal arm64 com.apple.xcode.tools.swift.compiler",
+        "executionReason": "ran-this-build",
+        "iteration": 2,
+        "signature": "a5afd54da0d6e2bb",
+        "rootCause": true,
+        "valueChanged": true,
+        "valueHash": "aa262afb9e5874d0"
+      },
+      {
+        "key": "Ld /^home/dd/nuke/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/Objects-normal/arm64/Binary/Nuke normal arm64 (in target 'Nuke' from project 'Nuke')",
+        "target": "Nuke",
+        "tool": "Ld",
+        "startedAt": "2026-12-09T13:01:51.624428987Z",
+        "duration": 252382993,
+        "planned": true,
+        "ran": true,
+        "inputs": [
+          "/^home/dd/nuke/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/Objects-normal/arm64/Nuke_vers.o",
+          "/^home/dd/nuke/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/Objects-normal/arm64/Cache.o",
+          "/^home/dd/nuke/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/Objects-normal/arm64/DataCache.o",
+          "<target-Nuke-3bebe025f6553e4f4763e06c2b1fbff0a44a791fbff50acbc3175a13e3689a81-SDKROOT:macosx27.0:SDK_VARIANT:macos-generated-headers>"
+        ],
+        "outputs": [
+          "/^home/dd/nuke/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/Objects-normal/arm64/Binary/Nuke",
+          "/^home/dd/nuke/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/Objects-normal/arm64/Nuke_lto.o",
+          "/^home/dd/nuke/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/Objects-normal/arm64/Nuke_dependency_info.dat"
+        ],
+        "args": [
+          "/^xcode/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang",
+          "-Xlinker",
+          "-reproducible",
+          "-L/^home/dd/nuke/Build/Intermediates.noindex/EagerLinkingTBDs/Debug"
+        ],
+        "priority": 2,
+        "manifestKey": "P2:target-Nuke-3bebe025f6553e4f4763e06c2b1fbff0a44a791fbff50acbc3175a13e3689a81-SDKROOT:macosx27.0:SDK_VARIANT:macos:Debug:Ld /^home/dd/nuke/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/Objects-normal/arm64/Binary/Nuke normal arm64",
+        "executionReason": "ran-this-build",
+        "iteration": 2,
+        "signature": "b7f48262e4cf36fd",
+        "upstreamChangedCount": 1,
+        "changeCauseKeys": [
+          "SwiftDriver\\ Compilation Nuke normal arm64 com.apple.xcode.tools.swift.compiler (in target 'Nuke' from project 'Nuke')"
+        ],
+        "valueChanged": true,
+        "valueHash": "ec4dd8006ec466e8"
+      },
+      {
+        "key": "SwiftDriver\\ Compilation Nuke normal x86_64 com.apple.xcode.tools.swift.compiler (in target 'Nuke' from project 'Nuke')",
+        "target": "Nuke",
+        "tool": "SwiftDriver",
+        "startedAt": "2026-12-09T13:01:52.32131803Z",
+        "duration": 22355914,
+        "planned": true,
+        "ran": true,
+        "inputs": [
+          "/^src/Sources/Nuke/Caching/Cache.swift",
+          "/^src/Sources/Nuke/Caching/DataCache.swift",
+          "/^home/dd/nuke/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/Objects-normal/x86_64/Nuke.SwiftFileList",
+          "<ClangStatCache /^home/dd/nuke/SDKStatCaches.noindex/macosx27.0-26A425-e829b21a6f8c9b70876ba0858053c04489db99fe7804849a4777d653a8cfc1be.sdkstatcache>"
+        ],
+        "outputs": [
+          "/^home/dd/nuke/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/Objects-normal/x86_64/Nuke Swift Compilation Finished",
+          "/^home/dd/nuke/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/Objects-normal/x86_64/Cache.o",
+          "/^home/dd/nuke/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/Objects-normal/x86_64/DataCache.o",
+          "/^home/dd/nuke/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/Objects-normal/x86_64/DataCaching.o"
+        ],
+        "manifestKey": "P0:target-Nuke-3bebe025f6553e4f4763e06c2b1fbff0a44a791fbff50acbc3175a13e3689a81-SDKROOT:macosx27.0:SDK_VARIANT:macos:Debug:SwiftDriver Compilation Nuke normal x86_64 com.apple.xcode.tools.swift.compiler",
+        "executionReason": "ran-this-build",
+        "iteration": 2,
+        "signature": "9b7a1b61e99f457a",
+        "rootCause": true,
+        "valueChanged": true,
+        "valueHash": "8e9495a1786b2e35"
+      },
+      {
+        "key": "Ld /^home/dd/nuke/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/Objects-normal/x86_64/Binary/Nuke normal x86_64 (in target 'Nuke' from project 'Nuke')",
+        "target": "Nuke",
+        "tool": "Ld",
+        "startedAt": "2026-12-09T13:01:52.343901991Z",
+        "duration": 248028993,
+        "planned": true,
+        "ran": true,
+        "inputs": [
+          "/^home/dd/nuke/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/Objects-normal/x86_64/Nuke_vers.o",
+          "/^home/dd/nuke/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/Objects-normal/x86_64/Cache.o",
+          "/^home/dd/nuke/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/Objects-normal/x86_64/DataCache.o",
+          "<target-Nuke-3bebe025f6553e4f4763e06c2b1fbff0a44a791fbff50acbc3175a13e3689a81-SDKROOT:macosx27.0:SDK_VARIANT:macos-generated-headers>"
+        ],
+        "outputs": [
+          "/^home/dd/nuke/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/Objects-normal/x86_64/Binary/Nuke",
+          "/^home/dd/nuke/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/Objects-normal/x86_64/Nuke_lto.o",
+          "/^home/dd/nuke/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/Objects-normal/x86_64/Nuke_dependency_info.dat"
+        ],
+        "args": [
+          "/^xcode/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang",
+          "-Xlinker",
+          "-reproducible",
+          "-L/^home/dd/nuke/Build/Intermediates.noindex/EagerLinkingTBDs/Debug"
+        ],
+        "priority": 2,
+        "manifestKey": "P2:target-Nuke-3bebe025f6553e4f4763e06c2b1fbff0a44a791fbff50acbc3175a13e3689a81-SDKROOT:macosx27.0:SDK_VARIANT:macos:Debug:Ld /^home/dd/nuke/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/Objects-normal/x86_64/Binary/Nuke normal x86_64",
+        "executionReason": "ran-this-build",
+        "iteration": 2,
+        "signature": "53445567fd528368",
+        "upstreamChangedCount": 1,
+        "changeCauseKeys": [
+          "SwiftDriver\\ Compilation Nuke normal x86_64 com.apple.xcode.tools.swift.compiler (in target 'Nuke' from project 'Nuke')"
+        ],
+        "valueChanged": true,
+        "valueHash": "ca3284a0b714a67e"
+      },
+      {
+        "key": "CreateUniversalBinary /^home/dd/nuke/Build/Products/Debug/Nuke.framework/Versions/A/Nuke normal arm64\\ x86_64 (in target 'Nuke' from project 'Nuke')",
+        "target": "Nuke",
+        "tool": "CreateUniversalBinary",
+        "startedAt": "2026-12-09T13:01:52.592226982Z",
+        "duration": 11851072,
+        "planned": true,
+        "ran": true,
+        "inputs": [
+          "/^home/dd/nuke/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/Objects-normal/arm64/Binary/Nuke",
+          "/^home/dd/nuke/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/Objects-normal/x86_64/Binary/Nuke",
+          "<target-Nuke-3bebe025f6553e4f4763e06c2b1fbff0a44a791fbff50acbc3175a13e3689a81-SDKROOT:macosx27.0:SDK_VARIANT:macos-fused-phase0-lint>",
+          "<target-Nuke-3bebe025f6553e4f4763e06c2b1fbff0a44a791fbff50acbc3175a13e3689a81-SDKROOT:macosx27.0:SDK_VARIANT:macos-begin-linking>"
+        ],
+        "outputs": [
+          "/^home/dd/nuke/Build/Products/Debug/Nuke.framework/Versions/A/Nuke",
+          "<Linked Binary /^home/dd/nuke/Build/Products/Debug/Nuke.framework/Versions/A/Nuke>",
+          "<TRIGGER: CreateUniversalBinary /^home/dd/nuke/Build/Products/Debug/Nuke.framework/Versions/A/Nuke normal arm64\\ x86_64>"
+        ],
+        "args": [
+          "/^xcode/Toolchains/XcodeDefault.xctoolchain/usr/bin/lipo",
+          "-create",
+          "/^home/dd/nuke/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/Objects-normal/arm64/Binary/Nuke",
+          "/^home/dd/nuke/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/Objects-normal/x86_64/Binary/Nuke"
+        ],
+        "priority": 2,
+        "manifestKey": "P2:target-Nuke-3bebe025f6553e4f4763e06c2b1fbff0a44a791fbff50acbc3175a13e3689a81-SDKROOT:macosx27.0:SDK_VARIANT:macos:Debug:CreateUniversalBinary /^home/dd/nuke/Build/Products/Debug/Nuke.framework/Versions/A/Nuke normal arm64 x86_64",
+        "executionReason": "ran-this-build",
+        "iteration": 2,
+        "signature": "f75089a4a9b909dc",
+        "upstreamChangedCount": 4,
+        "changeCauseKeys": [
+          "Ld /^home/dd/nuke/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/Objects-normal/arm64/Binary/Nuke normal arm64 (in target 'Nuke' from project 'Nuke')",
+          "Ld /^home/dd/nuke/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/Objects-normal/x86_64/Binary/Nuke normal x86_64 (in target 'Nuke' from project 'Nuke')"
+        ],
+        "valueChanged": true,
+        "valueHash": "149dc2823bc733b5"
+      },
+      {
+        "key": "Copy /^home/dd/nuke/Build/Products/Debug/Nuke.framework/Versions/A/Modules/Nuke.swiftmodule/Project/arm64-apple-macos.swiftsourceinfo /^home/dd/nuke/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/Objects-normal/arm64/Nuke.swiftsourceinfo (in target 'Nuke' from project 'Nuke')",
+        "target": "Nuke",
+        "tool": "Copy",
+        "startedAt": "2026-12-09T13:01:52.606966972Z",
+        "duration": 4981040,
+        "planned": true,
+        "ran": true,
+        "inputs": [
+          "/^home/dd/nuke/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/Objects-normal/arm64/Nuke.swiftsourceinfo/",
+          "<target-Nuke-3bebe025f6553e4f4763e06c2b1fbff0a44a791fbff50acbc3175a13e3689a81-SDKROOT:macosx27.0:SDK_VARIANT:macos-copy-headers-completion>",
+          "<target-Nuke-3bebe025f6553e4f4763e06c2b1fbff0a44a791fbff50acbc3175a13e3689a81-SDKROOT:macosx27.0:SDK_VARIANT:macos-fused-phase0-lint>",
+          "<target-Nuke-3bebe025f6553e4f4763e06c2b1fbff0a44a791fbff50acbc3175a13e3689a81-SDKROOT:macosx27.0:SDK_VARIANT:macos-begin-compiling>"
+        ],
+        "outputs": [
+          "/^home/dd/nuke/Build/Products/Debug/Nuke.framework/Versions/A/Modules/Nuke.swiftmodule/Project/arm64-apple-macos.swiftsourceinfo"
+        ],
+        "priority": 2,
+        "manifestKey": "P2:target-Nuke-3bebe025f6553e4f4763e06c2b1fbff0a44a791fbff50acbc3175a13e3689a81-SDKROOT:macosx27.0:SDK_VARIANT:macos:Debug:Copy /^home/dd/nuke/Build/Products/Debug/Nuke.framework/Versions/A/Modules/Nuke.swiftmodule/Project/arm64-apple-macos.swiftsourceinfo /^home/dd/nuke/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/Objects-normal/arm64/Nuke.swiftsourceinfo",
+        "executionReason": "ran-this-build",
+        "iteration": 2,
+        "signature": "bd748f0d21f15417",
+        "upstreamChangedCount": 1,
+        "changeCauseKeys": [
+          "SwiftDriver\\ Compilation\\ Requirements Nuke normal arm64 com.apple.xcode.tools.swift.compiler (in target 'Nuke' from project 'Nuke')"
+        ],
+        "valueChanged": true,
+        "valueHash": "a95744919a90f261"
+      },
+      {
+        "key": "ProcessInfoPlistFile /^home/dd/nuke/Build/Products/Debug/Nuke.framework/Versions/A/Resources/Info.plist /^home/dd/nuke/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/empty-Nuke.plist (in target 'Nuke' from project 'Nuke')",
+        "target": "Nuke",
+        "tool": "ProcessInfoPlistFile",
+        "startedAt": "2026-12-09T13:01:52.61324501Z",
+        "duration": 8052945,
+        "planned": true,
+        "ran": true,
+        "inputs": [
+          "/^home/dd/nuke/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/empty-Nuke.plist",
+          "<target-Nuke-3bebe025f6553e4f4763e06c2b1fbff0a44a791fbff50acbc3175a13e3689a81-SDKROOT:macosx27.0:SDK_VARIANT:macos-ModuleVerifierTaskProducer>",
+          "<target-Nuke-3bebe025f6553e4f4763e06c2b1fbff0a44a791fbff50acbc3175a13e3689a81-SDKROOT:macosx27.0:SDK_VARIANT:macos-entry>"
+        ],
+        "outputs": [
+          "/^home/dd/nuke/Build/Products/Debug/Nuke.framework/Versions/A/Resources/Info.plist"
+        ],
+        "manifestKey": "P0:target-Nuke-3bebe025f6553e4f4763e06c2b1fbff0a44a791fbff50acbc3175a13e3689a81-SDKROOT:macosx27.0:SDK_VARIANT:macos:Debug:ProcessInfoPlistFile /^home/dd/nuke/Build/Products/Debug/Nuke.framework/Versions/A/Resources/Info.plist /^home/dd/nuke/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/empty-Nuke.plist",
+        "executionReason": "ran-this-build",
+        "iteration": 2,
+        "signature": "881e5f4587baebd4",
+        "rootCause": true,
+        "valueHash": "bd9e322499c9b9e0"
+      },
+      {
+        "key": "GenerateTAPI /^home/dd/nuke/Build/Intermediates.noindex/EagerLinkingTBDs/Debug/Nuke.framework/Versions/A/Nuke.tbd (in target 'Nuke' from project 'Nuke')",
+        "target": "Nuke",
+        "tool": "GenerateTAPI",
+        "startedAt": "2026-12-09T13:01:52.66060996Z",
+        "duration": 29433012,
+        "planned": true,
+        "ran": true,
+        "inputs": [
+          "/^home/dd/nuke/Build/Products/Debug/Nuke.framework/Versions/A/Nuke",
+          "<target-Nuke-3bebe025f6553e4f4763e06c2b1fbff0a44a791fbff50acbc3175a13e3689a81-SDKROOT:macosx27.0:SDK_VARIANT:macos-ProductPostprocessingTaskProducer>",
+          "<target-Nuke-3bebe025f6553e4f4763e06c2b1fbff0a44a791fbff50acbc3175a13e3689a81-SDKROOT:macosx27.0:SDK_VARIANT:macos-entry>"
+        ],
+        "outputs": [
+          "/^home/dd/nuke/Build/Intermediates.noindex/EagerLinkingTBDs/Debug/Nuke.framework/Versions/A/Nuke.tbd",
+          "<Eager Linking TBD Production /^home/dd/nuke/Build/Intermediates.noindex/EagerLinkingTBDs/Debug/Nuke.framework/Versions/A/Nuke.tbd>"
+        ],
+        "args": [
+          "/^xcode/Toolchains/XcodeDefault.xctoolchain/usr/bin/tapi",
+          "stubify",
+          "-isysroot",
+          "-F/^home/dd/nuke/Build/Products/Debug"
+        ],
+        "manifestKey": "P0:target-Nuke-3bebe025f6553e4f4763e06c2b1fbff0a44a791fbff50acbc3175a13e3689a81-SDKROOT:macosx27.0:SDK_VARIANT:macos:Debug:GenerateTAPI /^home/dd/nuke/Build/Intermediates.noindex/EagerLinkingTBDs/Debug/Nuke.framework/Versions/A/Nuke.tbd",
+        "executionReason": "ran-this-build",
+        "iteration": 2,
+        "signature": "4669bbe2a00d79ad",
+        "upstreamChangedCount": 5,
+        "changeCauseKeys": [
+          "CreateUniversalBinary /^home/dd/nuke/Build/Products/Debug/Nuke.framework/Versions/A/Nuke normal arm64\\ x86_64 (in target 'Nuke' from project 'Nuke')"
+        ],
+        "valueHash": "1ba9722b44febe4e"
+      },
+      {
+        "key": "CodeSign /^home/dd/nuke/Build/Products/Debug/Nuke.framework/Versions/A (in target 'Nuke' from project 'Nuke')",
+        "target": "Nuke",
+        "tool": "CodeSign",
+        "startedAt": "2026-12-09T13:01:52.691946983Z",
+        "duration": 54497957,
+        "planned": true,
+        "ran": true,
+        "inputs": [
+          "/^home/dd/nuke/Build/Products/Debug/Nuke.framework",
+          "/^src/Documentation/Nuke.docc/",
+          "/^src/Sources/Nuke/Caching/Cache.swift/",
+          "<target-Nuke-3bebe025f6553e4f4763e06c2b1fbff0a44a791fbff50acbc3175a13e3689a81-SDKROOT:macosx27.0:SDK_VARIANT:macos-Barrier-ChangeAlternatePermissions>"
+        ],
+        "outputs": [
+          "/^home/dd/nuke/Build/Products/Debug/Nuke.framework/Versions/A/_CodeSignature",
+          "<CodeSign /^home/dd/nuke/Build/Products/Debug/Nuke.framework/Versions/A>"
+        ],
+        "manifestKey": "P0:target-Nuke-3bebe025f6553e4f4763e06c2b1fbff0a44a791fbff50acbc3175a13e3689a81-SDKROOT:macosx27.0:SDK_VARIANT:macos:Debug:CodeSign /^home/dd/nuke/Build/Products/Debug/Nuke.framework/Versions/A",
+        "executionReason": "ran-this-build",
+        "iteration": 2,
+        "signature": "050fa83fed23afc3",
+        "upstreamChangedCount": 5,
+        "changeCauseKeys": [
+          "CreateUniversalBinary /^home/dd/nuke/Build/Products/Debug/Nuke.framework/Versions/A/Nuke normal arm64\\ x86_64 (in target 'Nuke' from project 'Nuke')"
+        ],
+        "valueHash": "35f415519568366a"
+      },
+      {
+        "key": "Touch /^home/dd/nuke/Build/Products/Debug/Nuke.framework (in target 'Nuke')",
+        "target": "Nuke",
+        "tool": "Touch",
+        "planned": true,
+        "inputs": [
+          "/^home/dd/nuke/Build/Products/Debug/Nuke.framework",
+          "<target-Nuke-3bebe025f6553e4f4763e06c2b1fbff0a44a791fbff50acbc3175a13e3689a81-SDKROOT:macosx27.0:SDK_VARIANT:macos-Barrier-Validate>",
+          "<target-Nuke-3bebe025f6553e4f4763e06c2b1fbff0a44a791fbff50acbc3175a13e3689a81-SDKROOT:macosx27.0:SDK_VARIANT:macos-will-sign>",
+          "<target-Nuke-3bebe025f6553e4f4763e06c2b1fbff0a44a791fbff50acbc3175a13e3689a81-SDKROOT:macosx27.0:SDK_VARIANT:macos-entry>"
+        ],
+        "outputs": [
+          "<Touch /^home/dd/nuke/Build/Products/Debug/Nuke.framework>"
+        ],
+        "args": [
+          "/usr/bin/touch",
+          "-c",
+          "/^home/dd/nuke/Build/Products/Debug/Nuke.framework"
+        ],
+        "manifestKey": "P0:target-Nuke-3bebe025f6553e4f4763e06c2b1fbff0a44a791fbff50acbc3175a13e3689a81-SDKROOT:macosx27.0:SDK_VARIANT:macos:Debug:Touch /^home/dd/nuke/Build/Products/Debug/Nuke.framework",
+        "executionReason": "skipped-up-to-date",
+        "iteration": 1,
+        "signature": "82a7795244cf7ab4",
+        "valueHash": "2453a6ace5912f95"
+      },
+      {
+        "key": "CompileC /^home/dd/nuke/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/Objects-normal/arm64/Nuke_vers.o /^home/dd/nuke/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/DerivedSources/Nuke_vers.c normal arm64 c com.apple.compilers.llvm.clang.1_0.compiler (in target 'Nuke')",
+        "target": "Nuke",
+        "tool": "CompileC",
+        "planned": true,
+        "inputs": [
+          "/^home/dd/nuke/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/Objects-normal/arm64/7187679823f38a2a940e0043cdf9d637-common-args.resp",
+          "/^home/dd/nuke/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/DerivedSources/Nuke_vers.c",
+          "<ClangStatCache /^home/dd/nuke/SDKStatCaches.noindex/macosx27.0-26A425-e829b21a6f8c9b70876ba0858053c04489db99fe7804849a4777d653a8cfc1be.sdkstatcache>",
+          "/^home/dd/nuke/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/Objects-normal/arm64/Nuke_vers.o.scan"
+        ],
+        "outputs": [
+          "/^home/dd/nuke/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/Objects-normal/arm64/Nuke_vers.o"
+        ],
+        "priority": 1,
+        "manifestKey": "P1:target-Nuke-3bebe025f6553e4f4763e06c2b1fbff0a44a791fbff50acbc3175a13e3689a81-SDKROOT:macosx27.0:SDK_VARIANT:macos:Debug:CompileC /^home/dd/nuke/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/Objects-normal/arm64/Nuke_vers.o /^home/dd/nuke/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/DerivedSources/Nuke_vers.c normal arm64 c com.apple.compilers.llvm.clang.1_0.compiler",
+        "executionReason": "skipped-up-to-date",
+        "iteration": 1,
+        "signature": "6ad6e1c9bd9dd66c",
+        "valueHash": "6d37e0be4255368f"
+      }
+    ],
+    "dependencies": [
+      {
+        "from": "ClangStatCache /^xcode/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang-stat-cache /^xcode/Platforms/MacOSX.platform/Developer/SDKs/MacOSX27.0.sdk /^home/dd/nuke/SDKStatCaches.noindex/macosx27.0-26A425-e829b21a6f8c9b70876ba0858053c04489db99fe7804849a4777d653a8cfc1be.sdkstatcache",
+        "to": "CompileC /^home/dd/nuke/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/Objects-normal/arm64/Nuke_vers.o /^home/dd/nuke/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/DerivedSources/Nuke_vers.c normal arm64 c com.apple.compilers.llvm.clang.1_0.compiler (in target 'Nuke')"
+      },
+      {
+        "from": "ClangStatCache /^xcode/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang-stat-cache /^xcode/Platforms/MacOSX.platform/Developer/SDKs/MacOSX27.0.sdk /^home/dd/nuke/SDKStatCaches.noindex/macosx27.0-26A425-e829b21a6f8c9b70876ba0858053c04489db99fe7804849a4777d653a8cfc1be.sdkstatcache",
+        "to": "SwiftDriver\\ Compilation Nuke normal arm64 com.apple.xcode.tools.swift.compiler (in target 'Nuke' from project 'Nuke')"
+      },
+      {
+        "from": "ClangStatCache /^xcode/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang-stat-cache /^xcode/Platforms/MacOSX.platform/Developer/SDKs/MacOSX27.0.sdk /^home/dd/nuke/SDKStatCaches.noindex/macosx27.0-26A425-e829b21a6f8c9b70876ba0858053c04489db99fe7804849a4777d653a8cfc1be.sdkstatcache",
+        "to": "SwiftDriver\\ Compilation Nuke normal x86_64 com.apple.xcode.tools.swift.compiler (in target 'Nuke' from project 'Nuke')"
+      },
+      {
+        "from": "ClangStatCache /^xcode/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang-stat-cache /^xcode/Platforms/MacOSX.platform/Developer/SDKs/MacOSX27.0.sdk /^home/dd/nuke/SDKStatCaches.noindex/macosx27.0-26A425-e829b21a6f8c9b70876ba0858053c04489db99fe7804849a4777d653a8cfc1be.sdkstatcache",
+        "to": "SwiftDriver\\ Compilation\\ Requirements Nuke normal arm64 com.apple.xcode.tools.swift.compiler (in target 'Nuke' from project 'Nuke')"
+      },
+      {
+        "from": "CompileC /^home/dd/nuke/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/Objects-normal/arm64/Nuke_vers.o /^home/dd/nuke/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/DerivedSources/Nuke_vers.c normal arm64 c com.apple.compilers.llvm.clang.1_0.compiler (in target 'Nuke')",
+        "to": "Ld /^home/dd/nuke/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/Objects-normal/arm64/Binary/Nuke normal arm64 (in target 'Nuke' from project 'Nuke')"
+      },
+      {
+        "from": "CreateUniversalBinary /^home/dd/nuke/Build/Products/Debug/Nuke.framework/Versions/A/Nuke normal arm64\\ x86_64 (in target 'Nuke' from project 'Nuke')",
+        "to": "CodeSign /^home/dd/nuke/Build/Products/Debug/Nuke.framework/Versions/A (in target 'Nuke' from project 'Nuke')"
+      },
+      {
+        "from": "CreateUniversalBinary /^home/dd/nuke/Build/Products/Debug/Nuke.framework/Versions/A/Nuke normal arm64\\ x86_64 (in target 'Nuke' from project 'Nuke')",
+        "to": "GenerateTAPI /^home/dd/nuke/Build/Intermediates.noindex/EagerLinkingTBDs/Debug/Nuke.framework/Versions/A/Nuke.tbd (in target 'Nuke' from project 'Nuke')"
+      },
+      {
+        "from": "Ld /^home/dd/nuke/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/Objects-normal/arm64/Binary/Nuke normal arm64 (in target 'Nuke' from project 'Nuke')",
+        "to": "CreateUniversalBinary /^home/dd/nuke/Build/Products/Debug/Nuke.framework/Versions/A/Nuke normal arm64\\ x86_64 (in target 'Nuke' from project 'Nuke')"
+      },
+      {
+        "from": "Ld /^home/dd/nuke/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/Objects-normal/x86_64/Binary/Nuke normal x86_64 (in target 'Nuke' from project 'Nuke')",
+        "to": "CreateUniversalBinary /^home/dd/nuke/Build/Products/Debug/Nuke.framework/Versions/A/Nuke normal arm64\\ x86_64 (in target 'Nuke' from project 'Nuke')"
+      },
+      {
+        "from": "ProcessInfoPlistFile /^home/dd/nuke/Build/Products/Debug/Nuke.framework/Versions/A/Resources/Info.plist /^home/dd/nuke/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/empty-Nuke.plist (in target 'Nuke' from project 'Nuke')",
+        "to": "CodeSign /^home/dd/nuke/Build/Products/Debug/Nuke.framework/Versions/A (in target 'Nuke' from project 'Nuke')"
+      },
+      {
+        "from": "SwiftDriver\\ Compilation Nuke normal arm64 com.apple.xcode.tools.swift.compiler (in target 'Nuke' from project 'Nuke')",
+        "to": "Ld /^home/dd/nuke/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/Objects-normal/arm64/Binary/Nuke normal arm64 (in target 'Nuke' from project 'Nuke')"
+      },
+      {
+        "from": "SwiftDriver\\ Compilation Nuke normal x86_64 com.apple.xcode.tools.swift.compiler (in target 'Nuke' from project 'Nuke')",
+        "to": "Ld /^home/dd/nuke/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/Objects-normal/x86_64/Binary/Nuke normal x86_64 (in target 'Nuke' from project 'Nuke')"
+      },
+      {
+        "from": "SwiftDriver\\ Compilation\\ Requirements Nuke normal arm64 com.apple.xcode.tools.swift.compiler (in target 'Nuke' from project 'Nuke')",
+        "to": "Copy /^home/dd/nuke/Build/Products/Debug/Nuke.framework/Versions/A/Modules/Nuke.swiftmodule/Project/arm64-apple-macos.swiftsourceinfo /^home/dd/nuke/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/Objects-normal/arm64/Nuke.swiftsourceinfo (in target 'Nuke' from project 'Nuke')"
+      }
+    ],
+    "rootCauseKeys": [
+      "ClangStatCache /^xcode/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang-stat-cache /^xcode/Platforms/MacOSX.platform/Developer/SDKs/MacOSX27.0.sdk /^home/dd/nuke/SDKStatCaches.noindex/macosx27.0-26A425-e829b21a6f8c9b70876ba0858053c04489db99fe7804849a4777d653a8cfc1be.sdkstatcache",
+      "PhaseScriptExecution Lint /^home/dd/nuke/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/Script-0C06C96F22E47FD1000AA0A6.sh (in target 'Nuke' from project 'Nuke')",
+      "ProcessInfoPlistFile /^home/dd/nuke/Build/Products/Debug/Nuke.framework/Versions/A/Resources/Info.plist /^home/dd/nuke/Build/Intermediates.noindex/Nuke.build/Debug/Nuke.build/empty-Nuke.plist (in target 'Nuke' from project 'Nuke')",
+      "SwiftDriver\\ Compilation Nuke normal arm64 com.apple.xcode.tools.swift.compiler (in target 'Nuke' from project 'Nuke')",
+      "SwiftDriver\\ Compilation Nuke normal x86_64 com.apple.xcode.tools.swift.compiler (in target 'Nuke' from project 'Nuke')",
+      "SwiftDriver\\ Compilation\\ Requirements Nuke normal arm64 com.apple.xcode.tools.swift.compiler (in target 'Nuke' from project 'Nuke')"
+    ],
+    "inputFiles": [
+      {
+        "path": "/^src/Documentation/Nuke.docc",
+        "size": 256,
+        "modTime": "2026-12-09T12:58:41.915426806Z",
+        "mode": 16877,
+        "readers": 1
+      },
+      {
+        "path": "/^src/Documentation/Nuke.docc/Customization/ImageFormats/image-decoding.md",
+        "size": 10532,
+        "modTime": "2026-12-09T12:58:41.913268055Z",
+        "mode": 33188,
+        "readers": 1
+      },
+      {
+        "path": "/^src/Sources/Nuke/Caching/DataCaching.swift",
+        "size": 1026,
+        "modTime": "2026-12-09T12:58:41.926833892Z",
+        "mode": 33188,
+        "readers": 6
+      }
+    ]
+  }
+}
