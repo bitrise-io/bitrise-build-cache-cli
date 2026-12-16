@@ -1614,8 +1614,8 @@ key names one task.
 - **A log can replay rows of an earlier build (S4).** `xcodebuild build
   test` writes a Building and a Testing log, each with its own plan and one
   llbuild iteration, but the Testing log repeats some of the Building log's
-  `CreateBuildDirectory` rows with their old times and a flag in the SLF
-  record. The walk decodes the record's ints, and the fourth is 1 on each
+  rows (`CreateBuildDirectory`, `WriteAuxiliaryFile`, `Ld`, `SymLink`,
+  `MkDir`, …) with their old times and a flag in the SLF record. The walk decodes the record's ints, and the fourth is 1 on each
   replayed row; classifying by it is a follow-up. Their rules carry the
   Building log's iteration, yet the Testing log has a section for each, so
   they classify `unclassified`.
