@@ -614,7 +614,7 @@ the joined plan's `build` fields.
 | `cancelled` | log read (S10b) | True when Xcode stopped the task before it finished: on a stopped build, and also on the in-flight tasks and a failed batch's other files when another task failed. Only with `build.taskStatusKnown`. |
 | `diagnostics` | log read (S10b) | The errors, then the warnings, the task's own section wrote, each in log order, as `Diagnostic`s; notes and sub-messages left out. At most 20 a task and 1,000 a report, every task's errors in log order before any warning. Absent when there are none or the log was read flat. |
 | `diagnosticsTruncated` | log read (S10b) | True when a cap left one of the task's errors or warnings out, all of them included. |
-| `output` | log read (S10b) | A failed task's own text, `\r\n` and `\r` as `\n`; past 4 KiB its last 4,096 bytes from the first line start in them (else past a whitespace, else from a rune start). Only the first 100 failed tasks with text, in log order, carry it. |
+| `output` | log read (S10b) | A failed task's own text, `\r\n` and `\r` as `\n`; past 4 KiB, first without a trailing `Failed frontend command:` line and the one line after it (a failed Swift compile's frontend command), then its last 4,096 bytes from the first line start in them (else past a whitespace, else from a rune start). Only the first 100 failed tasks with text, in log order, carry it. |
 | `outputTruncated` | log read (S10b) | True when `output` was cut, or left out past the 100th failed task. |
 | `diagnostics`, `output` | NormalizePaths (S10b) | A diagnostic's `file` by `Normalize`; its `message`, and `output`, by `NormalizeText`. |
 
@@ -1782,11 +1782,13 @@ key names one task.
   (S10b).** The error is the file's diagnostic, the batch's text its
   output; the parent link between them is not on the wire, so count
   failures by their errors, not by `failed` tasks.
-- **A failed Swift batch's output can miss its error (S10b).** Xcode
-  writes the error, the source excerpt, then `Failed frontend command:`
-  and the whole frontend command line, several KiB, so its last 4 KiB can
-  hold only the command line's end. The error itself is still the failing
-  file's diagnostic.
+- **A failed Swift batch's output leaves out its frontend command
+  (S10b).** Xcode writes the error, the source excerpt, then `Failed
+  frontend command:` and the whole frontend command line, several KiB, so
+  past 4 KiB that block is dropped (`outputTruncated`) to keep the error
+  and excerpt. Xcode 26 writes the error on the failing file's own task
+  instead, leaving the batch only the block: its `output` is empty, with
+  `outputTruncated`. The error is the failing file's diagnostic either way.
 - **Status only on verified versions (S10b).** A log of an SLF version
   other than 12 or 13, or one read flat, has no `taskStatusKnown` and no
   `failed`, `cancelled` or `output`; a log read flat has no

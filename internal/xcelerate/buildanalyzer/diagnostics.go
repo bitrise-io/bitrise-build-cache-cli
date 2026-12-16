@@ -32,6 +32,9 @@ const (
 
 const cutMark = "…"
 
+// frontendCommandMark opens the block a failed Swift compile's text ends with: this line, then the one-line frontend command.
+const frontendCommandMark = "Failed frontend command:\n"
+
 //nolint:gochecknoglobals // read-only
 var newlines = strings.NewReplacer("\r\n", "\n", "\r", "\n")
 
@@ -86,7 +89,7 @@ func diagnosticOf(m activitylog.Message) Diagnostic {
 	return Diagnostic{Severity: severity, Message: cutMessage(newlines.Replace(m.Title)), File: fileOf(m.URL), Line: m.Line, Column: m.Column}
 }
 
-// addOutputs gives the first maxOutputs failed tasks with text their command's, its tail past maxOutputBytes.
+// addOutputs gives the first maxOutputs failed tasks with text their command's, cut by cutOutput.
 func addOutputs(tasks []Task, cmds []activitylog.Command) {
 	slots := maxOutputs
 	for i, cmd := range cmds {
@@ -128,6 +131,13 @@ func cutOutput(s string) (string, bool) {
 		return s, false
 	}
 
+	// The command line alone can fill the tail and push out the error above it.
+	if head, ok := withoutFrontendCommand(s); ok {
+		head, _ = cutOutput(head)
+
+		return head, true
+	}
+
 	tail := s[len(s)-maxOutputBytes:]
 	if i := strings.IndexByte(tail, '\n'); i >= 0 && i < len(tail)-1 {
 		return tail[i+1:], true
@@ -145,6 +155,20 @@ func cutOutput(s string) (string, bool) {
 	}
 
 	return tail, true
+}
+
+// withoutFrontendCommand is s before its last frontendCommandMark line, when only one more line follows it.
+func withoutFrontendCommand(s string) (string, bool) {
+	i := strings.LastIndex(s, frontendCommandMark)
+	if i < 0 || i > 0 && s[i-1] != '\n' {
+		return "", false
+	}
+
+	if command := strings.TrimSuffix(s[i+len(frontendCommandMark):], "\n"); strings.Contains(command, "\n") {
+		return "", false
+	}
+
+	return s[:i], true
 }
 
 // fileOf is the path a file URL names, percent-decoded; "" for any other URL.

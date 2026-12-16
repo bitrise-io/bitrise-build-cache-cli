@@ -156,6 +156,41 @@ func TestCutOutput_OneLongLine(t *testing.T) {
 	assert.Len(t, got, maxOutputBytes-1)
 }
 
+func TestAddOutputs_DropsATrailingFrontendCommand(t *testing.T) {
+	errorAndExcerpt := "/src/File07.swift:15:22: error: cannot convert value of type 'String' to specified type 'Int'\r" +
+		"15 |     let value: Int = \"not an int\"\r" +
+		"   |                      `- error: cannot convert value of type 'String' to specified type 'Int'\r"
+	command := "/usr/bin/swift-frontend -frontend -c" + strings.Repeat(" -Xcc -I/src/include", 400) + "\r"
+	require.Greater(t, len(command), maxOutputBytes)
+
+	tasks := diagnose(
+		activitylog.Command{Failed: true, Output: errorAndExcerpt + "Failed frontend command:\r" + command},
+		activitylog.Command{Failed: true, Output: "Failed frontend command:\r" + command},
+		activitylog.Command{Failed: true, Output: errorAndExcerpt + "Failed frontend command:\r/usr/bin/swift-frontend -c\r"},
+	)
+
+	assert.Equal(t, strings.ReplaceAll(errorAndExcerpt, "\r", "\n"), tasks[0].Output)
+	assert.True(t, tasks[0].OutputTruncated)
+	assert.Empty(t, tasks[1].Output, "a text that is only the block keeps none")
+	assert.True(t, tasks[1].OutputTruncated)
+	assert.Contains(t, tasks[2].Output, "Failed frontend command:\n", "a text within the cap is kept whole")
+	assert.False(t, tasks[2].OutputTruncated)
+}
+
+func TestCutOutput_KeepsAFrontendCommandThatIsNotTheTrailingBlock(t *testing.T) {
+	for name, ending := range map[string]string{
+		"no marker":            "last line\n",
+		"lines after its line": "Failed frontend command:\n/usr/bin/swift-frontend -c\nlast line\n",
+		"not a line start":     "echo Failed frontend command:\n/usr/bin/swift-frontend -c\n",
+	} {
+		got, cut := cutOutput(strings.Repeat("early line\n", 500) + ending)
+		assert.True(t, cut, name)
+		assert.True(t, strings.HasPrefix(got, "early line\n"), name)
+		assert.True(t, strings.HasSuffix(got, ending), name)
+		assert.LessOrEqual(t, len(got), maxOutputBytes, name)
+	}
+}
+
 func TestAddOutputs_OnlyTheFirstFailedTasks(t *testing.T) {
 	cmds := make([]activitylog.Command, maxOutputs+1)
 	for i := range cmds {
