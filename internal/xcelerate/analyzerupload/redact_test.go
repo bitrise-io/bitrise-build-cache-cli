@@ -4,7 +4,9 @@ package analyzerupload
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -256,6 +258,28 @@ func TestRedactor_MasksURLUserinfo(t *testing.T) {
 		"jdbc:microsoft:sqlserver://h:1433;User=u;Password=[REDACTED]",
 		"jdbc:jtds:sqlserver://[REDACTED]@h/db",
 	}, got.Tasks[0].Args)
+}
+
+func TestRedactor_StaysLinearInRepeatedMatches(t *testing.T) {
+	for name, tc := range map[string]struct {
+		r   Redactor
+		arg string
+	}{
+		"overlapping declared values": {
+			NewRedactor(map[string]string{EnvSecretKeyList: "A,B", "A": "aaaaa", "B": "aaaa"}, ""),
+			strings.Repeat("a", 200_000),
+		},
+		"URL userinfo": {Redactor{}, strings.Repeat("a://b@ ", 50_000)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			start := time.Now()
+			got := tc.r.Redact(argsReport(tc.arg)).Tasks[0].Args[0]
+
+			assert.NotContains(t, got, "aaaa")
+			assert.NotContains(t, got, "://b@")
+			assert.Less(t, time.Since(start), 3*time.Second)
+		})
+	}
 }
 
 func TestRedactor_RedactsTheBuildText(t *testing.T) {

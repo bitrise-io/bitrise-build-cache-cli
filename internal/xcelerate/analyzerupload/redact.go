@@ -2,6 +2,7 @@
 package analyzerupload
 
 import (
+	"bytes"
 	"cmp"
 	"regexp"
 	"slices"
@@ -170,14 +171,14 @@ type span struct {
 
 // markSecrets finds URL userinfo with and without the declared values blanked, so masking one cannot hide the other.
 func (r Redactor) markSecrets(s string) string {
-	spans := r.declaredSpans(s)
+	spans, blanked := r.declaredSpans(s)
 	userinfos := userinfoSpans(s)
-	if len(spans) > 0 {
-		userinfos = append(userinfos, userinfoSpans(fill(s, spans))...)
-	}
-
-	for _, userinfo := range userinfos {
-		spans = mergeUserinfo(spans, userinfo)
+	if len(spans) == 0 {
+		spans = userinfos
+	} else {
+		for _, userinfo := range append(userinfos, userinfoSpans(blanked)...) {
+			spans = mergeUserinfo(spans, userinfo)
+		}
 	}
 
 	if len(spans) == 0 {
@@ -198,40 +199,26 @@ func (r Redactor) markSecrets(s string) string {
 	return b.String()
 }
 
-// declaredSpans finds what masking each declared value in turn, longest first, would mask.
-func (r Redactor) declaredSpans(s string) []span {
+// declaredSpans finds what masking each declared value in turn, longest first, would mask, and returns s with those bytes blanked to NUL, which no declared value holds.
+func (r Redactor) declaredSpans(s string) ([]span, string) {
 	var spans []span
+	blanked := []byte(s)
 	for _, secret := range r.secretValues {
+		needle := []byte(secret)
 		for pos := 0; ; {
-			i := strings.Index(s[pos:], secret)
+			i := bytes.Index(blanked[pos:], needle)
 			if i < 0 {
 				break
 			}
 
-			sp := span{pos + i, pos + i + len(secret), secretMark}
-			if slices.ContainsFunc(spans, sp.overlaps) {
-				pos = sp.start + 1
-
-				continue
-			}
+			sp := span{pos + i, pos + i + len(needle), secretMark}
+			clear(blanked[sp.start:sp.end])
 			spans = append(spans, sp)
 			pos = sp.end
 		}
 	}
 
-	return spans
-}
-
-// fill blanks the spans with a byte any part of a URL may hold, so a declared value holding /, ?, # or a space cannot cut a userinfo short.
-func fill(s string, spans []span) string {
-	b := []byte(s)
-	for _, sp := range spans {
-		for i := sp.start; i < sp.end; i++ {
-			b[i] = 'x'
-		}
-	}
-
-	return string(b)
+	return spans, string(blanked)
 }
 
 func userinfoSpans(text string) []span {
