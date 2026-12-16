@@ -229,7 +229,7 @@ func TestRun_AnUnreadableLogLeavesOnlyWhatTheHostKnows(t *testing.T) {
 			require.NoError(t, err)
 
 			assert.Equal(t, buildanalyzer.PartialLogUnreadable, report.Partial)
-			assert.Equal(t, []string{"manifest", "build.db", "inputFiles"}, report.Unjoined)
+			assert.Equal(t, []string{"diagnostics", "manifest", "build.db", "inputFiles"}, report.Unjoined)
 			assert.Len(t, warnings, 1)
 			assert.Equal(t, prefixmap.HomeName+"/"+filepath.Base(fx.dd), report.Build.DerivedDataPath)
 
@@ -305,8 +305,8 @@ func TestRun_FailsWhenItsDeadlinePassesMidRun(t *testing.T) {
 	assert.Len(t, warnings, 1)
 }
 
-// A log out of the section layout is read flat: the report is the same but for the tasks' status, with a warning saying so.
-func TestRun_WarnsWhenTheLogIsReadFlat(t *testing.T) {
+// A log out of the section layout is read flat: the later stages still join, but its tasks carry no status or diagnostics.
+func TestRun_ALogReadFlatIsPartial(t *testing.T) {
 	fx := newRunFixture(t, true)
 	nested, warnings, err := buildanalyzer.Run(t.Context(), fx.log, buildanalyzer.RunOptions{})
 	require.NoError(t, err)
@@ -322,12 +322,21 @@ func TestRun_WarnsWhenTheLogIsReadFlat(t *testing.T) {
 	require.Len(t, warnings, 1)
 	require.ErrorIs(t, warnings[0], slf.ErrLayout)
 	require.ErrorContains(t, warnings[0], "read the log flat, without its nesting")
-	assert.Empty(t, flat.Partial)
-	assert.Empty(t, flat.Unjoined)
+	assert.Equal(t, buildanalyzer.PartialLogLayoutUnsupported, flat.Partial)
+	assert.Equal(t, []string{"diagnostics"}, flat.Unjoined)
 	assert.True(t, nested.Build.TaskStatusKnown)
 	assert.False(t, flat.Build.TaskStatusKnown)
 	nested.Build.TaskStatusKnown = false
-	assert.Equal(t, nested, flat)
+	flat.Partial, flat.Unjoined = "", nil
+	assert.Equal(t, nested, flat, "the plan, build.db and input files still join")
+
+	require.NoError(t, os.Remove(fx.db))
+	flat, warnings, err = buildanalyzer.Run(t.Context(), fx.log, buildanalyzer.RunOptions{})
+	require.NoError(t, err)
+
+	assert.Len(t, warnings, 2)
+	assert.Equal(t, buildanalyzer.PartialLogLayoutUnsupported, flat.Partial, "the first stage's reason")
+	assert.Equal(t, []string{"diagnostics", "build.db", "inputFiles"}, flat.Unjoined)
 }
 
 func TestRun_FailsOnlyWhenCtxEnds(t *testing.T) {

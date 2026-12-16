@@ -100,6 +100,21 @@ func TestProducer_UploadsAPartialReportAsIs(t *testing.T) {
 	assert.Equal(t, []string{"Invocation details uploaded id=inv-1"}, logger.lines("INFO"))
 }
 
+func TestProducer_UploadsALogReadFlat(t *testing.T) {
+	putter, sent := capturingPutter(nil)
+	p, _ := newTestProducer(t, putter, Budgets{}, reportRun(buildanalyzer.Report{
+		Partial:  buildanalyzer.PartialLogLayoutUnsupported,
+		Unjoined: []string{"diagnostics"},
+		Tasks:    []buildanalyzer.Task{{Key: "Ld /App", Ran: true}},
+	}))
+
+	spawnAndWait(t, p, Job{InvocationID: "inv-1", LogPath: existingLog(t)})
+
+	require.Len(t, sent(), 1)
+	assert.Contains(t, sent()[0], `"partial":"log-layout-unsupported"`)
+	assert.Contains(t, sent()[0], `"unjoined":["diagnostics"]`)
+}
+
 func TestProducer_SkipsAJobWithoutInvocationID(t *testing.T) {
 	run := &fakeRun{}
 	putter := okPutter()
@@ -414,7 +429,7 @@ func TestProducer_SkipsALogRunCannotRead(t *testing.T) {
 	p, logger := newTestProducer(t, putter, Budgets{}, func(_ context.Context, path string, _ buildanalyzer.RunOptions) (buildanalyzer.Report, []error, error) {
 		assert.NoError(t, os.Remove(path)) //nolint:testifylint // on the job goroutine, where FailNow is unsupported
 
-		return buildanalyzer.Report{Tasks: []buildanalyzer.Task{}, Partial: buildanalyzer.PartialLogUnreadable, Unjoined: []string{"manifest", "build.db", "inputFiles"}},
+		return buildanalyzer.Report{Tasks: []buildanalyzer.Task{}, Partial: buildanalyzer.PartialLogUnreadable, Unjoined: []string{"diagnostics", "manifest", "build.db", "inputFiles"}},
 			[]error{errors.New("open " + path + ": no such file or directory")}, nil
 	})
 
@@ -430,7 +445,7 @@ func TestProducer_SkipsALogRunRanOutOfTimeReading(t *testing.T) {
 	putter := okPutter()
 	logPath := existingLog(t)
 	p, logger := newTestProducer(t, putter, Budgets{}, reportRun(buildanalyzer.Report{
-		Tasks: []buildanalyzer.Task{}, Partial: buildanalyzer.PartialLogTimeout, Unjoined: []string{"manifest", "build.db", "inputFiles"},
+		Tasks: []buildanalyzer.Task{}, Partial: buildanalyzer.PartialLogTimeout, Unjoined: []string{"diagnostics", "manifest", "build.db", "inputFiles"},
 	}))
 
 	spawnAndWait(t, p, Job{InvocationID: "inv-1", LogPath: logPath})

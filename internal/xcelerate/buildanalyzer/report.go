@@ -17,15 +17,11 @@ func ReadReport(path string) (Report, error) {
 	return report, err
 }
 
-func readReport(ctx context.Context, path string) (Report, []error, error) {
+// readReport also returns why the log was read flat; nil when its section tree decoded.
+func readReport(ctx context.Context, path string) (Report, error, error) {
 	activity, err := activitylog.Read(ctx, path)
 	if err != nil {
 		return Report{}, nil, fmt.Errorf("read report: %w", err)
-	}
-
-	var warnings []error
-	if activity.Fallback != nil {
-		warnings = append(warnings, fmt.Errorf("read the log flat, without its nesting: %w", activity.Fallback))
 	}
 
 	report := Report{Build: BuildMeta{
@@ -46,7 +42,7 @@ func readReport(ctx context.Context, path string) (Report, []error, error) {
 	addDiagnostics(report.Tasks, activity.Commands)
 	addOutputs(report.Tasks, activity.Commands)
 
-	return report, warnings, nil
+	return report, activity.Fallback, nil
 }
 
 // Private — signature grammar
