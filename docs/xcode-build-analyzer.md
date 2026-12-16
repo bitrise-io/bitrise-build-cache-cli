@@ -1833,7 +1833,8 @@ key names one task.
 | S7 | `Run`, one entry point: a share of the deadline per stage with a 10 % reserve, `partial` and `unjoined`, a warning for each, build.db paired with the log by its mtime and a plan standing in for an unnamed one by its dir's, `build.planHash`, `build.derivedDataPath`, `build.iteration`, `build.scheme`, `build.command`. |
 | S9 | The wire contract: `analytics.PutInvocationDetails` (`{schemaVersion, report}` envelope, gzipped, `Version: 1`); `analyzerupload.Redactor`; golden v1 bodies (full, partial, synthetic edges), a field-classification guard and a field-coverage guard. |
 | S10 | `analyzerupload.Producer` and `Job`, gated by construction (a nil Producer runs nothing): `Spawn` never blocks; two jobs at once; host-set analysis and upload budgets (default 60 s and 20 s); `StopBy`, the host's exit deadline; a DerivedData's newest log unless it predates the build. |
-| S10b | The section-tree walk (`slf.Decode`, a flat read as its fallback); the join by a row's llbuild key, swift sub-events narrowed by key scope (`buildplan.KeyScope`); `Task.Failed`, `Cancelled`, `Diagnostics`, `Output` and their truncation flags, `build.taskStatusKnown`; `partial` `log-layout-unsupported` and `unjoined` `diagnostics`. |
+| S10a | The section-tree walk (`slf.Decode`, a flat read as its fallback). |
+| S10b | The join by a row's llbuild key, swift sub-events narrowed by key scope (`buildplan.KeyScope`); `Task.Failed`, `Cancelled`, `Diagnostics`, `Output` and their truncation flags, `build.taskStatusKnown`; `partial` `log-layout-unsupported` and `unjoined` `diagnostics`. |
 | S11 | The details-upload switch and the wrapper host. |
 | S12 | The proxy hosts (enricher, wrapperless emitter) with the shutdown budget. |
 
@@ -1944,12 +1945,13 @@ and ~425 MiB for two; ~230 and ~470 MiB at 5 edges per task (119 MB of
 JSON). Re-measured on one such report (5 edges per task, 104 MB of JSON)
 with the most diagnostics and output the caps let through (1,000
 diagnostics of 1 KiB, 100 outputs of 4 KiB): ~255 MiB for one job and
-507–512 MiB for two, against 488–502 MiB without them; at 2,000
-diagnostics two jobs reached 505–524 MiB, hence the 1,000 cap. Reading a
-log holds its whole section tree, every message included, until the
-Tasks are built: a synthetic log of 15,000 commands with 20 messages each
-peaks at ~280 MiB with empty messages and ~480 MiB with 256 B messages and
-1 KiB of text per command, whatever the caps.
+507–512 MiB for two, against 476–519 MiB without them (492–500 MiB
+before S10b); at 2,000 diagnostics two jobs reached 505–524 MiB, hence
+the 1,000 cap. Reading a log holds its whole section tree, every message
+included, until the Tasks are built: a synthetic log of 15,000 commands
+with 20 messages each peaks, for one job, at ~280 MiB with empty
+messages, ~480 MiB with 256 B messages and 1 KiB of text per command,
+and ~1.17 GiB with 1 KiB messages and 4 KiB of text, whatever the caps.
 
 The proxy reads the switch, its env override included, and the secret
 values it masks at its start; a later shell `export` misses them. On
