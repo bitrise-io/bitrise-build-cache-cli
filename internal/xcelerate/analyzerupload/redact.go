@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/buildanalyzer"
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/prefixmap"
 )
 
 // EnvSecretKeyList names the envs whose values are secrets.
@@ -58,7 +59,7 @@ var _ redactor = Redactor{}
 // Redactor masks secrets in, and scrubs the home dir from, a Report's argv and free-text fields.
 type Redactor struct {
 	secretValues []string
-	homes        []string
+	home         string
 }
 
 // NewRedactor also masks the values of the envs EnvSecretKeyList names, and scrubs home unless it is empty, relative or /.
@@ -73,7 +74,7 @@ func NewRedactor(envs map[string]string, home string) Redactor {
 	// Longest first, so a secret containing another is masked whole.
 	slices.SortFunc(values, func(a, b string) int { return cmp.Or(cmp.Compare(len(b), len(a)), strings.Compare(a, b)) })
 
-	return Redactor{secretValues: slices.Compact(values), homes: homeForms(home)}
+	return Redactor{secretValues: slices.Compact(values), home: prefixmap.CleanRoot(home)}
 }
 
 // Redact returns a redacted copy of rep, leaving rep intact; the copy shares unredacted slices with rep, so treat it as read-only.
@@ -104,7 +105,7 @@ func (r Redactor) Redact(rep buildanalyzer.Report) buildanalyzer.Report {
 func (r Redactor) redact(s string, rule func(string) string) string {
 	s = rule(r.markSecrets(s))
 
-	return scrubHome(strings.ReplaceAll(strings.ReplaceAll(s, secretMark, redactedValue), userinfoMark, redactedValue), r.homes)
+	return scrubHome(strings.ReplaceAll(strings.ReplaceAll(s, secretMark, redactedValue), userinfoMark, redactedValue), r.home)
 }
 
 // redactArg masks the VALUE of a leading or joined secret-keyed pair to the end of the argument, spaces included, then redacts the argument as text.
