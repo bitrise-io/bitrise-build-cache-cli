@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/url"
 	"os/exec"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -380,7 +381,7 @@ func validateHTTPEndpoint(endpoint string) error {
 
 	// Activation logs the endpoints, so credentials in them would end up in build logs.
 	if u.User != nil {
-		return fmt.Errorf("%q can't have credentials", endpoint)
+		return errEndpointCredentials
 	}
 
 	// The plugin appends a path, which a query or fragment would swallow.
@@ -418,7 +419,7 @@ func validateGRPCEndpoint(endpoint string) error {
 	}
 
 	if u.User != nil {
-		return fmt.Errorf("%q can't have credentials", endpoint)
+		return errEndpointCredentials
 	}
 
 	if !javaURIHost(u) {
@@ -432,6 +433,12 @@ func validateGRPCEndpoint(endpoint string) error {
 	return nil
 }
 
+// Echoing the URL would print the password into build logs.
+var errEndpointCredentials = errors.New("an analytics endpoint can't have credentials")
+
+// hostLabel is an RFC 2396 domain label, the only kind java.net.URI reads a host from.
+var hostLabel = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?$`)
+
 // javaURIHost reports whether java.net.URI, which the plugin parses the gRPC endpoint with, finds a host in u.
 func javaURIHost(u *url.URL) bool {
 	host := u.Hostname()
@@ -439,13 +446,20 @@ func javaURIHost(u *url.URL) bool {
 		return strings.HasPrefix(u.Host, "[")
 	}
 
-	for _, label := range strings.Split(host, ".") {
-		if label == "" || strings.HasPrefix(label, "-") || strings.HasSuffix(label, "-") || strings.Contains(label, "_") {
+	if ip := net.ParseIP(host); ip != nil && ip.To4() != nil {
+		return true
+	}
+
+	labels := strings.Split(strings.TrimSuffix(host, "."), ".")
+	for _, label := range labels {
+		if !hostLabel.MatchString(label) {
 			return false
 		}
 	}
 
-	return true
+	top := labels[len(labels)-1]
+
+	return top[0] >= 'A' && top[0] <= 'Z' || top[0] >= 'a' && top[0] <= 'z'
 }
 
 func parsePort(text string) (int, error) {
