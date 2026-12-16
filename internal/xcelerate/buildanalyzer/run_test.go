@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/paths"
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcactivitylog/slf"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcactivitylog/slf/slftest"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/buildanalyzer"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/buildanalyzer/builddb/builddbtest"
@@ -304,6 +305,28 @@ func TestRun_FailsWhenItsDeadlinePassesMidRun(t *testing.T) {
 	assert.Len(t, warnings, 1)
 }
 
+// A log out of the section layout is read flat: the report is the same, with a warning saying so.
+func TestRun_WarnsWhenTheLogIsReadFlat(t *testing.T) {
+	fx := newRunFixture(t, true)
+	nested, warnings, err := buildanalyzer.Run(t.Context(), fx.log, buildanalyzer.RunOptions{})
+	require.NoError(t, err)
+	require.Empty(t, warnings)
+
+	tasks := runLogTasks(true)
+	tasks[0].Trailing = []int64{0, 0}
+	require.NoError(t, os.WriteFile(fx.log, slftest.BuildLog(t, "Build App", runStart, runFinish, tasks), 0o600))
+
+	flat, warnings, err := buildanalyzer.Run(t.Context(), fx.log, buildanalyzer.RunOptions{})
+	require.NoError(t, err)
+
+	require.Len(t, warnings, 1)
+	require.ErrorIs(t, warnings[0], slf.ErrLayout)
+	require.ErrorContains(t, warnings[0], "read the log flat, without its nesting")
+	assert.Empty(t, flat.Partial)
+	assert.Empty(t, flat.Unjoined)
+	assert.Equal(t, nested, flat)
+}
+
 func TestRun_FailsOnlyWhenCtxEnds(t *testing.T) {
 	fx := newRunFixture(t, true)
 	ctx, cancel := context.WithCancel(t.Context())
@@ -337,6 +360,19 @@ func newRunFixture(t *testing.T, named bool) runFixture {
 	require.NoError(t, os.WriteFile(filepath.Join(planDir, paths.XcodeBuildRequestFileName), []byte(request), 0o600))
 	require.NoError(t, os.Chtimes(planDir, info.ModTime(), info.ModTime()))
 
+	require.NoError(t, os.MkdirAll(paths.XcodeBuildLogsDir(fx.dd), 0o755))
+	fx.log = filepath.Join(paths.XcodeBuildLogsDir(fx.dd), "build.xcactivitylog")
+	require.NoError(t, os.WriteFile(fx.log, slftest.BuildLog(t, "Build App", runStart, runFinish, runLogTasks(named)), 0o600))
+
+	fx.db = filepath.Join(paths.XcodeBuildDataDir(fx.dd), paths.XcodeBuildDBFileName)
+	builddbtest.Write(t, fx.db, 2, ownRows(fx))
+	stampRunBuildDB(t, fx.db, 0)
+
+	return fx
+}
+
+// runLogTasks are the fixture log's command sections, CreateBuildDescription last when named.
+func runLogTasks(named bool) []slftest.Section {
 	tasks := []slftest.Section{{
 		Title:     "Compile A",
 		Signature: "SwiftCompile A.swift (in target 'App' from project 'App')",
@@ -348,15 +384,7 @@ func newRunFixture(t *testing.T, named bool) runFixture {
 		tasks = append(tasks, slftest.CreateBuildDescription(ownPlan, runStart))
 	}
 
-	require.NoError(t, os.MkdirAll(paths.XcodeBuildLogsDir(fx.dd), 0o755))
-	fx.log = filepath.Join(paths.XcodeBuildLogsDir(fx.dd), "build.xcactivitylog")
-	require.NoError(t, os.WriteFile(fx.log, slftest.BuildLog(t, "Build App", runStart, runFinish, tasks), 0o600))
-
-	fx.db = filepath.Join(paths.XcodeBuildDataDir(fx.dd), paths.XcodeBuildDBFileName)
-	builddbtest.Write(t, fx.db, 2, ownRows(fx))
-	stampRunBuildDB(t, fx.db, 0)
-
-	return fx
+	return tasks
 }
 
 // ownRows are the fixture build's rows: Own's at iteration 2, and OwnLink's kept from iteration 1.

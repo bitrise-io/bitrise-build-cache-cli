@@ -2,7 +2,6 @@
 package activitylog
 
 import (
-	"cmp"
 	"compress/gzip"
 	"context"
 	"encoding/hex"
@@ -24,9 +23,13 @@ import (
 type Log struct {
 	Build    Build
 	Commands []Command
+	// Fallback is why the log was read flat, without its nesting; nil when its section tree decoded.
+	Fallback error
+	// StatusKnown is whether Commands carry Failed and Cancelled: only SLF 13's are verified.
+	StatusKnown bool
 }
 
-// Build is the log's longest build section.
+// Build is the log's longest build section; DescriptionHash is from its top-level section's subtree, or its window when read flat.
 type Build struct {
 	Title      string
 	StartedAt  time.Time
@@ -36,13 +39,39 @@ type Build struct {
 	DescriptionHash string
 }
 
-// Command is a single IDEActivityLogCommandInvocationSection.
+// Command is a single IDEActivityLogCommandInvocationSection; a log read flat sets only Signature, StartedAt and Duration, and Parent to NoParent.
 type Command struct {
 	// Signature is the section signature, e.g.
 	// `Ld /path/Foo.app/Foo normal (in target 'Foo' from project 'Foo')`.
 	Signature string
 	StartedAt time.Time
 	Duration  time.Duration
+	// Parent is the index in Log.Commands of the nearest command containing this one, else NoParent.
+	Parent int
+	// LLBuildKey is the task's llbuild key: the section's xcbuildSignature hex-decoded, when it is 0x00 and the key.
+	LLBuildKey string
+	// Output is the section's own text, as written (lines end in \r).
+	Output string
+	// Failed is the first status int, unless Cancelled; false unless Log.StatusKnown.
+	Failed bool
+	// Cancelled is the second status int; false unless Log.StatusKnown.
+	Cancelled bool
+	// Messages are the section's own messages, without their sub-messages.
+	Messages []Message
+}
+
+// NoParent is a Command's Parent when no command contains it.
+const NoParent = -1
+
+type Message struct {
+	// Severity is Xcode's: 0 a note, 1 a warning, 2 an error.
+	Severity int
+	Title    string
+	// URL is the message's document URL; empty when it has no location.
+	URL string
+	// Line and Column are 1-based; 0 when the location has no text position.
+	Line   int
+	Column int
 }
 
 // Read decompresses a .xcactivitylog and returns its primary build and one
@@ -67,7 +96,23 @@ func Read(ctx context.Context, path string) (Log, error) {
 		return Log{}, fmt.Errorf("read xcactivitylog body: %w", err)
 	}
 
-	return parse(body)
+	return readBody(body)
+}
+
+// readBody reads body's section tree, else walks it flat; a token error fails both.
+func readBody(body []byte) (Log, error) {
+	log, treeErr := decodeTree(body)
+	if treeErr == nil {
+		return log, nil
+	}
+
+	log, err := parse(body)
+	if err != nil {
+		return Log{}, err
+	}
+	log.Fallback = treeErr
+
+	return log, nil
 }
 
 // MostRecent walks DerivedData/Logs/Build/*.xcactivitylog under
@@ -148,20 +193,25 @@ func parse(body []byte) (Log, error) {
 	}
 	st.flush()
 
-	build := pickPrimaryBuild(st.builds)
-	build.DescriptionHash = st.buildDescriptionFor(build)
+	var build Build
+	if i := primaryBuild(st.builds); i >= 0 {
+		build = st.builds[i]
+		build.DescriptionHash = st.buildDescriptionFor(build)
+	}
 
 	return Log{Build: build, Commands: st.commands}, nil
 }
 
-// pickPrimaryBuild returns the longest build section, nested ones included
-// (the walker is flat); ties keep the first.
-func pickPrimaryBuild(builds []Build) Build {
-	if len(builds) == 0 {
-		return Build{}
+// primaryBuild is the index of the longest build section, nested ones included; ties keep the first, -1 when none.
+func primaryBuild(builds []Build) int {
+	primary := -1
+	for i, b := range builds {
+		if primary < 0 || b.Duration > builds[primary].Duration {
+			primary = i
+		}
 	}
 
-	return slices.MaxFunc(builds, func(a, b Build) int { return cmp.Compare(a.Duration, b.Duration) })
+	return primary
 }
 
 // parseState is the walker's working set.
@@ -309,6 +359,7 @@ func commandFromFields(fields []slf.Token) (Command, bool) {
 		Signature: h.signature,
 		StartedAt: absoluteTimeToTime(h.started),
 		Duration:  durationBetween(h.started, h.stopped),
+		Parent:    NoParent,
 	}, true
 }
 
