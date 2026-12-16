@@ -2,7 +2,11 @@
 // its executed command sections — see docs/xcode-build-analyzer.md.
 package buildanalyzer
 
-import "time"
+import (
+	"time"
+
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/prefixmap"
+)
 
 // Task is a single IDEActivityLogCommandInvocationSection, extended with
 // manifest-sourced Planned/Ran/Inputs/Outputs when a manifest join succeeds.
@@ -178,4 +182,5 @@ type Report struct { //nolint:recvcheck // WriteJSON takes a value so a Report p
 
 	// taskKeys maps a joined Command's manifest key to the Task.Key that represents it.
 	taskKeys map[string]string
+	roots    prefixmap.Roots
 }

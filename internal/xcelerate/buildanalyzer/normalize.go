@@ -38,7 +38,11 @@ func (r *Report) NormalizePaths(roots prefixmap.Roots) {
 	r.RootCauseKeys = renameSorted(r.RootCauseKeys, rename)
 	r.InputFiles = normalizeInputFiles(r.InputFiles, mapper)
 	r.taskKeys = nil
+	r.roots = roots
 }
+
+// PathRoots are the roots NormalizePaths mapped, zero before it ran.
+func (r Report) PathRoots() prefixmap.Roots { return r.roots }
 
 // Private — path normalization
 

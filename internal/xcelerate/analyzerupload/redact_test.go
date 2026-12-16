@@ -552,6 +552,44 @@ func TestRedactor_MasksACRLFSecretAFailedScriptEchoesBelowTheCaps(t *testing.T) 
 	assert.Equal(t, "bad key:\n[REDACTED]", got.Diagnostics[0].Message)
 }
 
+func TestRedactor_MasksADeclaredValueAsNormalizePathsRewroteIt(t *testing.T) {
+	const (
+		home      = "/Users/u"
+		backup    = "backup " + home + "/vault-password-0123456789"
+		inProject = home + "/src/app/.secrets/token-0123456789"
+	)
+	rep := buildanalyzer.Report{
+		Build: buildanalyzer.BuildMeta{Command: "restore " + inProject},
+		Tasks: []buildanalyzer.Task{{
+			Args:        []string{"-key", inProject},
+			Diagnostics: []buildanalyzer.Diagnostic{{Message: "restore failed: " + backup}, {Message: "missing " + inProject}},
+			Output:      "+ " + backup + "\nls " + home + "/vault-password-0123456789\n",
+		}},
+	}
+	rep.NormalizePaths(prefixmap.Roots{Home: home, ProjectDir: home + "/src/app"})
+	require.Equal(t, "restore failed: backup /^home/vault-password-0123456789", rep.Tasks[0].Diagnostics[0].Message)
+	require.Equal(t, "missing /^src/.secrets/token-0123456789", rep.Tasks[0].Diagnostics[1].Message)
+
+	got := NewRedactor(map[string]string{EnvSecretKeyList: "BACKUP,TOKEN", "BACKUP": backup, "TOKEN": inProject}, home).Redact(rep)
+
+	task := got.Tasks[0]
+	assert.Equal(t, "restore [REDACTED]", got.Build.Command)
+	assert.Equal(t, []string{"-key", "[REDACTED]"}, task.Args)
+	assert.Equal(t, "restore failed: [REDACTED]", task.Diagnostics[0].Message)
+	assert.Equal(t, "missing [REDACTED]", task.Diagnostics[1].Message)
+	assert.Equal(t, "+ [REDACTED]\nls [REDACTED]\n", task.Output, "the value, then its piece")
+}
+
+func TestRedactor_KeepsTheRootADeclaredValueIsAlone(t *testing.T) {
+	const project = "/Users/u/src/app"
+	rep := buildanalyzer.Report{Tasks: []buildanalyzer.Task{{Output: project + "/App.swift:1: error"}}}
+	rep.NormalizePaths(prefixmap.Roots{ProjectDir: project})
+
+	got := NewRedactor(map[string]string{EnvSecretKeyList: "DIR", "DIR": project}, "").Redact(rep)
+
+	assert.Equal(t, "/^src/App.swift:1: error", got.Tasks[0].Output)
+}
+
 func TestRedactor_KeepsPEMArmourWordsOutsideTheSecret(t *testing.T) {
 	r := NewRedactor(map[string]string{EnvSecretKeyList: "KEY", "KEY": pemKey("\n")}, "")
 	const text = "PRIVATE KEY BEGIN END\n-----BEGIN CERTIFICATE-----\nMIIBpublic\n-----END CERTIFICATE-----\n"

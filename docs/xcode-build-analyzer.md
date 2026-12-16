@@ -511,10 +511,13 @@ whose key names a secret (`TOKEN`, `SECRET`, `PASS`, `API_KEY`,
 `PRIVATE_KEY`, `AUTH`, `SESSION`, `CREDENTIAL`, …), alone or joined to
 others by `?`, `#`, `&`, `;` or `,`, as in a URL; a URL's userinfo; and
 every value (4+ characters) of the env vars `BITRISE_SECRET_ENV_KEY_LIST`
-names, as declared and with its line endings as `\n`. `message` and
+names, as declared, with its line endings as `\n` and with its paths'
+roots by the virtual names `NormalizePaths` gave them, unless that leaves
+only a virtual name. `message` and
 `output`, the only fields cut, also lose each of a multi-word value's
 whitespace-separated pieces of 8+ characters, PEM armour's dashes left
-out, so a cut through it leaves no piece of 8+ characters unmasked.
+out and their roots renamed the same way, so a cut through it leaves no
+piece of 8+ characters unmasked.
 Each becomes `[REDACTED]`. The home dir left in
 them, raw or percent-encoded, as inside a `file://` URL, becomes `/^home`.
 Keys and paths are normalized, never masked, as other fields reference them

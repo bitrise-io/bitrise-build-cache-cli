@@ -76,6 +76,7 @@ func assertJoinedAndNormalized(ctx context.Context, t *testing.T, fx runFixture)
 	}, reasons(report))
 	assert.Equal(t, "01ba4719c80b6fe9", taskByKey(t, report, "Own").ValueHash)
 	assert.Equal(t, []buildanalyzer.InputFile{{Path: prefixmap.ProjectName + "/A.swift", Readers: 1, Missing: true}}, report.InputFiles)
+	assert.Equal(t, prefixmap.Roots{Home: filepath.Dir(fx.dd), ProjectDir: fx.project, DerivedDataPath: fx.dd}, report.PathRoots(), "the roots PlanRoots filled in")
 
 	body, err := json.Marshal(report)
 	require.NoError(t, err)
