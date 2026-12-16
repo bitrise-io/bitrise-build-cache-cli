@@ -144,6 +144,43 @@ func TestReadReport_ASectionWithoutAKeyJoinsItsParentsScopesDriver(t *testing.T)
 	}
 }
 
+func TestReadReport_ASectionWhoseKeyHasNoScopeJoinsItsParentsScopesDriver(t *testing.T) {
+	const (
+		base    = 812533954.0
+		clause  = " (in target 'Shared' from project 'TwoSDK')"
+		batch   = `SwiftCompile normal arm64 Compiling\ Shared.swift /src/Shared.swift`
+		perFile = "SwiftCompile normal arm64 /src/Shared.swift"
+	)
+	keyed := func(sdk, description string) string {
+		return hex.EncodeToString(append([]byte{0x00}, sharedKey(0, sdk, description)...))
+	}
+	sections := make([]slftest.Section, 0, 2)
+	for _, sdk := range []string{macosSDK, simulatorSDK} {
+		sections = append(sections, slftest.Section{
+			Title:            batch,
+			Signature:        batch + clause,
+			Started:          base + 1,
+			Stopped:          base + 2,
+			XCBuildSignature: keyed(sdk, strings.ReplaceAll(batch, `\ `, " ")),
+			Children: []slftest.Section{{
+				Title: perFile, Signature: perFile + clause, Started: base + 1, Stopped: base + 2,
+				XCBuildSignature: keyed(sdk, "SwiftCompile normal arm64 a signature its key does not end"),
+			}},
+		})
+	}
+	path := slftest.WriteLog(t, "build.xcactivitylog", slftest.BuildLog(t, "Build TwoSDK", base, base+10, sections))
+
+	report, err := buildanalyzer.ReadReport(path)
+	require.NoError(t, err)
+	buildanalyzer.JoinManifest(&report, buildplan.Manifest{Commands: sharedDrivers("normal arm64")})
+
+	plain := "SwiftDriver Compilation Shared normal arm64 com.apple.xcode.tools.swift.compiler"
+	require.GreaterOrEqual(t, len(report.Tasks), 4)
+	for i, want := range []string{sharedKey(2, macosSDK, plain), sharedKey(2, macosSDK, plain), sharedKey(2, simulatorSDK, plain), sharedKey(2, simulatorSDK, plain)} {
+		assert.Equal(t, want, report.Tasks[i].ManifestKey, report.Tasks[i].Key)
+	}
+}
+
 func TestReadReport_NoCommands(t *testing.T) {
 	path := slftest.WriteLog(t, "empty.xcactivitylog", slftest.BuildLog(t, "Build Empty", 812533954, 812533955, nil))
 

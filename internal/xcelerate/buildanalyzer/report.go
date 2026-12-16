@@ -34,7 +34,7 @@ func readReport(ctx context.Context, path string) (Report, error, error) {
 	}}
 	for _, cmd := range activity.Commands {
 		task := taskFromCommand(cmd)
-		if cmd.LLBuildKey == "" && cmd.Parent != activitylog.NoParent {
+		if task.scope == "" && cmd.Parent != activitylog.NoParent {
 			task.scope = report.Tasks[cmd.Parent].scope
 		}
 		report.Tasks = append(report.Tasks, task)
