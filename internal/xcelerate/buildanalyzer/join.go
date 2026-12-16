@@ -32,6 +32,7 @@ func JoinManifest(report *Report, manifest buildplan.Manifest) {
 		entry := &entries[i]
 		if driver, ok := parseSwiftDriver(entry.cmd); ok {
 			entry.project = driver.project
+			entry.scope = keyScope(entry.manifestKey, entry.cmd.Description)
 			swiftDrivers.add(driver, *entry)
 		}
 
@@ -244,6 +245,7 @@ func matchSwiftDriver(tasks []Task, i int, swiftDrivers swiftDriverIndex) (comma
 		}
 	}
 
+	driver.scope = tasks[i].scope
 	entry, lookup := swiftDrivers.find(driver)
 	// A plan with no Requirements driver emits the module in the plain one.
 	if lookup == driverMissing && driver.requirements {
@@ -266,14 +268,14 @@ const (
 const swiftRequirementsDriverTool = "swift-driver-compilation-requirement"
 
 // swiftDriver names a target's swift driver command for one `<variant> <arch>`,
-// and the project it belongs to, "" when unknown.
+// and the project and key scope it belongs to, "" when unknown.
 type swiftDriver struct {
-	target, variantArch, project string
-	requirements                 bool
+	target, variantArch, project, scope string
+	requirements                        bool
 }
 
 // swiftDriverIndex lists each driver slot's Commands, keyed by a swiftDriver
-// with no project.
+// with no project or scope.
 type swiftDriverIndex map[swiftDriver][]commandEntry
 
 type driverLookup int
@@ -285,15 +287,15 @@ const (
 )
 
 func (idx swiftDriverIndex) add(driver swiftDriver, entry commandEntry) {
-	driver.project = ""
+	driver.project, driver.scope = "", ""
 	idx[driver] = append(idx[driver], entry)
 }
 
 // find returns driver's slot's lone Command, else the single one of its
-// project; driverAmbiguous when no single one is.
+// scope, else of its project; driverAmbiguous when no single one is.
 func (idx swiftDriverIndex) find(driver swiftDriver) (commandEntry, driverLookup) {
-	project := driver.project
-	driver.project = ""
+	project, scope := driver.project, driver.scope
+	driver.project, driver.scope = "", ""
 	cands := idx[driver]
 
 	switch len(cands) {
@@ -304,23 +306,32 @@ func (idx swiftDriverIndex) find(driver swiftDriver) (commandEntry, driverLookup
 		return cands[0], driverFound
 	}
 
+	if hit, ok := single(cands, func(c commandEntry) bool { return scope != "" && c.scope == scope }); ok {
+		return hit, driverFound
+	}
+
+	if hit, ok := single(cands, func(c commandEntry) bool { return c.project != "" && c.project == project }); ok {
+		return hit, driverFound
+	}
+
+	return commandEntry{}, driverAmbiguous
+}
+
+// single returns the one of cands that fits; false when none or several do.
+func single(cands []commandEntry, fits func(commandEntry) bool) (commandEntry, bool) {
 	var (
 		hit     commandEntry
 		matches int
 	)
 
 	for _, c := range cands {
-		if c.project != "" && c.project == project {
+		if fits(c) {
 			hit = c
 			matches++
 		}
 	}
 
-	if matches != 1 {
-		return commandEntry{}, driverAmbiguous
-	}
-
-	return hit, driverFound
+	return hit, matches == 1
 }
 
 // swiftVariantArch returns the leading `<variant> <arch>` pair, as in `normal arm64 …`.
@@ -334,13 +345,23 @@ func swiftVariantArch(s string) string {
 }
 
 // commandEntry is a described Command with what its manifest key encodes,
-// and, for a swift driver, the project its intermediates dir names.
+// and, for a swift driver, the project its intermediates dir names and its key scope.
 type commandEntry struct {
 	manifestKey string
 	target      string
 	project     string
+	scope       string
 	priority    int
 	cmd         buildplan.Command
+}
+
+// keyScope is buildplan.KeyScope of a key and description, both as the join matches them.
+func keyScope(key, description string) string {
+	if key == "" {
+		return ""
+	}
+
+	return buildplan.KeyScope(normalizeMatchKey(key), normalizeMatchKey(description))
 }
 
 // deriveDependencies emits one edge per pair of Commands where one inputs a

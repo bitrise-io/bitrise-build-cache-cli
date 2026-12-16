@@ -95,6 +95,26 @@ func TestParseKey(t *testing.T) {
 	}
 }
 
+func TestKeyScope(t *testing.T) {
+	const (
+		guid   = "3bebe025f6553e4f4763e06c2b1fbff0a44a791fbff50acbc3175a13e3689a81"
+		ld     = "Ld /dd/Nuke normal"
+		shared = "target-Shared-PACKAGE-TARGET:Shared-SDKROOT:iphonesimulator27.0:SDK_VARIANT:iphonesimulator:Debug:"
+	)
+	for name, tc := range map[string]struct{ key, description, want string }{
+		"a target's guid":           {"P2:target-Nuke-" + guid + "-SDKROOT:macosx27.2:SDK_VARIANT:macos:Debug:" + ld, ld, "target-Nuke-" + guid + "-SDKROOT:macosx27.2:SDK_VARIANT:macos:Debug:"},
+		"a package target":          {"P2:" + shared + "SwiftEmitModule normal arm64 Emitting module for Shared", "SwiftEmitModule normal arm64 Emitting module for Shared", shared},
+		"another priority":          {"P0:" + shared + ld, ld, shared},
+		"untargeted":                {"P0:::CreateBuildDirectory /dd/Build/Products", "CreateBuildDirectory /dd/Build/Products", "::"},
+		"another description":       {"P0:" + shared + ld, "Ld /dd/Other normal", ""},
+		"a description's tail only": {"P0:" + shared + ld, "Nuke normal", ""},
+		"no priority":               {shared + ld, ld, ""},
+		"no description":            {"P0:" + shared, "", ""},
+	} {
+		assert.Equal(t, tc.want, buildplan.KeyScope(tc.key, tc.description), name)
+	}
+}
+
 // planHash is the i-th 32-hex build plan name, ordered by name as i is.
 func planHash(i int) string { return fmt.Sprintf("%032x", i) }
 

@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"io/fs"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -96,6 +97,50 @@ func TestReadReport_JoinsByTheSectionsLLBuildKey(t *testing.T) {
 	require.Len(t, report.Tasks, 2)
 	assert.Equal(t, macos, report.Tasks[0].ManifestKey)
 	assert.Equal(t, simulator, report.Tasks[1].ManifestKey)
+}
+
+// A per-file or file-less row names no key, so it takes the key scope of the batch or emit-module section holding it.
+func TestReadReport_ASectionWithoutAKeyJoinsItsParentsScopesDriver(t *testing.T) {
+	const (
+		base    = 812533954.0
+		clause  = " (in target 'Shared' from project 'TwoSDK')"
+		batch   = `SwiftCompile normal arm64 Compiling\ Shared.swift /src/Shared.swift`
+		emit    = `SwiftEmitModule normal arm64 Emitting\ module\ for\ Shared`
+		perFile = "SwiftCompile normal arm64 /src/Shared.swift"
+		noFile  = "SwiftCompile normal arm64"
+	)
+	keyed := func(sdk, signature string) string {
+		return hex.EncodeToString(append([]byte{0x00}, sharedKey(0, sdk, strings.ReplaceAll(signature, `\ `, " "))...))
+	}
+	job := func(sdk, signature, child string) slftest.Section {
+		return slftest.Section{
+			Title:            signature,
+			Signature:        signature + clause,
+			Started:          base + 1,
+			Stopped:          base + 2,
+			XCBuildSignature: keyed(sdk, signature),
+			Children:         []slftest.Section{{Title: child, Signature: child + clause, Started: base + 1, Stopped: base + 2}},
+		}
+	}
+	sections := make([]slftest.Section, 0, 4)
+	for _, sdk := range []string{macosSDK, simulatorSDK} {
+		sections = append(sections, job(sdk, batch, perFile), job(sdk, emit, noFile))
+	}
+	path := slftest.WriteLog(t, "build.xcactivitylog", slftest.BuildLog(t, "Build TwoSDK", base, base+10, sections))
+
+	report, err := buildanalyzer.ReadReport(path)
+	require.NoError(t, err)
+	buildanalyzer.JoinManifest(&report, buildplan.Manifest{Commands: sharedDrivers("normal arm64")})
+
+	require.Len(t, report.Tasks, 8, "every driver joins a row")
+	plain := "SwiftDriver Compilation Shared normal arm64 com.apple.xcode.tools.swift.compiler"
+	reqs := "SwiftDriver Compilation Requirements Shared normal arm64 com.apple.xcode.tools.swift.compiler"
+	for i, want := range []string{
+		sharedKey(2, macosSDK, plain), sharedKey(2, macosSDK, plain), sharedKey(2, macosSDK, reqs), sharedKey(2, macosSDK, reqs),
+		sharedKey(2, simulatorSDK, plain), sharedKey(2, simulatorSDK, plain), sharedKey(2, simulatorSDK, reqs), sharedKey(2, simulatorSDK, reqs),
+	} {
+		assert.Equal(t, want, report.Tasks[i].ManifestKey, report.Tasks[i].Key)
+	}
 }
 
 func TestReadReport_NoCommands(t *testing.T) {

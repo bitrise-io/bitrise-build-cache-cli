@@ -103,6 +103,24 @@ func ParseKey(key string) (int, string) {
 	return priority, m[2]
 }
 
+// priorityPrefixRegexp matches a manifest key's `P<N>:`.
+//
+//nolint:gochecknoglobals // compiled once, read-only
+var priorityPrefixRegexp = regexp.MustCompile(`^P\d+:`)
+
+// KeyScope returns what key holds between its `P<N>:` and description, its last `:` included: the
+// configured target and configuration, `::` on an untargeted key; "" when key does not end in `:`
+// and description.
+func KeyScope(key, description string) string {
+	prefix := priorityPrefixRegexp.FindString(key)
+	scope, ok := strings.CutSuffix(key[len(prefix):], description)
+	if prefix == "" || description == "" || !ok || !strings.HasSuffix(scope, ":") {
+		return ""
+	}
+
+	return scope
+}
+
 // Container returns the absolute project, workspace or Swift package path the plan builds, from
 // the build-request.json beside manifestPath; "" when unknown.
 func Container(manifestPath string) string {

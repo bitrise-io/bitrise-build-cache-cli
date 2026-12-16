@@ -92,6 +92,8 @@ type Task struct {
 
 	// llbuildKey is the llbuild key the Task's log section names; "" when it names none.
 	llbuildKey string
+	// scope is its llbuild key's configured target and configuration, else its parent section's.
+	scope string
 }
 
 // BuildMeta is the log's longest build section.

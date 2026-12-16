@@ -36,7 +36,11 @@ func readReport(ctx context.Context, path string) (Report, []error, error) {
 		BuildDescriptionHash: activity.Build.DescriptionHash,
 	}}
 	for _, cmd := range activity.Commands {
-		report.Tasks = append(report.Tasks, taskFromCommand(cmd))
+		task := taskFromCommand(cmd)
+		if cmd.LLBuildKey == "" && cmd.Parent != activitylog.NoParent {
+			task.scope = report.Tasks[cmd.Parent].scope
+		}
+		report.Tasks = append(report.Tasks, task)
 	}
 
 	return report, warnings, nil
@@ -53,6 +57,7 @@ func taskFromCommand(cmd activitylog.Command) Task {
 		Duration:   cmd.Duration,
 		Ran:        true,
 		llbuildKey: cmd.LLBuildKey,
+		scope:      keyScope(cmd.LLBuildKey, stripInTargetSuffix(cmd.Signature)),
 	}
 }
 
