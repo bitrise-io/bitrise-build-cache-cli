@@ -183,6 +183,12 @@ func TestRedactor_HoldsWhicheverRuleRunsFirst(t *testing.T) {
 		// A masked value in a key must keep the key sensitive, so key rules must still see the value.
 		"declared value in an argument's key": {"password", true, "-Dmy_password=hunter 2", "-Dmy_[REDACTED]=[REDACTED]"},
 		"declared value in the command's key": {"password", false, "build -Dmy_password=hunter2", "build -Dmy_[REDACTED]=[REDACTED]"},
+		// Userinfo is found in the original text, so a declared value cannot hide it.
+		"declared scheme in an argument":           {"https", true, "https://alice:p4ssw0rd@example.com/x", "[REDACTED]://[REDACTED]@example.com/x"},
+		"declared scheme in the command":           {"https", false, "build https://alice:p4ssw0rd@example.com/x", "build [REDACTED]://[REDACTED]@example.com/x"},
+		"declared value across the userinfo's @":   {"p4ssw0rd@example", true, "https://alice:p4ssw0rd@example.com/x", "https://[REDACTED].com/x"},
+		"declared value inside the userinfo":       {"p4ssw0rd", true, "https://alice:p4ssw0rd@h/x?ref=main", "https://[REDACTED]@h/x?ref=main"},
+		"declared value ending the userinfo match": {"pa/ss", false, "build https://alice:pa/ss@h/x", "build https://[REDACTED]@h/x"},
 		// NUL in the input only ever masks more.
 		"NUL in the command": {"", false, "build FOO\x00=bar API_TOKEN=a\x00b", "build FOO[REDACTED]=[REDACTED] API_TOKEN=[REDACTED]"},
 		"NUL in an argument": {"", true, "-DX\x00=1", "-DX[REDACTED]=[REDACTED]"},
