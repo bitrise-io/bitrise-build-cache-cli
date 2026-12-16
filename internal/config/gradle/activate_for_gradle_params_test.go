@@ -749,6 +749,13 @@ func Test_TemplateInventory_AcceptsAnAnalyticsGRPCEndpoint(t *testing.T) {
 	}
 }
 
+func Test_AnalyticsTemplateInventory_RejectsAnInvalidEndpointWhenOptedOut(t *testing.T) {
+	params := ActivateGradleParams{Analytics: AnalyticsParams{Enabled: true, GRPCEndpoint: "https://gradle-sink:50051"}}
+
+	_, err := params.analyticsTemplateInventory(newSilentGradleTestLogger(), true, analyticsTestEnvs(t))
+	require.ErrorContains(t, err, "analytics gRPC endpoint")
+}
+
 func Test_TemplateInventory_RejectsAnInvalidAnalyticsEndpoint(t *testing.T) {
 	for name, tc := range map[string]struct {
 		analytics AnalyticsParams
