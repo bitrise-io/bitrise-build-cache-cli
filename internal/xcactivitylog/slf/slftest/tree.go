@@ -98,7 +98,6 @@ func (b *Builder) messages(msgs []Message) {
 	}
 }
 
-// Message writes m and its SubMessages.
 func (b *Builder) Message(m Message) *Builder {
 	class := m.Class
 	if class == "" {
@@ -123,7 +122,6 @@ func (b *Builder) Message(m Message) *Builder {
 	return b
 }
 
-// OptLocation writes loc, or nil when loc is nil.
 func (b *Builder) OptLocation(loc *Location) *Builder {
 	if loc == nil {
 		return b.Nil()

@@ -133,7 +133,6 @@ func (d *decoder) messageTail(m *Message) error {
 	return err
 }
 
-// location reads an optional location.
 func (d *decoder) location(what string) (*DocumentLocation, error) {
 	pos := d.offset()
 	class, err := d.class(what, true)

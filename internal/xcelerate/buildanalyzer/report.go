@@ -17,7 +17,6 @@ func ReadReport(path string) (Report, error) {
 	return report, err
 }
 
-// readReport warns when the log was read flat, without its nesting.
 func readReport(ctx context.Context, path string) (Report, []error, error) {
 	activity, err := activitylog.Read(ctx, path)
 	if err != nil {

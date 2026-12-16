@@ -85,7 +85,6 @@ func swiftDiagnostic(severity int64, title, file string, line, column int64) slf
 	}
 }
 
-// commandIndex is the index of the command whose signature is signature.
 func commandIndex(t *testing.T, log activitylog.Log, signature string) int {
 	t.Helper()
 

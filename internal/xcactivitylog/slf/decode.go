@@ -84,7 +84,7 @@ func Decode(body []byte) (Log, error) {
 
 // Private — decoder
 
-// maxDepth bounds section and sub-message nesting together; real logs reach 3.
+// maxDepth bounds section and sub-message nesting together; real logs' sections nest 3 deep.
 const maxDepth = 64
 
 // maxPostMessageInts is one past the most ints a section writes after its messages.
@@ -213,13 +213,11 @@ func (d *decoder) str(what string) (string, error) {
 	return tok.Str, nil
 }
 
-// field is a string field strs reads into dst.
 type field struct {
 	name string
 	dst  *string
 }
 
-// strs reads one string per field, naming the field as class's on error.
 func (d *decoder) strs(class string, fields ...field) error {
 	for _, f := range fields {
 		s, err := d.str(class + " " + f.name)
@@ -356,7 +354,6 @@ func (d *decoder) sectionHeader(s *Section) error {
 	return err
 }
 
-// listOf reads a list of elements read by read.
 func listOf[T any](d *decoder, what string, read func() (T, error)) ([]T, error) {
 	n, err := d.list(what)
 	if err != nil {
