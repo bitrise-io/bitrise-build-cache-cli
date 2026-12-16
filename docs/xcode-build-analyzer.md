@@ -45,7 +45,7 @@ has merged.
   let the server tell what changed between two builds.
 - **Failure reason**: the `error:` lines each task emitted. The
   nesting-aware walk reads them on the task that wrote them; they reach the
-  Report with ACI-5725's second PR.
+  Report in a follow-up.
 - **Input files**: the files the plan read, with llbuild's stat of each
   and the project files' hashes, to compare two builds server-side.
 
@@ -354,10 +354,10 @@ them. On any other version `Log.StatusKnown` is false and no command is
 `Failed` or `Cancelled`. The decoder is strict: any other int count,
 sections that disagree on their int counts, an unknown section, message,
 location, attachment or IB member class, or a field of the wrong kind is
-a layout error, and `activitylog.Read` then walks the tokens flat as
-before, with the commands' new fields left empty, and Run adds the
-warning `read the log flat, without its nesting: …` (no `partial`). Each
-executed command is an `IDEActivityLogCommandInvocationSection` carrying:
+a layout error, and `activitylog.Read` then walks the tokens flat, with
+the commands' new fields left empty, and Run adds the warning
+`read the log flat, without its nesting: …` (no `partial`). Each executed
+command is an `IDEActivityLogCommandInvocationSection` carrying:
 
 - `signature` — becomes `Task.Key`. It matches the manifest command's
   `description` modulo the `(in target 'X' from project 'Y')` suffix and

@@ -63,7 +63,6 @@ type Command struct {
 // NoParent is a Command's Parent when no command contains it.
 const NoParent = -1
 
-// Message is a message a section wrote.
 type Message struct {
 	// Severity is Xcode's: 0 a note, 1 a warning, 2 an error.
 	Severity int

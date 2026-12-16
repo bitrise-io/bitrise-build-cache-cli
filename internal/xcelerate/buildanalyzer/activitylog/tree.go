@@ -8,8 +8,7 @@ import (
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcactivitylog/slf"
 )
 
-// decodeTree reads body's section tree into a Log: Commands in pre-order, the
-// longest build section as Build, and the plan its top-level section's subtree names.
+// decodeTree reads body's section tree into a Log: Commands in pre-order, the longest build section as Build, and the plan its top-level section's subtree names.
 func decodeTree(body []byte) (Log, error) {
 	tree, err := slf.Decode(body)
 	if err != nil {

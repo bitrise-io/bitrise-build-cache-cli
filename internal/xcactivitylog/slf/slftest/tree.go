@@ -60,7 +60,6 @@ type Message struct {
 	Action string
 }
 
-// Location is a message's document location.
 type Location struct {
 	// Class defaults to DVTTextDocumentLocation.
 	Class string
