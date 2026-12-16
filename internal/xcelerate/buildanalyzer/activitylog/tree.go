@@ -37,10 +37,10 @@ const statusVersion = 13
 
 type treeWalk struct {
 	statusKnown bool
-	topLevel   *slf.Section
-	commands   []Command
-	builds     []Build
-	buildRoots []*slf.Section
+	topLevel    *slf.Section
+	commands    []Command
+	builds      []Build
+	buildRoots  []*slf.Section
 }
 
 // visit adds s and its subtree; parent is the index of the nearest command containing s.
