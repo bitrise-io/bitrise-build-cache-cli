@@ -3,6 +3,7 @@ package activitylog
 import (
 	"encoding/hex"
 	"fmt"
+	"math"
 
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcactivitylog/slf"
 )
@@ -116,9 +117,9 @@ func messagesFromSection(msgs []slf.Message) []Message {
 	return out
 }
 
-// oneBased turns a location's zero-based int into a 1-based one; unset (negative) is 0.
+// oneBased turns a location's zero-based int into a 1-based one; unset (negative) or out of range is 0.
 func oneBased(n int64) int {
-	if n < 0 {
+	if n < 0 || n >= math.MaxInt32 {
 		return 0
 	}
 

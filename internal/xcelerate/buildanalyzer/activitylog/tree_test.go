@@ -4,6 +4,7 @@ package activitylog_test
 
 import (
 	"encoding/hex"
+	"math"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -255,6 +256,7 @@ func TestRead_Messages(t *testing.T) {
 				SubMessages: []slftest.Message{{Title: "a note on the error"}},
 			},
 			{Title: "No position", Severity: 1, Location: &slftest.Location{URL: "file:///src/B.swift", StartingLine: -1, StartingColumn: -1}},
+			{Title: "Out of range", Severity: 1, Location: &slftest.Location{URL: "file:///src/B.swift", StartingLine: math.MaxInt64, StartingColumn: math.MaxInt32}},
 			{Title: "Whole file", Severity: 1, Location: &slftest.Location{Class: "DVTDocumentLocation", URL: "file:///src/C.swift"}},
 			{Title: "Project", Severity: 2, Location: &slftest.Location{Class: "Xcode3ProjectDocumentLocation", URL: "file:///src/App.xcodeproj/"}},
 			{Title: "Nowhere"},
@@ -265,6 +267,7 @@ func TestRead_Messages(t *testing.T) {
 	assert.Equal(t, []activitylog.Message{
 		{Severity: 2, Title: "Cannot convert value", URL: "file:///src/A.swift", Line: 15, Column: 22},
 		{Severity: 1, Title: "No position", URL: "file:///src/B.swift"},
+		{Severity: 1, Title: "Out of range", URL: "file:///src/B.swift"},
 		{Severity: 1, Title: "Whole file", URL: "file:///src/C.swift"},
 		{Severity: 2, Title: "Project", URL: "file:///src/App.xcodeproj/"},
 		{Title: "Nowhere"},
