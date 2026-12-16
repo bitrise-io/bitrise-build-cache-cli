@@ -132,7 +132,7 @@ func TestGoldenFixtures_AreAnonymized(t *testing.T) {
 	}
 }
 
-// The edges report is hand-built, so pin its cut message to the shape cutMessage emits.
+// The edges report is hand-built, so pin its cut message to cutMessage's shape.
 func TestGoldenBodies_CutMessagesEndWithASpacedMark(t *testing.T) {
 	for name, tc := range goldenCases {
 		for _, task := range readGoldenBody(t, tc.body).Report.Tasks {

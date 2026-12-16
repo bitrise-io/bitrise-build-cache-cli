@@ -25,7 +25,7 @@ const userinfoMark = "\x01"
 // minSecretValueLen keeps a short secret value like "1" from masking every occurrence of it.
 const minSecretValueLen = 4
 
-// minSecretPieceLen keeps a multi-word secret's short words, like PEM armour's PRIVATE and KEY, from masking every occurrence of them.
+// minSecretPieceLen keeps a multi-word secret's short words, like PEM armour's PRIVATE and KEY, from masking every occurrence.
 const minSecretPieceLen = 8
 
 var sensitiveKeySubstrings = []string{ //nolint:gochecknoglobals
@@ -58,7 +58,7 @@ type redactor interface {
 
 var _ redactor = Redactor{}
 
-// Redactor masks secrets in, and scrubs the home dir from, a Report's argv and free-text fields, the tasks' diagnostics and output included.
+// Redactor masks secrets in, and scrubs the home dir from, a Report's argv and free-text fields.
 type Redactor struct {
 	secretValues [][]byte
 	// cutSecretValues adds multi-word values' pieces, for the only fields a cut runs through.
@@ -255,7 +255,7 @@ func declaredSpans(s string, secrets [][]byte) ([]span, string) {
 	return spans, string(blanked)
 }
 
-// needles sorts values longest first, so a secret containing another is masked whole, and converts them once, which would otherwise allocate per redaction.
+// needles sorts values longest first, so a secret containing another is masked whole, and converts them once.
 func needles(values []string) [][]byte {
 	values = slices.Clone(values)
 	slices.SortFunc(values, func(a, b string) int { return cmp.Or(cmp.Compare(len(b), len(a)), strings.Compare(a, b)) })

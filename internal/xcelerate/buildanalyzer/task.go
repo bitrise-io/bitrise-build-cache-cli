@@ -28,9 +28,7 @@ type Task struct {
 	StartedAt time.Time     `json:"startedAt,omitzero"`
 	Duration  time.Duration `json:"duration,omitzero"`
 
-	// Planned is true when JoinManifest matched this Task to a Command: by
-	// llbuild key, else by description and target, or, for a swift-driver
-	// sub-event row, to its target's driver.
+	// Planned is true when JoinManifest matched this Task to a Command.
 	Planned bool `json:"planned,omitempty"`
 	// Ran is true when the Task appears in the activity log.
 	Ran bool `json:"ran,omitempty"`

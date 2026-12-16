@@ -106,7 +106,7 @@ func TestReadReport_AFailedBatchCompilesTasks(t *testing.T) {
 	}}, file03.Diagnostics)
 }
 
-// The status of a version no capture verified is unknown; its diagnostics still flow.
+// An unverified version's diagnostics still flow.
 func TestReadReport_AnUnverifiedVersionsStatusIsUnknown(t *testing.T) {
 	report, err := buildanalyzer.ReadReport(batchErrorLog(t, 11))
 	require.NoError(t, err)
