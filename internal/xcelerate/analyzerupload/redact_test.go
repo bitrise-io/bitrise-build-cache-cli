@@ -165,7 +165,7 @@ func TestNewRedactor_ParsesTheDeclaredList(t *testing.T) {
 		"trailing newline":        {envs: map[string]string{EnvSecretKeyList: "A", "A": "abcd\n"}, want: []string{"abcd"}},
 		"duplicate values":        {envs: map[string]string{EnvSecretKeyList: "A,B,A", "A": "same", "B": "same"}, want: []string{"same"}},
 		"longest first":           {envs: map[string]string{EnvSecretKeyList: "A,B,C", "A": "s3cr3t", "B": "s3cr3t-suffix", "C": "zzzzzz"}, want: []string{"s3cr3t-suffix", "s3cr3t", "zzzzzz"}},
-		"pieces of 8+ characters": {envs: map[string]string{EnvSecretKeyList: "A", "A": "open sesame-2024 now"}, want: []string{"open sesame-2024 now", "sesame-2024"}, args: []string{"open sesame-2024 now"}},
+		"pieces of 8+ characters": {envs: map[string]string{EnvSecretKeyList: "A", "A": "open sesame12 sesame1 now"}, want: []string{"open sesame12 sesame1 now", "sesame12"}, args: []string{"open sesame12 sesame1 now"}},
 		"short words only":        {envs: map[string]string{EnvSecretKeyList: "A", "A": "correct horse battery staple"}, want: []string{"correct horse battery staple"}},
 		"CRLF and PEM armour": {
 			envs: map[string]string{EnvSecretKeyList: "A", "A": "-----BEGIN PRIVATE KEY-----\r\nMIIEvQIBADANBgkq\r\n-----END PRIVATE KEY-----"},
