@@ -63,8 +63,8 @@ type Redactor struct {
 	secretValues [][]byte
 	// cutSecretValues adds multi-word values' pieces, for the only fields a cut runs through.
 	cutSecretValues [][]byte
-	declared     int
-	home         string
+	declared        int
+	home            string
 }
 
 // NewRedactor also masks the values of the envs EnvSecretKeyList names, and scrubs home unless it is empty, relative or /.
