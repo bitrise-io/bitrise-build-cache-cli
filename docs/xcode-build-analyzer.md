@@ -1806,7 +1806,8 @@ key names one task.
   out, and a message, output, task or report past its cap is cut
   (`diagnosticsTruncated`, `outputTruncated`).
 - **Diagnostics and output are free text (S10b).** They are redacted like
-  `build.command`, with the same heuristic; output is sent only for failed
+  `build.command`, with the same heuristic, and also lose a multi-word
+  declared value's pieces of 8+ characters; output is sent only for failed
   tasks.
 - **Redaction is heuristic (S9).** An undeclared secret is masked only as
   a secret-keyed `KEY=VALUE` or a URL's userinfo; any other form, such as a

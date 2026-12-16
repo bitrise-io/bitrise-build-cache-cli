@@ -162,10 +162,12 @@ func TestCutOutput_OneLongLine(t *testing.T) {
 		"no whitespace":                strings.Repeat("é", 5*1024/2),
 		"only a trailing newline":      "+ echo\n" + strings.Repeat("A", 5*1024) + "\n",
 		"whitespace before the window": "token= " + strings.Repeat("A", 5*1024),
+		"a line one byte too long":     "early\nZ" + strings.Repeat("A", maxOutputBytes-1) + "\n",
 	} {
 		got, cut = cutOutput(s)
 		assert.True(t, cut, name)
 		assert.Empty(t, got, "%s: a cut inside a token keeps no text", name)
+		assert.LessOrEqual(t, len(got), maxOutputBytes, name)
 	}
 }
 

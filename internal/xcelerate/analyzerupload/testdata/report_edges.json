@@ -71,7 +71,7 @@
         },
         {
           "severity": "warning",
-          "message": "search path '/^dd/Build/Products/Debug/lib' not found…"
+          "message": "search path '/^dd/Build/Products/Debug/lib' not found …"
         }
       ],
       "diagnosticsTruncated": true,
