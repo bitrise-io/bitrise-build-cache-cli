@@ -90,10 +90,33 @@ type Task struct {
 	// ValueHash is the first 8 bytes of the rule value's SHA-256, hex, for comparing two builds' reports.
 	ValueHash string `json:"valueHash,omitempty"`
 
+	// Failed and Cancelled (Xcode stopped it, also after another task failed) are false unless Build.TaskStatusKnown.
+	Failed    bool `json:"-"`
+	Cancelled bool `json:"-"`
+	// Diagnostics are its section's own errors, then warnings, in log order; DiagnosticsTruncated marks one lost to the caps.
+	Diagnostics          []Diagnostic `json:"-"`
+	DiagnosticsTruncated bool         `json:"-"`
+	// Output is a failed task's own text, its tail past the cap; OutputTruncated marks one cut, or left out past 100 tasks.
+	Output          string `json:"-"`
+	OutputTruncated bool   `json:"-"`
+
 	// llbuildKey is the llbuild key the Task's log section names; "" when it names none.
 	llbuildKey string
 	// scope is its llbuild key's configured target and configuration, else its parent section's.
 	scope string
+}
+
+// Diagnostic is an error or a warning a task's section wrote.
+type Diagnostic struct {
+	// Severity is DiagnosticError or DiagnosticWarning.
+	Severity string `json:"severity"`
+	// Message is its title, cut at a whitespace and ended with `…` past 1 KiB.
+	Message string `json:"message"`
+	// File is the path its location's file URL names; empty when it has no file location.
+	File string `json:"file,omitempty"`
+	// Line and Column are 1-based; zero when its location has no text position.
+	Line   int `json:"line,omitempty"`
+	Column int `json:"column,omitempty"`
 }
 
 // BuildMeta is the log's longest build section.
@@ -115,6 +138,8 @@ type BuildMeta struct {
 	DerivedDataPath string `json:"derivedDataPath,omitempty"`
 	// Iteration is the paired build.db's info.iteration, a counter per DerivedData that a fresh build.db starts at 1.
 	Iteration int64 `json:"iteration,omitempty"`
+	// TaskStatusKnown is whether the tasks' Failed and Cancelled were read: a decoded tree of a verified SLF version.
+	TaskStatusKnown bool `json:"-"`
 }
 
 // Dependency is a directed edge in the task graph, derived from the

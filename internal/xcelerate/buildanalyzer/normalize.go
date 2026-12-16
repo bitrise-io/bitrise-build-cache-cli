@@ -57,6 +57,13 @@ func normalizeTask(task *Task, mapper prefixmap.Mapper, rename func(string) stri
 	task.Outputs = mapAll(task.Outputs, node)
 	task.Args = mapAll(task.Args, mapper.NormalizeText)
 	task.llbuildKey, task.scope = "", ""
+	task.Output = mapper.NormalizeText(task.Output)
+	task.Diagnostics = slices.Clone(task.Diagnostics)
+	for i := range task.Diagnostics {
+		d := &task.Diagnostics[i]
+		d.File = mapper.Normalize(d.File)
+		d.Message = mapper.NormalizeText(d.Message)
+	}
 
 	all := task.allCauseKeys
 	if len(all) < len(task.ChangeCauseKeys) {

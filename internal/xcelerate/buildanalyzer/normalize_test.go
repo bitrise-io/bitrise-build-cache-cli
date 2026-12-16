@@ -15,6 +15,24 @@ import (
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/prefixmap"
 )
 
+func TestNormalizePaths_RewritesDiagnosticsAndOutput(t *testing.T) {
+	roots := prefixmap.Roots{Home: "/Users/x", ProjectDir: "/Users/x/app", DerivedDataPath: "/Users/x/dd"}
+	diagnostics := []Diagnostic{
+		{Severity: DiagnosticError, Message: "cannot find /Users/x/app/B.swift in /Users/x/dd/Build", File: "/Users/x/app/A.swift", Line: 2},
+		{Severity: DiagnosticWarning, Message: "deprecated", File: "/Users/x/.cache/C.swift"},
+	}
+	report := Report{Tasks: []Task{{Key: "SwiftCompile A", Failed: true, Diagnostics: diagnostics, Output: "/Users/x/app/A.swift:2:1: error\n"}}}
+
+	report.NormalizePaths(roots)
+
+	assert.Equal(t, []Diagnostic{
+		{Severity: DiagnosticError, Message: "cannot find /^src/B.swift in /^dd/Build", File: "/^src/A.swift", Line: 2},
+		{Severity: DiagnosticWarning, Message: "deprecated", File: "/^home/.cache/C.swift"},
+	}, report.Tasks[0].Diagnostics)
+	assert.Equal(t, "/^src/A.swift:2:1: error\n", report.Tasks[0].Output)
+	assert.Equal(t, "/Users/x/app/A.swift", diagnostics[0].File, "the caller's diagnostics are not rewritten in place")
+}
+
 func TestNormalizePaths_RewritesEveryPath(t *testing.T) {
 	roots := prefixmap.Roots{Home: "/Users/x", ProjectDir: "/Users/x/app", DerivedDataPath: "/Users/x/dd"}
 	compile := "CompileC /Users/x/dd/a.o /Users/x/app/a.c normal arm64 c com.apple.compilers.llvm.clang.1_0.compiler (in target 'App' from project 'App')"

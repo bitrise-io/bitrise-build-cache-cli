@@ -34,6 +34,7 @@ func readReport(ctx context.Context, path string) (Report, []error, error) {
 		FinishedAt:           activity.Build.FinishedAt,
 		Duration:             activity.Build.Duration,
 		BuildDescriptionHash: activity.Build.DescriptionHash,
+		TaskStatusKnown:      activity.StatusKnown,
 	}}
 	for _, cmd := range activity.Commands {
 		task := taskFromCommand(cmd)
@@ -42,6 +43,8 @@ func readReport(ctx context.Context, path string) (Report, []error, error) {
 		}
 		report.Tasks = append(report.Tasks, task)
 	}
+	addDiagnostics(report.Tasks, activity.Commands)
+	addOutputs(report.Tasks, activity.Commands)
 
 	return report, warnings, nil
 }
@@ -56,6 +59,8 @@ func taskFromCommand(cmd activitylog.Command) Task {
 		StartedAt:  cmd.StartedAt,
 		Duration:   cmd.Duration,
 		Ran:        true,
+		Failed:     cmd.Failed,
+		Cancelled:  cmd.Cancelled,
 		llbuildKey: cmd.LLBuildKey,
 		scope:      keyScope(cmd.LLBuildKey, stripInTargetSuffix(cmd.Signature)),
 	}

@@ -51,6 +51,7 @@ func TestReadReport_Synthesized(t *testing.T) {
 			FinishedAt:           start.Add(10 * time.Second),
 			Duration:             10 * time.Second,
 			BuildDescriptionHash: hash,
+			TaskStatusKnown:      true,
 		},
 		Tasks: []buildanalyzer.Task{
 			{Key: "CreateBuildDescription", Tool: "CreateBuildDescription", StartedAt: start, Ran: true},

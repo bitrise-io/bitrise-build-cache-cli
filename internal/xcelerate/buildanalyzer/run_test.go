@@ -305,7 +305,7 @@ func TestRun_FailsWhenItsDeadlinePassesMidRun(t *testing.T) {
 	assert.Len(t, warnings, 1)
 }
 
-// A log out of the section layout is read flat: the report is the same, with a warning saying so.
+// A log out of the section layout is read flat: the report is the same but for the tasks' status, with a warning saying so.
 func TestRun_WarnsWhenTheLogIsReadFlat(t *testing.T) {
 	fx := newRunFixture(t, true)
 	nested, warnings, err := buildanalyzer.Run(t.Context(), fx.log, buildanalyzer.RunOptions{})
@@ -324,6 +324,9 @@ func TestRun_WarnsWhenTheLogIsReadFlat(t *testing.T) {
 	require.ErrorContains(t, warnings[0], "read the log flat, without its nesting")
 	assert.Empty(t, flat.Partial)
 	assert.Empty(t, flat.Unjoined)
+	assert.True(t, nested.Build.TaskStatusKnown)
+	assert.False(t, flat.Build.TaskStatusKnown)
+	nested.Build.TaskStatusKnown = false
 	assert.Equal(t, nested, flat)
 }
 
