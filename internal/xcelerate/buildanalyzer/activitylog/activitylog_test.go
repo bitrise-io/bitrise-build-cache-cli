@@ -14,9 +14,23 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcactivitylog/slf"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcactivitylog/slf/slftest"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/buildanalyzer/activitylog"
 )
+
+// readTree reads gz back, checking its section tree decoded and agrees with the flat walk.
+func readTree(t *testing.T, gz []byte) activitylog.Log {
+	t.Helper()
+
+	activitylog.AssertTreeMatchesFlat(t, gz)
+
+	log, err := activitylog.Read(t.Context(), slftest.WriteLog(t, "synth.xcactivitylog", gz))
+	require.NoError(t, err)
+	require.NoError(t, log.Fallback)
+
+	return log
+}
 
 func TestRead_Synthesized_SingleCommand(t *testing.T) {
 	const start = 812533954.0
@@ -30,10 +44,7 @@ func TestRead_Synthesized_SingleCommand(t *testing.T) {
 		CommandDetail: "builtin-SwiftDriver -- swiftc -module-name CasProbe Foo.swift",
 		UUID:          "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE",
 	}})
-	path := slftest.WriteLog(t, "synth.xcactivitylog", body)
-
-	log, err := activitylog.Read(t.Context(), path)
-	require.NoError(t, err)
+	log := readTree(t, body)
 
 	require.Len(t, log.Commands, 1)
 	cmd := log.Commands[0]
@@ -65,10 +76,7 @@ func TestRead_Synthesized_MultipleCommands_PreservesOrder(t *testing.T) {
 			UUID:          "22222222-2222-2222-2222-222222222222",
 		},
 	})
-	path := slftest.WriteLog(t, "multi.xcactivitylog", body)
-
-	log, err := activitylog.Read(t.Context(), path)
-	require.NoError(t, err)
+	log := readTree(t, body)
 
 	require.Len(t, log.Commands, 2)
 	assert.Equal(t, "SwiftCompile A (in target 'Foo' from project 'Foo')", log.Commands[0].Signature)
@@ -93,10 +101,8 @@ func TestRead_Synthesized_NilHeaderStrings(t *testing.T) {
 		CommandDetail: "swiftc A.swift",
 		UUID:          "11111111-1111-1111-1111-111111111111",
 	})
-	path := slftest.WriteLog(t, "nil-header.xcactivitylog", slftest.Gzip(t, b.Bytes()))
-
-	log, err := activitylog.Read(t.Context(), path)
-	require.NoError(t, err)
+	b.Tail(slftest.Section{})
+	log := readTree(t, slftest.Gzip(t, b.Bytes()))
 
 	assert.Equal(t, "Build Foo", log.Build.Title)
 	require.Len(t, log.Commands, 1)
@@ -104,7 +110,7 @@ func TestRead_Synthesized_NilHeaderStrings(t *testing.T) {
 	assert.InDelta(t, time.Second, log.Commands[0].Duration, float64(time.Millisecond))
 }
 
-// A header missing a string is out of shape, so the section is skipped.
+// A header missing a string is out of shape: the log is read flat and the section skipped.
 func TestRead_Synthesized_CommandSectionWithTwoStrings_Skipped(t *testing.T) {
 	const base = 812533954.0
 
@@ -119,6 +125,7 @@ func TestRead_Synthesized_CommandSectionWithTwoStrings_Skipped(t *testing.T) {
 	log, err := activitylog.Read(t.Context(), path)
 	require.NoError(t, err)
 
+	require.ErrorIs(t, log.Fallback, slf.ErrLayout)
 	assert.Equal(t, "Build Foo", log.Build.Title)
 	assert.Empty(t, log.Commands)
 }
@@ -199,10 +206,7 @@ func TestRead_MultipleSections_PicksLongest(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			path := slftest.WriteLog(t, "multi.xcactivitylog", slftest.MultiBuildLog(t, tc.sections))
-
-			log, err := activitylog.Read(t.Context(), path)
-			require.NoError(t, err)
+			log := readTree(t, slftest.MultiBuildLog(t, tc.sections))
 
 			assert.Equal(t, tc.wantTitle, log.Build.Title)
 			assert.InDelta(t, tc.wantDuration, log.Build.Duration, float64(time.Millisecond))
@@ -222,28 +226,25 @@ func TestRead_CommandLineBuildLog(t *testing.T) {
 		title = "Building project Nuke with scheme Nuke and configuration Debug"
 	)
 
-	b := &slftest.Builder{}
-	b.Magic()
-	b.Int(13)
-	b.ClassName("IDECommandLineBuildLog") // pool[1]
-	b.BuildHeader(1, title, base, stop)
-	b.ClassName("IDEActivityLogCommandInvocationSection") // pool[2]
-	b.Section(2, slftest.Section{
-		Title:         "Compute target dependency graph for package preparation",
-		Signature:     "ComputePackagePrebuildTargetDependencyGraph",
-		Started:       base + 0.004,
-		Stopped:       base + 0.009,
-		CommandDetail: "ComputePackagePrebuildTargetDependencyGraph",
-		UUID:          "11111111-1111-1111-1111-111111111111",
-	})
-	b.ClassName("IDEActivityLogSection") // pool[3]
-	b.BuildHeader(3, "Prepare packages", base+0.0097, base+0.0100)
-	b.Section(2, slftest.CreateBuildDescription(hash, base+0.05))
-
-	path := slftest.WriteLog(t, "cli.xcactivitylog", slftest.Gzip(t, b.Bytes()))
-
-	log, err := activitylog.Read(t.Context(), path)
-	require.NoError(t, err)
+	log := readTree(t, slftest.TreeLog(t, slftest.Section{
+		Class:     "IDECommandLineBuildLog",
+		Title:     title,
+		Signature: title,
+		Started:   base,
+		Stopped:   stop,
+		Children: []slftest.Section{
+			{
+				Title:         "Compute target dependency graph for package preparation",
+				Signature:     "ComputePackagePrebuildTargetDependencyGraph",
+				Started:       base + 0.004,
+				Stopped:       base + 0.009,
+				CommandDetail: "ComputePackagePrebuildTargetDependencyGraph",
+				UUID:          "11111111-1111-1111-1111-111111111111",
+			},
+			{Class: "IDEActivityLogSection", Title: "Prepare packages", Signature: "Prepare packages", Started: base + 0.0097, Stopped: base + 0.0100},
+			slftest.CreateBuildDescription(hash, base+0.05),
+		},
+	}))
 
 	assert.Equal(t, title, log.Build.Title)
 	assert.InDelta(t, 59848674*time.Microsecond, log.Build.Duration, float64(time.Millisecond))
@@ -252,7 +253,7 @@ func TestRead_CommandLineBuildLog(t *testing.T) {
 	assert.Len(t, log.Commands, 2)
 }
 
-// A package-preparation plan, if a log names one, comes before the main build's, both inside the build's window.
+// A package-preparation plan, if a log names one, comes before the main build's, both in the build's subtree.
 func TestRead_CommandLineBuildLog_PackagePlanFirst(t *testing.T) {
 	const (
 		base        = 817467066.12388
@@ -261,19 +262,25 @@ func TestRead_CommandLineBuildLog_PackagePlanFirst(t *testing.T) {
 		mainPlan    = "7d51fd30678a682f67f3d160cb08c0bb"
 	)
 
-	b := &slftest.Builder{}
-	b.Magic().Int(13)
-	b.ClassName("IDECommandLineBuildLog") // pool[1]
-	b.BuildHeader(1, "Building project Nuke with scheme Nuke and configuration Debug", base, stop)
-	b.ClassName("IDEActivityLogSection") // pool[2]
-	b.BuildHeader(2, "Prepare packages", base+0.0097, base+0.0100)
-	b.ClassName("IDEActivityLogCommandInvocationSection") // pool[3]
-	b.Section(3, slftest.CreateBuildDescription(packagePlan, base+0.0098))
-	b.Section(3, slftest.CreateBuildDescription(mainPlan, base+0.05))
-	path := slftest.WriteLog(t, "cli-package-plan.xcactivitylog", slftest.Gzip(t, b.Bytes()))
-
-	log, err := activitylog.Read(t.Context(), path)
-	require.NoError(t, err)
+	const title = "Building project Nuke with scheme Nuke and configuration Debug"
+	log := readTree(t, slftest.TreeLog(t, slftest.Section{
+		Class:     "IDECommandLineBuildLog",
+		Title:     title,
+		Signature: title,
+		Started:   base,
+		Stopped:   stop,
+		Children: []slftest.Section{
+			{
+				Class:     "IDEActivityLogSection",
+				Title:     "Prepare packages",
+				Signature: "Prepare packages",
+				Started:   base + 0.0097,
+				Stopped:   base + 0.0100,
+				Children:  []slftest.Section{slftest.CreateBuildDescription(packagePlan, base+0.0098)},
+			},
+			slftest.CreateBuildDescription(mainPlan, base+0.05),
+		},
+	}))
 
 	assert.Equal(t, mainPlan, log.Build.DescriptionHash)
 }
@@ -299,10 +306,7 @@ func TestRead_MajorGroupSection(t *testing.T) {
 	// Outlasts the top-level section, so it is the primary build once read as one.
 	b.Section(3, slftest.Section{Title: "Build target Bar", Signature: "Build target Bar", Started: base, Stopped: base + 6})
 	b.Tail(slftest.Section{})
-	path := slftest.WriteLog(t, "major-group.xcactivitylog", slftest.Gzip(t, b.Bytes()))
-
-	log, err := activitylog.Read(t.Context(), path)
-	require.NoError(t, err)
+	log := readTree(t, slftest.Gzip(t, b.Bytes()))
 
 	require.Len(t, log.Commands, 1)
 	assert.Equal(t, "Build target Bar", log.Build.Title)
@@ -348,10 +352,7 @@ func TestRead_BuildDescriptionHash(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			path := slftest.WriteLog(t, "build.xcactivitylog", slftest.BuildLog(t, "Build App", base, base+2, tc.sections))
-
-			log, err := activitylog.Read(t.Context(), path)
-			require.NoError(t, err)
+			log := readTree(t, slftest.BuildLog(t, "Build App", base, base+2, tc.sections))
 			assert.Equal(t, tc.want, log.Build.DescriptionHash)
 		})
 	}
@@ -378,10 +379,7 @@ func TestRead_BuildDescriptionHash_AfterSubsections(t *testing.T) {
 		XCBuildSignature: hex.EncodeToString(append([]byte{0x01}, `["/usr/bin/ld", "-version_details"]`...)),
 	}}
 
-	path := slftest.WriteLog(t, "nested.xcactivitylog", slftest.BuildLog(t, "Build App", base, base+5, []slftest.Section{cbd}))
-
-	log, err := activitylog.Read(t.Context(), path)
-	require.NoError(t, err)
+	log := readTree(t, slftest.BuildLog(t, "Build App", base, base+5, []slftest.Section{cbd}))
 
 	assert.Equal(t, hash, log.Build.DescriptionHash)
 	require.Len(t, log.Commands, 2)
@@ -496,6 +494,7 @@ func TestRead_RealSample(t *testing.T) {
 
 	log, err := activitylog.Read(t.Context(), path)
 	require.NoError(t, err)
+	require.NoError(t, log.Fallback)
 
 	assert.Equal(t, "Build CasProbe", log.Build.Title)
 	assert.False(t, log.Build.StartedAt.IsZero(), "top-level StartedAt decodes from CF absolute time")

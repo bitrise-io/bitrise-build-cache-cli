@@ -2,7 +2,6 @@
 package activitylog
 
 import (
-	"cmp"
 	"compress/gzip"
 	"context"
 	"encoding/hex"
@@ -24,9 +23,11 @@ import (
 type Log struct {
 	Build    Build
 	Commands []Command
+	// Fallback is why the log was read flat, without its nesting; nil when its section tree decoded.
+	Fallback error
 }
 
-// Build is the log's longest build section.
+// Build is the log's longest build section; DescriptionHash is from its subtree, or its window when read flat.
 type Build struct {
 	Title      string
 	StartedAt  time.Time
@@ -67,7 +68,23 @@ func Read(ctx context.Context, path string) (Log, error) {
 		return Log{}, fmt.Errorf("read xcactivitylog body: %w", err)
 	}
 
-	return parse(body)
+	return readBody(body)
+}
+
+// readBody reads body's section tree, else walks it flat as before the tree; a token error fails both.
+func readBody(body []byte) (Log, error) {
+	log, treeErr := decodeTree(body)
+	if treeErr == nil {
+		return log, nil
+	}
+
+	log, err := parse(body)
+	if err != nil {
+		return Log{}, err
+	}
+	log.Fallback = treeErr
+
+	return log, nil
 }
 
 // MostRecent walks DerivedData/Logs/Build/*.xcactivitylog under
@@ -148,20 +165,25 @@ func parse(body []byte) (Log, error) {
 	}
 	st.flush()
 
-	build := pickPrimaryBuild(st.builds)
-	build.DescriptionHash = st.buildDescriptionFor(build)
+	var build Build
+	if i := primaryBuild(st.builds); i >= 0 {
+		build = st.builds[i]
+		build.DescriptionHash = st.buildDescriptionFor(build)
+	}
 
 	return Log{Build: build, Commands: st.commands}, nil
 }
 
-// pickPrimaryBuild returns the longest build section, nested ones included
-// (the walker is flat); ties keep the first.
-func pickPrimaryBuild(builds []Build) Build {
-	if len(builds) == 0 {
-		return Build{}
+// primaryBuild is the index of the longest build section, nested ones included; ties keep the first, -1 when none.
+func primaryBuild(builds []Build) int {
+	primary := -1
+	for i, b := range builds {
+		if primary < 0 || b.Duration > builds[primary].Duration {
+			primary = i
+		}
 	}
 
-	return slices.MaxFunc(builds, func(a, b Build) int { return cmp.Compare(a.Duration, b.Duration) })
+	return primary
 }
 
 // parseState is the walker's working set.
