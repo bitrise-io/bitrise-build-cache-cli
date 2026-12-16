@@ -356,16 +356,16 @@ func parseHostPort(endpoint string) (string, int, error) {
 
 	host, portText, err := net.SplitHostPort(endpoint)
 	if err != nil {
-		return "", 0, fmt.Errorf("%q isn't host:port: %w", endpoint, err)
+		return "", 0, errors.New("isn't host:port")
 	}
 
 	if host == "" || strings.ContainsAny(host, ":/@ \t") {
-		return "", 0, fmt.Errorf("%q needs a host name or IPv4 address before the port", endpoint)
+		return "", 0, errors.New("needs a host name or IPv4 address before the port")
 	}
 
 	port, err := parsePort(portText)
 	if err != nil {
-		return "", 0, fmt.Errorf("%q: %w", endpoint, err)
+		return "", 0, err
 	}
 
 	return host, port, nil
@@ -378,11 +378,11 @@ func validateHTTPEndpoint(endpoint string) error {
 
 	u, err := url.Parse(endpoint)
 	if err != nil {
-		return fmt.Errorf("%q isn't a URL: %w", endpoint, err)
+		return errors.New("isn't a URL")
 	}
 
 	if (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
-		return fmt.Errorf("%q isn't an http:// or https:// URL with a host", endpoint)
+		return errors.New("isn't an http:// or https:// URL with a host")
 	}
 
 	// Activation logs the endpoints, so credentials in them would end up in build logs.
@@ -392,12 +392,12 @@ func validateHTTPEndpoint(endpoint string) error {
 
 	// The plugin appends a path, which a query or fragment would swallow.
 	if strings.ContainsAny(endpoint, "?#") {
-		return fmt.Errorf("%q can't have a query or fragment", endpoint)
+		return errors.New("can't have a query or fragment")
 	}
 
 	if _, port, err := net.SplitHostPort(u.Host); err == nil {
 		if _, err := parsePort(port); err != nil {
-			return fmt.Errorf("%q: %w", endpoint, err)
+			return err
 		}
 	}
 
@@ -417,11 +417,11 @@ func validateGRPCEndpoint(endpoint string) error {
 
 	u, err := url.Parse(withScheme)
 	if err != nil {
-		return fmt.Errorf("%q isn't a URL: %w", endpoint, err)
+		return errors.New("isn't a URL")
 	}
 
 	if (u.Scheme != "grpc" && u.Scheme != "grpcs") || u.Hostname() == "" {
-		return fmt.Errorf("%q isn't host:port or a grpc:// or grpcs:// URL with a host", endpoint)
+		return errors.New("isn't host:port or a grpc:// or grpcs:// URL with a host")
 	}
 
 	if u.User != nil {
@@ -429,19 +429,19 @@ func validateGRPCEndpoint(endpoint string) error {
 	}
 
 	if _, err := parsePort(u.Port()); err != nil {
-		return fmt.Errorf("%q: %w", endpoint, err)
+		return err
 	}
 
 	return nil
 }
 
-// Echoing the URL would print the password into build logs.
+// Echoing a value would print any password in it into build logs.
 var errEndpointCredentials = errors.New("an analytics endpoint can't have credentials")
 
 func parsePort(text string) (int, error) {
 	port, err := strconv.Atoi(text)
 	if err != nil || port < 1 || port > 65535 {
-		return 0, fmt.Errorf("needs a port from 1 to 65535, got %q", text)
+		return 0, errors.New("needs a port from 1 to 65535")
 	}
 
 	return port, nil
@@ -450,7 +450,7 @@ func parsePort(text string) (int, error) {
 // checkKotlinSafe rejects what would break the Kotlin string literal the init script renders the value into.
 func checkKotlinSafe(value string) error {
 	if strings.ContainsAny(value, "\"\\$\r\n") {
-		return fmt.Errorf("%q can't contain \", \\, $ or a line break", value)
+		return errors.New("can't contain \", \\, $ or a line break")
 	}
 
 	return nil
