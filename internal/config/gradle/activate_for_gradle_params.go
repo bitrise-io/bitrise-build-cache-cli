@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/url"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -255,6 +256,12 @@ func (params ActivateGradleParams) analyticsTemplateInventory(
 	optedOut bool,
 	envs map[string]string,
 ) (AnalyticsTemplateInventory, error) {
+	// Checked in every mode, so a bad value can't pass locally and fail once a CI benchmark turns analytics on.
+	endpoints, overridden, err := params.Analytics.endpoints(envs)
+	if err != nil {
+		return AnalyticsTemplateInventory{}, err
+	}
+
 	if optedOut {
 		logger.Infof("(i) Analytics plugin usage: %+v (project opted out)", UsageLevelNone)
 
@@ -282,52 +289,156 @@ func (params ActivateGradleParams) analyticsTemplateInventory(
 
 	logger.Infof("(i) Analytics plugin usage: %+v", UsageLevelEnabled)
 
+	endpoints.Usage = UsageLevelEnabled
+	endpoints.Version = consts.GradleAnalyticsPluginDepVersion
+
+	if overridden {
+		logger.Infof("(i) Analytics endpoints: %s:%d, %s, %s", endpoints.Endpoint, endpoints.Port, endpoints.HTTPEndpoint, endpoints.GRPCEndpoint)
+	}
+
+	return endpoints, nil
+}
+
+// endpoints returns the Bitrise analytics endpoints with the given overrides applied, and whether any was given.
+func (analytics AnalyticsParams) endpoints(envs map[string]string) (AnalyticsTemplateInventory, bool, error) {
 	inventory := AnalyticsTemplateInventory{
-		Usage:        UsageLevelEnabled,
-		Version:      consts.GradleAnalyticsPluginDepVersion,
 		Endpoint:     common.ServicesURL(consts.GradleAnalyticsEndpoint, envs),
 		Port:         consts.GradleAnalyticsPort,
 		HTTPEndpoint: common.ServicesURL(consts.GradleAnalyticsHTTPEndpoint, envs),
 		GRPCEndpoint: common.ServicesURL(consts.GradleAnalyticsGRPCEndpoint, envs),
 	}
 
-	if params.Analytics.Endpoint != "" {
-		host, port, err := parseHostPort(params.Analytics.Endpoint)
+	endpoint := strings.TrimSpace(analytics.Endpoint)
+	httpEndpoint := strings.TrimRight(strings.TrimSpace(analytics.HTTPEndpoint), "/")
+	grpcEndpoint := strings.TrimSpace(analytics.GRPCEndpoint)
+
+	if endpoint != "" {
+		host, port, err := parseHostPort(endpoint)
 		if err != nil {
-			return AnalyticsTemplateInventory{}, fmt.Errorf("analytics endpoint: %w", err)
+			return AnalyticsTemplateInventory{}, false, fmt.Errorf("analytics endpoint: %w", err)
 		}
 
 		inventory.Endpoint, inventory.Port = host, port
 	}
 
-	if params.Analytics.HTTPEndpoint != "" {
-		inventory.HTTPEndpoint = params.Analytics.HTTPEndpoint
+	if httpEndpoint != "" {
+		if err := validateHTTPEndpoint(httpEndpoint); err != nil {
+			return AnalyticsTemplateInventory{}, false, fmt.Errorf("analytics HTTP endpoint: %w", err)
+		}
+
+		inventory.HTTPEndpoint = httpEndpoint
 	}
 
-	if params.Analytics.GRPCEndpoint != "" {
-		inventory.GRPCEndpoint = params.Analytics.GRPCEndpoint
+	if grpcEndpoint != "" {
+		if err := validateGRPCEndpoint(grpcEndpoint); err != nil {
+			return AnalyticsTemplateInventory{}, false, fmt.Errorf("analytics gRPC endpoint: %w", err)
+		}
+
+		inventory.GRPCEndpoint = grpcEndpoint
 	}
 
-	if params.Analytics.Endpoint != "" || params.Analytics.HTTPEndpoint != "" || params.Analytics.GRPCEndpoint != "" {
-		logger.Infof("(i) Analytics endpoints: %s:%d, %s, %s", inventory.Endpoint, inventory.Port, inventory.HTTPEndpoint, inventory.GRPCEndpoint)
-	}
-
-	return inventory, nil
+	return inventory, endpoint != "" || httpEndpoint != "" || grpcEndpoint != "", nil
 }
 
-// parseHostPort takes the analytics plugin's endpoint as host:port; the plugin uses TLS only on port 443.
+// parseHostPort reads the plugin's event endpoint, which it splits on ':', so IPv6 literals can't work.
 func parseHostPort(endpoint string) (string, int, error) {
+	if err := checkKotlinSafe(endpoint); err != nil {
+		return "", 0, err
+	}
+
 	host, portText, err := net.SplitHostPort(endpoint)
 	if err != nil {
 		return "", 0, fmt.Errorf("%q isn't host:port: %w", endpoint, err)
 	}
 
-	port, err := strconv.Atoi(portText)
-	if err != nil || port < 1 || port > 65535 || host == "" {
-		return "", 0, fmt.Errorf("%q isn't host:port with a port from 1 to 65535", endpoint)
+	if host == "" || strings.ContainsAny(host, ":/@ \t") {
+		return "", 0, fmt.Errorf("%q needs a host name or IPv4 address before the port", endpoint)
+	}
+
+	port, err := parsePort(portText)
+	if err != nil {
+		return "", 0, fmt.Errorf("%q: %w", endpoint, err)
 	}
 
 	return host, port, nil
+}
+
+func validateHTTPEndpoint(endpoint string) error {
+	if err := checkKotlinSafe(endpoint); err != nil {
+		return err
+	}
+
+	u, err := url.Parse(endpoint)
+	if err != nil {
+		return fmt.Errorf("%q isn't a URL: %w", endpoint, err)
+	}
+
+	if (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
+		return fmt.Errorf("%q isn't an http:// or https:// URL with a host", endpoint)
+	}
+
+	// The plugin appends a path, which a query or fragment would swallow.
+	if strings.ContainsAny(endpoint, "?#") {
+		return fmt.Errorf("%q can't have a query or fragment", endpoint)
+	}
+
+	if _, port, err := net.SplitHostPort(u.Host); err == nil {
+		if _, err := parsePort(port); err != nil {
+			return fmt.Errorf("%q: %w", endpoint, err)
+		}
+	}
+
+	return nil
+}
+
+func validateGRPCEndpoint(endpoint string) error {
+	if err := checkKotlinSafe(endpoint); err != nil {
+		return err
+	}
+
+	withScheme := endpoint
+	if !strings.Contains(endpoint, "://") {
+		// The plugin prepends grpc:// itself.
+		withScheme = "grpc://" + endpoint
+	}
+
+	u, err := url.Parse(withScheme)
+	if err != nil {
+		return fmt.Errorf("%q isn't a URL: %w", endpoint, err)
+	}
+
+	if (u.Scheme != "grpc" && u.Scheme != "grpcs") || u.Hostname() == "" {
+		return fmt.Errorf("%q isn't host:port or a grpc:// or grpcs:// URL with a host", endpoint)
+	}
+
+	// java.net.URI gives no host for these, so the plugin couldn't connect.
+	if strings.Contains(u.Hostname(), "_") || (strings.Contains(u.Hostname(), ":") && !strings.HasPrefix(u.Host, "[")) {
+		return fmt.Errorf("%q needs a host name without '_', and an IPv6 address in brackets", endpoint)
+	}
+
+	if _, err := parsePort(u.Port()); err != nil {
+		return fmt.Errorf("%q: %w", endpoint, err)
+	}
+
+	return nil
+}
+
+func parsePort(text string) (int, error) {
+	port, err := strconv.Atoi(text)
+	if err != nil || port < 1 || port > 65535 {
+		return 0, fmt.Errorf("needs a port from 1 to 65535, got %q", text)
+	}
+
+	return port, nil
+}
+
+// checkKotlinSafe rejects what would break the Kotlin string literal the init script renders the value into.
+func checkKotlinSafe(value string) error {
+	if strings.ContainsAny(value, "\"\\$\r\n") {
+		return fmt.Errorf("%q can't contain \", \\, $ or a line break", value)
+	}
+
+	return nil
 }
 
 func (params ActivateGradleParams) testDistroTemplateInventory(
