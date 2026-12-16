@@ -47,7 +47,7 @@ func replaceAtBoundary(s, old, replacement string) string {
 
 		end := i + len(old)
 		b.WriteString(s[:i])
-		if end == len(s) || prefixmap.EndsTextComponent(s[end]) {
+		if end == len(s) || endsHome(s[end]) {
 			b.WriteString(replacement)
 		} else {
 			b.WriteString(old)
@@ -58,3 +58,6 @@ func replaceAtBoundary(s, old, replacement string) string {
 
 	return b.String()
 }
+
+// endsHome adds a URI's query and fragment to the path ends, which no macOS short name contains.
+func endsHome(c byte) bool { return c == '?' || c == '#' || prefixmap.EndsTextComponent(c) }
