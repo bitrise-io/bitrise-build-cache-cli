@@ -496,6 +496,7 @@ func TestRead_RealSample(t *testing.T) {
 	log, err := activitylog.Read(t.Context(), path)
 	require.NoError(t, err)
 	require.NoError(t, log.Fallback)
+	assert.True(t, log.StatusKnown)
 
 	assert.Equal(t, "Build CasProbe", log.Build.Title)
 	assert.False(t, log.Build.StartedAt.IsZero(), "top-level StartedAt decodes from CF absolute time")

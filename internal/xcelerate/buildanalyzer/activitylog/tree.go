@@ -15,13 +15,13 @@ func decodeTree(body []byte) (Log, error) {
 		return Log{}, fmt.Errorf("decode the section tree: %w", err)
 	}
 
-	w := &treeWalk{}
+	// The decoder keeps every section's int counts the first's.
+	w := &treeWalk{statusKnown: tree.Version == statusVersion && len(tree.Sections) > 0 && len(tree.Sections[0].Ints) == 4}
 	for i := range tree.Sections {
 		w.visit(&tree.Sections[i], NoParent)
 	}
 
-	var log Log
-	log.Commands = w.commands
+	log := Log{Commands: w.commands, StatusKnown: w.statusKnown}
 	if i := primaryBuild(w.builds); i >= 0 {
 		log.Build = w.builds[i]
 		log.Build.DescriptionHash = descriptionHash(w.buildSections[i])
@@ -30,7 +30,11 @@ func decodeTree(body []byte) (Log, error) {
 	return log, nil
 }
 
+// statusVersion is the one SLF version whose status ints are checked against failed and stopped builds.
+const statusVersion = 13
+
 type treeWalk struct {
+	statusKnown   bool
 	commands      []Command
 	builds        []Build
 	buildSections []*slf.Section
@@ -42,7 +46,7 @@ func (w *treeWalk) visit(s *slf.Section, parent int) {
 	switch s.Class {
 	case commandInvocationClass:
 		childParent = len(w.commands)
-		w.commands = append(w.commands, commandFromSection(s, parent))
+		w.commands = append(w.commands, commandFromSection(s, parent, w.statusKnown))
 	case buildSectionClass, commandLineBuildLogClass, majorGroupSectionClass:
 		w.builds = append(w.builds, Build{
 			Title:      s.Title,
@@ -58,9 +62,13 @@ func (w *treeWalk) visit(s *slf.Section, parent int) {
 	}
 }
 
-func commandFromSection(s *slf.Section, parent int) Command {
-	// Xcode 27 writes [failedOrStopped, wasCancelled, isQuiet, fetchedFromCache], older Xcodes the last three.
-	cancelled := s.Ints[len(s.Ints)-3] != 0
+func commandFromSection(s *slf.Section, parent int, statusKnown bool) Command {
+	// SLF 13 writes [failedOrStopped, wasCancelled, isQuiet, fetchedFromCache].
+	var failed, cancelled bool
+	if statusKnown && len(s.Ints) == 4 {
+		cancelled = s.Ints[1] != 0
+		failed = s.Ints[0] != 0 && !cancelled
+	}
 
 	return Command{
 		Signature:  s.Signature,
@@ -69,7 +77,7 @@ func commandFromSection(s *slf.Section, parent int) Command {
 		Parent:     parent,
 		LLBuildKey: llbuildKey(s.XCBuildSignature),
 		Output:     s.Text,
-		Failed:     len(s.Ints) == 4 && s.Ints[0] != 0 && !cancelled,
+		Failed:     failed,
 		Cancelled:  cancelled,
 		Messages:   messagesFromSection(s.Messages),
 	}

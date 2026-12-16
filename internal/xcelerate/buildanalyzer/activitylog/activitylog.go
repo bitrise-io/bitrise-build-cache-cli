@@ -25,6 +25,8 @@ type Log struct {
 	Commands []Command
 	// Fallback is why the log was read flat, without its nesting; nil when its section tree decoded.
 	Fallback error
+	// StatusKnown is whether Commands carry Failed and Cancelled: only SLF 13's four status ints are verified.
+	StatusKnown bool
 }
 
 // Build is the log's longest build section; DescriptionHash is from its subtree, or its window when read flat.
@@ -50,9 +52,9 @@ type Command struct {
 	LLBuildKey string
 	// Output is the section's own text, as written (lines end in \r).
 	Output string
-	// Failed is Xcode 27's first status int, unless Cancelled; a log writing three status ints carries none.
+	// Failed is the first status int, unless Cancelled; false unless Log.StatusKnown.
 	Failed bool
-	// Cancelled is the third-last status int.
+	// Cancelled is the second status int; false unless Log.StatusKnown.
 	Cancelled bool
 	// Messages are the section's own messages, without their sub-messages.
 	Messages []Message

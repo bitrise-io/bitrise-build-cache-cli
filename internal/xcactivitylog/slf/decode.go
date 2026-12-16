@@ -413,7 +413,7 @@ func (d *decoder) sectionTail(s *Section) error {
 	return err
 }
 
-// postMessageInts reads the 3 (older) or 4 (Xcode 27) ints after a section's messages.
+// postMessageInts reads the 3 or 4 ints after a section's messages; SLF 12 and 13 write 4.
 func (d *decoder) postMessageInts(class string) ([]int64, error) {
 	pos := d.offset()
 	var ints []int64
@@ -440,7 +440,7 @@ func (d *decoder) postMessageInts(class string) ([]int64, error) {
 	return ints, nil
 }
 
-// trailing reads the 0 or 1 int after a section's attachments.
+// trailing reads the 0 or 1 int after a section's attachments; of the versions seen, only SLF 13 writes one.
 func (d *decoder) trailing(class string) ([]int64, error) {
 	var ints []int64
 	for {

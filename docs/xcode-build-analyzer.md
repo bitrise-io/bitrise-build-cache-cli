@@ -345,11 +345,14 @@ anonymized:
 -0#0#0#0#--<n>"SwiftCompile normal …36"<UUID>-<n>"00<llbuild key, hex>0(0#
 ```
 
-A failed one writes `1#0#0#0#`, a cancelled one `1#1#0#0#`. Xcode 27
-writes four status ints (failed, cancelled, quiet, fetched from cache),
-older logs the last three. The decoder is strict: any other int count, an
-unknown section, message or location class, or a field of the wrong kind
-is a layout error, and `activitylog.Read` then walks the tokens flat as
+A failed one writes `1#0#0#0#`, a cancelled one `1#1#0#0#`. SLF 12
+(Xcode 26.2+) and SLF 13 (Xcode 27) write four status ints, older logs
+three; only SLF 13 writes the trailing int. The status ints' meaning
+(failed, cancelled, quiet, fetched from cache) is verified on SLF 13 only,
+so on any other version `Log.StatusKnown` is false and no command is
+`Failed` or `Cancelled`. The decoder is strict: any other int count,
+sections that disagree on their int counts, an unknown section, message or
+location class, or a field of the wrong kind is a layout error, and `activitylog.Read` then walks the tokens flat as
 before, with the commands' new fields left empty, and Run adds the warning
 `read the log flat, without its nesting: …` (no `partial`). Each executed
 command is an `IDEActivityLogCommandInvocationSection` carrying:

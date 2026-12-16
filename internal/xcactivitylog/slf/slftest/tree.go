@@ -8,12 +8,19 @@ import (
 // CommandClass is the class of a Section with no Class.
 const CommandClass = "IDEActivityLogCommandInvocationSection"
 
-// TreeLog returns a gzipped SLF body of well-formed top-level sections, each written as a Node.
+// TreeLog returns a gzipped SLF 13 body of well-formed top-level sections, each written as a Node.
 func TreeLog(tb testing.TB, roots ...Section) []byte {
 	tb.Helper()
 
+	return VersionedTreeLog(tb, 13, roots...)
+}
+
+// VersionedTreeLog is TreeLog with version as the log's SLF version.
+func VersionedTreeLog(tb testing.TB, version int64, roots ...Section) []byte {
+	tb.Helper()
+
 	b := &Builder{}
-	b.Magic().Int(13)
+	b.Magic().Int(version)
 	for _, root := range roots {
 		b.Node(root)
 	}

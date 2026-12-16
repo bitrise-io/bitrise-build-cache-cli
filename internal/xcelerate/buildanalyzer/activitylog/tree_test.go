@@ -147,15 +147,15 @@ func TestRead_FailedAndCancelled(t *testing.T) {
 	tests := []struct {
 		name          string
 		ints          []int64
+		wantKnown     bool
 		wantFailed    bool
 		wantCancelled bool
 	}{
-		{name: "succeeded", ints: []int64{0, 0, 0, 0}},
-		{name: "failed", ints: []int64{1, 0, 0, 0}, wantFailed: true},
-		{name: "cancelled", ints: []int64{1, 1, 0, 0}, wantCancelled: true},
-		{name: "quiet, from cache", ints: []int64{0, 0, 1, 1}},
-		{name: "three ints, cancelled", ints: []int64{1, 0, 0}, wantCancelled: true},
-		{name: "three ints, succeeded", ints: []int64{0, 0, 0}},
+		{name: "succeeded", ints: []int64{0, 0, 0, 0}, wantKnown: true},
+		{name: "failed", ints: []int64{1, 0, 0, 0}, wantKnown: true, wantFailed: true},
+		{name: "cancelled", ints: []int64{1, 1, 0, 0}, wantKnown: true, wantCancelled: true},
+		{name: "quiet, from cache", ints: []int64{0, 0, 1, 1}, wantKnown: true},
+		{name: "three ints are unverified", ints: []int64{1, 1, 0}},
 	}
 
 	for _, tc := range tests {
@@ -169,10 +169,35 @@ func TestRead_FailedAndCancelled(t *testing.T) {
 				Children: []slftest.Section{{Title: "Task", Signature: "Task", Ints: tc.ints}},
 			}))
 
+			assert.Equal(t, tc.wantKnown, log.StatusKnown)
 			require.Len(t, log.Commands, 1)
 			assert.Equal(t, tc.wantFailed, log.Commands[0].Failed)
 			assert.Equal(t, tc.wantCancelled, log.Commands[0].Cancelled)
 		})
+	}
+}
+
+// SLF 12 (Xcode 26.2+) writes four status ints and no trailing int, but what its ints mean is unverified.
+func TestRead_SLF12StatusUnknown(t *testing.T) {
+	noTrailing := []int64{}
+	log := readTree(t, slftest.VersionedTreeLog(t, 12, slftest.Section{
+		Class:    "IDEActivityLogSection",
+		Title:    "Build App",
+		Started:  treeBase,
+		Stopped:  treeBase + 1,
+		Ints:     []int64{1, 0, 0, 0},
+		Trailing: noTrailing,
+		Children: []slftest.Section{
+			{Title: "Failed?", Signature: "Task A", Ints: []int64{1, 0, 0, 0}, Trailing: noTrailing},
+			{Title: "Cancelled?", Signature: "Task B", Ints: []int64{1, 1, 0, 0}, Trailing: noTrailing},
+		},
+	}))
+
+	assert.False(t, log.StatusKnown)
+	require.Len(t, log.Commands, 2)
+	for _, cmd := range log.Commands {
+		assert.False(t, cmd.Failed, cmd.Signature)
+		assert.False(t, cmd.Cancelled, cmd.Signature)
 	}
 }
 
