@@ -626,7 +626,7 @@ the joined plan's `build` fields.
 | Field | Meaning |
 |---|---|
 | `severity` | `error` or `warning` (Xcode's 2 and 1). |
-| `message` | Its title, `\r` as `\n`; past 1 KiB cut back to its last whitespace within 1,024 bytes (else to nothing) and ended with `…`. Redacted as free text. |
+| `message` | Its title, `\r` as `\n`; past 1 KiB cut back to its last whitespace within 1,024 bytes (else to nothing) and ended with a space and `…` (only `…` when nothing is kept), so a path ending at the cut still normalizes and scrubs. Redacted as free text. |
 | `file` | The path its location's `file://` URL names, percent-decoded, normalized; absent without a location or for another scheme. |
 | `line`, `column` | 1-based; absent without a text position. |
 

@@ -110,7 +110,7 @@ type Task struct {
 type Diagnostic struct {
 	// Severity is DiagnosticError or DiagnosticWarning.
 	Severity string `json:"severity"`
-	// Message is its title; past 1 KiB, cut at a whitespace (else to nothing) and ended with `…`.
+	// Message is its title; past 1 KiB, cut at a whitespace (else to nothing) and ended with ` …`.
 	Message string `json:"message"`
 	// File is the path its location's file URL names; empty when it has no file location.
 	File string `json:"file,omitempty"`

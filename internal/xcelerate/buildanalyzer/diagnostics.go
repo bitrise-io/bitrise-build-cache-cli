@@ -123,8 +123,13 @@ func cutMessage(s string) string {
 	}
 
 	i := max(strings.LastIndexFunc(s[:maxMessageBytes+1], unicode.IsSpace), 0)
+	kept := strings.TrimRightFunc(s[:i], unicode.IsSpace)
+	if kept == "" {
+		return cutMark
+	}
 
-	return strings.TrimRightFunc(s[:i], unicode.IsSpace) + cutMark
+	// A space, not the mark, ends the last token, so a path ending there still matches its root.
+	return kept + " " + cutMark
 }
 
 // cutOutput keeps the last maxOutputBytes from a line start, else past a whitespace, else no text, as cutMessage does; true when it cut.

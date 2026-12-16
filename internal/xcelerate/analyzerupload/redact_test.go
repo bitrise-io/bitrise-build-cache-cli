@@ -14,6 +14,7 @@ import (
 
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcactivitylog/slf/slftest"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/buildanalyzer"
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/prefixmap"
 )
 
 func argsReport(args ...string) buildanalyzer.Report {
@@ -438,6 +439,33 @@ func TestRedactor_NoPieceOfAMultiWordSecretACutRunsThroughSurvives(t *testing.T)
 			}
 		}
 	}
+}
+
+func TestRedactor_ScrubsAHomeDirAMessageCutEndsAt(t *testing.T) {
+	const (
+		home       = "/Users/u"
+		base       = 812533954.0
+		messageCap = 1024
+	)
+	message := strings.Repeat("w ", (messageCap-len(home))/2) + home + " " + strings.Repeat("x", 100)
+	path := slftest.WriteLog(t, "build.xcactivitylog", slftest.BuildLog(t, "Build App", base, base+10, []slftest.Section{{
+		Title:     "Run script",
+		Signature: "PhaseScriptExecution Run /dd/Script.sh (in target 'App' from project 'App')",
+		Started:   base + 1,
+		Stopped:   base + 2,
+		Ints:      []int64{1, 0, 0, 0},
+		Messages:  []slftest.Message{{Title: message, Severity: 2}},
+	}}))
+	rep, err := buildanalyzer.ReadReport(path)
+	require.NoError(t, err)
+	require.Len(t, rep.Tasks[0].Diagnostics, 1)
+	require.Contains(t, rep.Tasks[0].Diagnostics[0].Message, home, "the cut keeps the home dir")
+
+	scrubbed := NewRedactor(nil, home).Redact(rep)
+	assert.NotContains(t, scrubbed.Tasks[0].Diagnostics[0].Message, home, "the home scrub")
+
+	rep.NormalizePaths(prefixmap.Roots{Home: home})
+	assert.NotContains(t, rep.Tasks[0].Diagnostics[0].Message, home, "NormalizePaths")
 }
 
 func TestRedactor_MasksAMultiLineSecretDeclaredWithCRLF(t *testing.T) {

@@ -107,8 +107,8 @@ func TestAddDiagnostics_ErrorsTakeTheReportsBudgetFirst(t *testing.T) {
 func TestCutMessage(t *testing.T) {
 	words := strings.Repeat("word ", maxMessageBytes/5+10)
 	got := cutMessage(words)
-	assert.True(t, strings.HasSuffix(got, " word…"), "cut back to a whitespace")
-	assert.LessOrEqual(t, len(strings.TrimSuffix(got, cutMark)), maxMessageBytes)
+	assert.True(t, strings.HasSuffix(got, " word "+cutMark), "cut back to a whitespace")
+	assert.LessOrEqual(t, len(strings.TrimSuffix(got, " "+cutMark)), maxMessageBytes)
 
 	for name, s := range map[string]string{
 		"no whitespace":           strings.Repeat("é", maxMessageBytes),
