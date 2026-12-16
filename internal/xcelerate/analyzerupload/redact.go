@@ -43,8 +43,6 @@ var sensitiveKeySubstrings = []string{ //nolint:gochecknoglobals
 
 var keyValueInText = regexp.MustCompile(`[^\s=]+=\S+`)
 
-var lineEndings = strings.NewReplacer("\r\n", "\n", "\r", "\n") //nolint:gochecknoglobals
-
 // joinedKey finds a KEY= that ?, #, &, ; or , joins onto a pair, as a URL or -DA=1,B=2 does; its value may be empty or start with a joiner.
 var joinedKey = regexp.MustCompile(`[?#&;,]([^?#&;,=\s]+)=`)
 
@@ -83,7 +81,7 @@ func NewRedactor(envs map[string]string, home string) Redactor {
 	values := slices.Clone(declared)
 	var pieces []string
 	for _, v := range declared {
-		values = append(values, lineEndings.Replace(v))
+		values = append(values, buildanalyzer.NormalizeNewlines(v))
 		// A cut at a whitespace keeps a multi-word secret's pieces whole, so each of 8+ bytes, less PEM armour's dashes, is masked on its own.
 		if fields := strings.Fields(v); len(fields) > 1 {
 			for _, piece := range fields {

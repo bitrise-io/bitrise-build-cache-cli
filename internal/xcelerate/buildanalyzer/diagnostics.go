@@ -36,6 +36,9 @@ const frontendCommandMark = "Failed frontend command:\n"
 //nolint:gochecknoglobals // read-only
 var newlines = strings.NewReplacer("\r\n", "\n", "\r", "\n")
 
+// NormalizeNewlines turns s's `\r\n` and `\r` into `\n`, as a Report's messages and output are before their cut.
+func NormalizeNewlines(s string) string { return newlines.Replace(s) }
+
 // addDiagnostics gives each task its command's errors, then warnings, within the caps; every task's errors take the report's budget before any warning.
 func addDiagnostics(tasks []Task, cmds []activitylog.Command) {
 	// Counts, not copies: a log's messages can outweigh the rest of the Report.
@@ -84,7 +87,7 @@ func diagnosticOf(m activitylog.Message) Diagnostic {
 		severity = DiagnosticError
 	}
 
-	return Diagnostic{Severity: severity, Message: cutMessage(newlines.Replace(m.Title)), File: fileOf(m.URL), Line: m.Line, Column: m.Column}
+	return Diagnostic{Severity: severity, Message: cutMessage(NormalizeNewlines(m.Title)), File: fileOf(m.URL), Line: m.Line, Column: m.Column}
 }
 
 // addOutputs gives the first maxOutputs failed tasks with text left after cutOutput theirs.
@@ -101,7 +104,7 @@ func addOutputs(tasks []Task, cmds []activitylog.Command) {
 			continue
 		}
 
-		output, cut := cutOutput(newlines.Replace(cmd.Output))
+		output, cut := cutOutput(NormalizeNewlines(cmd.Output))
 		tasks[i].OutputTruncated = cut
 		if output == "" {
 			continue
