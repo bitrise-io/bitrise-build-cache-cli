@@ -59,17 +59,17 @@ func TestAddDiagnostics_KeepsATasksFirstErrorsAndWarnings(t *testing.T) {
 	}
 
 	tasks := diagnose(
-		activitylog.Command{Messages: msgs(severityError, maxTaskDiagnostics)},
-		activitylog.Command{Messages: msgs(severityError, maxTaskDiagnostics+1)},
+		activitylog.Command{Messages: msgs(severityError, 20)},
+		activitylog.Command{Messages: msgs(severityError, 21)},
 		activitylog.Command{Messages: append(msgs(severityWarning, 10), msgs(severityError, 15)...)},
 	)
 
-	assert.Len(t, tasks[0].Diagnostics, maxTaskDiagnostics)
+	assert.Len(t, tasks[0].Diagnostics, 20)
 	assert.False(t, tasks[0].DiagnosticsTruncated)
-	assert.Len(t, tasks[1].Diagnostics, maxTaskDiagnostics)
+	assert.Len(t, tasks[1].Diagnostics, 20)
 	assert.Equal(t, "2-19", tasks[1].Diagnostics[19].Message)
 	assert.True(t, tasks[1].DiagnosticsTruncated)
-	require.Len(t, tasks[2].Diagnostics, maxTaskDiagnostics)
+	require.Len(t, tasks[2].Diagnostics, 20)
 	assert.Equal(t, "2-14", tasks[2].Diagnostics[14].Message)
 	assert.Equal(t, "1-4", tasks[2].Diagnostics[19].Message)
 	assert.True(t, tasks[2].DiagnosticsTruncated)
