@@ -71,8 +71,9 @@ const (
 // Run reads the log at logPath, joins the plan it names and the build.db its build left, lists the
 // plan's input files and normalizes the report's paths. A stage that fails or runs out of its share
 // of ctx's deadline makes the report partial and skips the stages that need it: Partial names the
-// first, Unjoined what was left out, and a warning says why; a log read flat leaves only its diagnostics out. Run
-// fails only when ctx has ended before NormalizePaths, which, last, may finish past ctx's deadline.
+// first, Unjoined what was left out, and a warning says why. A log read flat has no task status,
+// diagnostics, output or llbuild keys, and its Partial hides a later stage's. Run fails only when
+// ctx has ended before NormalizePaths, which, last, may finish past ctx's deadline.
 // The warnings are for the host's log, not for upload: their host paths are not normalized.
 func Run(ctx context.Context, logPath string, opts RunOptions) (Report, []error, error) {
 	if err := ctx.Err(); err != nil {

@@ -160,7 +160,7 @@ type Dependency struct {
 type Report struct { //nolint:recvcheck // WriteJSON takes a value so a Report passed as any streams
 	// Partial is why Run left build data out, the first stage's that degraded; empty on a full report.
 	Partial PartialReason `json:"partial,omitempty"`
-	// Unjoined names the build data Run left out: manifest, build.db, inputFiles.
+	// Unjoined names the build data Run left out: diagnostics, manifest, build.db, inputFiles.
 	Unjoined []string `json:"unjoined,omitempty"`
 
 	Build        BuildMeta    `json:"build"`
