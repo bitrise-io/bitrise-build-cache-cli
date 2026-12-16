@@ -61,7 +61,7 @@ type flatCommand struct {
 func flatFields(cmds []Command) []flatCommand {
 	out := make([]flatCommand, 0, len(cmds))
 	for _, c := range cmds {
-		out = append(out, flatCommand(c))
+		out = append(out, flatCommand{Signature: c.Signature, StartedAt: c.StartedAt, Duration: c.Duration})
 	}
 
 	return out
@@ -88,6 +88,13 @@ func TestReadBody_FallsBackToFlat(t *testing.T) {
 	flat, err := parse(body)
 	require.NoError(t, err)
 	require.Len(t, flat.Commands, 2)
+	for i := range flat.Commands {
+		flat.Commands[i].Parent = NoParent
+	}
 	flat.Fallback = log.Fallback
 	assert.Equal(t, flat, log)
+
+	for _, cmd := range log.Commands {
+		assert.Equal(t, Command{Signature: cmd.Signature, StartedAt: cmd.StartedAt, Duration: cmd.Duration, Parent: NoParent}, cmd)
+	}
 }

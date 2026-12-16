@@ -37,13 +37,40 @@ type Build struct {
 	DescriptionHash string
 }
 
-// Command is a single IDEActivityLogCommandInvocationSection.
+// Command is a single IDEActivityLogCommandInvocationSection; a log read flat sets only Signature, StartedAt and Duration, and Parent to NoParent.
 type Command struct {
 	// Signature is the section signature, e.g.
 	// `Ld /path/Foo.app/Foo normal (in target 'Foo' from project 'Foo')`.
 	Signature string
 	StartedAt time.Time
 	Duration  time.Duration
+	// Parent is the index in Log.Commands of the command whose subsection this is, else NoParent.
+	Parent int
+	// LLBuildKey is the task's llbuild key: the section's xcbuildSignature hex-decoded, when it is 0x00 and the key.
+	LLBuildKey string
+	// Output is the section's own text, as written (lines end in \r).
+	Output string
+	// Failed is Xcode 27's first status int, unless Cancelled; a log writing three status ints carries none.
+	Failed bool
+	// Cancelled is the third-last status int.
+	Cancelled bool
+	// Messages are the section's own messages, without their sub-messages.
+	Messages []Message
+}
+
+// NoParent is a Command's Parent when no command contains it.
+const NoParent = -1
+
+// Message is a message a section wrote.
+type Message struct {
+	// Severity is Xcode's: 0 a note, 1 a warning, 2 an error.
+	Severity int
+	Title    string
+	// URL is the message's document URL; empty when it has no location.
+	URL string
+	// Line and Column are 1-based; 0 when the location has no text position.
+	Line   int
+	Column int
 }
 
 // Read decompresses a .xcactivitylog and returns its primary build and one
@@ -83,6 +110,9 @@ func readBody(body []byte) (Log, error) {
 		return Log{}, err
 	}
 	log.Fallback = treeErr
+	for i := range log.Commands {
+		log.Commands[i].Parent = NoParent
+	}
 
 	return log, nil
 }

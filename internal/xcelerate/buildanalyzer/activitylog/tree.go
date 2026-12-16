@@ -1,6 +1,7 @@
 package activitylog
 
 import (
+	"encoding/hex"
 	"fmt"
 
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcactivitylog/slf"
@@ -16,7 +17,7 @@ func decodeTree(body []byte) (Log, error) {
 
 	w := &treeWalk{}
 	for i := range tree.Sections {
-		w.visit(&tree.Sections[i])
+		w.visit(&tree.Sections[i], NoParent)
 	}
 
 	var log Log
@@ -35,14 +36,13 @@ type treeWalk struct {
 	buildSections []*slf.Section
 }
 
-func (w *treeWalk) visit(s *slf.Section) {
+// visit adds s and its subtree; parent is the index of the command s is a subsection of.
+func (w *treeWalk) visit(s *slf.Section, parent int) {
+	childParent := NoParent
 	switch s.Class {
 	case commandInvocationClass:
-		w.commands = append(w.commands, Command{
-			Signature: s.Signature,
-			StartedAt: absoluteTimeToTime(s.Started),
-			Duration:  durationBetween(s.Started, s.Stopped),
-		})
+		childParent = len(w.commands)
+		w.commands = append(w.commands, commandFromSection(s, parent))
 	case buildSectionClass, commandLineBuildLogClass, majorGroupSectionClass:
 		w.builds = append(w.builds, Build{
 			Title:      s.Title,
@@ -54,8 +54,64 @@ func (w *treeWalk) visit(s *slf.Section) {
 	}
 
 	for i := range s.Children {
-		w.visit(&s.Children[i])
+		w.visit(&s.Children[i], childParent)
 	}
+}
+
+func commandFromSection(s *slf.Section, parent int) Command {
+	// Xcode 27 writes [failedOrStopped, wasCancelled, isQuiet, fetchedFromCache], older Xcodes the last three.
+	cancelled := s.Ints[len(s.Ints)-3] != 0
+
+	return Command{
+		Signature:  s.Signature,
+		StartedAt:  absoluteTimeToTime(s.Started),
+		Duration:   durationBetween(s.Started, s.Stopped),
+		Parent:     parent,
+		LLBuildKey: llbuildKey(s.XCBuildSignature),
+		Output:     s.Text,
+		Failed:     len(s.Ints) == 4 && s.Ints[0] != 0 && !cancelled,
+		Cancelled:  cancelled,
+		Messages:   messagesFromSection(s.Messages),
+	}
+}
+
+// llbuildKey hex-decodes an xcbuildSignature that is 0x00 followed by the task's llbuild key, else "".
+func llbuildKey(signature string) string {
+	raw, err := hex.DecodeString(signature)
+	if err != nil || len(raw) < 2 || raw[0] != 0x00 {
+		return ""
+	}
+
+	return string(raw[1:])
+}
+
+func messagesFromSection(msgs []slf.Message) []Message {
+	if len(msgs) == 0 {
+		return nil
+	}
+
+	out := make([]Message, 0, len(msgs))
+	for _, m := range msgs {
+		msg := Message{Severity: int(m.Severity), Title: m.Title}
+		if loc := m.Location; loc != nil {
+			msg.URL = loc.URL
+			if loc.Class == "DVTTextDocumentLocation" {
+				msg.Line, msg.Column = oneBased(loc.StartingLine), oneBased(loc.StartingColumn)
+			}
+		}
+		out = append(out, msg)
+	}
+
+	return out
+}
+
+// oneBased turns a location's zero-based int into a 1-based one; unset (negative) is 0.
+func oneBased(n int64) int {
+	if n < 0 {
+		return 0
+	}
+
+	return int(n) + 1
 }
 
 // descriptionHash is the plan named by the last CreateBuildDescription in s's subtree; a package-preparation plan comes before the main build's.

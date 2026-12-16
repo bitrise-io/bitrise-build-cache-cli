@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -504,7 +505,24 @@ func TestRead_RealSample(t *testing.T) {
 	require.Len(t, log.Commands, 340)
 	assert.Equal(t, "SwiftDriver CasProbe normal arm64 com.apple.xcode.tools.swift.compiler (in target 'CasProbe' from project 'CasProbe')", log.Commands[314].Signature)
 
+	parents := map[int]bool{}
+	keyed := 0
 	for _, cmd := range log.Commands {
 		assert.NotEmpty(t, cmd.Signature, "every command carries a signature")
+		assert.False(t, cmd.Failed, cmd.Signature)
+		assert.False(t, cmd.Cancelled, cmd.Signature)
+		if cmd.Parent != activitylog.NoParent {
+			parents[cmd.Parent] = true
+		}
+		if cmd.LLBuildKey != "" {
+			keyed++
+		}
 	}
+	assert.Len(t, parents, 3)
+	assert.Positive(t, keyed)
+
+	cbd := slices.IndexFunc(log.Commands, func(c activitylog.Command) bool { return c.Signature == "CreateBuildDescription" })
+	require.GreaterOrEqual(t, cbd, 0)
+	assert.True(t, parents[cbd], "CreateBuildDescription has subsections")
+	assert.True(t, strings.HasPrefix(log.Commands[cbd].Output, "Build description signature: edd98fcade2eb33aa542593a7cd8b696"))
 }
