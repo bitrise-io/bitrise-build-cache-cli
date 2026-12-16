@@ -96,7 +96,7 @@ type Task struct {
 	// Diagnostics are its section's own errors, then warnings, in log order; DiagnosticsTruncated marks one lost to the caps.
 	Diagnostics          []Diagnostic `json:"diagnostics,omitempty"`
 	DiagnosticsTruncated bool         `json:"diagnosticsTruncated,omitempty"`
-	// Output is a failed task's own text; past the cap, less a trailing frontend command, then its tail. OutputTruncated marks one cut, or left out past 100 tasks.
+	// Output is a failed task's own text; past the cap, less a trailing frontend command, then its tail. OutputTruncated marks one cut, or left out past 100 tasks with text.
 	Output          string `json:"output,omitempty"`
 	OutputTruncated bool   `json:"outputTruncated,omitempty"`
 

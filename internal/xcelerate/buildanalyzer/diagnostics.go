@@ -89,7 +89,7 @@ func diagnosticOf(m activitylog.Message) Diagnostic {
 	return Diagnostic{Severity: severity, Message: cutMessage(newlines.Replace(m.Title)), File: fileOf(m.URL), Line: m.Line, Column: m.Column}
 }
 
-// addOutputs gives the first maxOutputs failed tasks with text their command's, cut by cutOutput.
+// addOutputs gives the first maxOutputs failed tasks with text left after cutOutput theirs.
 func addOutputs(tasks []Task, cmds []activitylog.Command) {
 	slots := maxOutputs
 	for i, cmd := range cmds {
@@ -102,14 +102,19 @@ func addOutputs(tasks []Task, cmds []activitylog.Command) {
 
 			continue
 		}
-		slots--
 
 		output, cut := cutOutput(newlines.Replace(cmd.Output))
+		tasks[i].OutputTruncated = cut
+		if output == "" {
+			continue
+		}
+		slots--
+
 		// A cut keeps a substring, which would pin the whole text.
 		if cut {
 			output = strings.Clone(output)
 		}
-		tasks[i].Output, tasks[i].OutputTruncated = output, cut
+		tasks[i].Output = output
 	}
 }
 

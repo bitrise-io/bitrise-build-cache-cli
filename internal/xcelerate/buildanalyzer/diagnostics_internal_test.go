@@ -217,3 +217,20 @@ func TestAddOutputs_OnlyTheFirstFailedTasks(t *testing.T) {
 	assert.Empty(t, tasks[maxOutputs].Output)
 	assert.True(t, tasks[maxOutputs].OutputTruncated)
 }
+
+// An Xcode 26 batch's text is only its frontend command, so it would take a slot its file's error needs.
+func TestAddOutputs_ATextCutToNothingTakesNoSlot(t *testing.T) {
+	onlyTheBlock := "Failed frontend command:\r/usr/bin/swift-frontend -c" + strings.Repeat(" -Xcc -I/src/include", 400) + "\r"
+	cmds := make([]activitylog.Command, maxOutputs+1)
+	cmds[0] = activitylog.Command{Failed: true, Output: onlyTheBlock}
+	for i := 1; i < len(cmds); i++ {
+		cmds[i] = activitylog.Command{Failed: true, Output: fmt.Sprintf("failure %d\r", i)}
+	}
+
+	tasks := diagnose(cmds...)
+
+	assert.Empty(t, tasks[0].Output)
+	assert.True(t, tasks[0].OutputTruncated)
+	assert.Equal(t, fmt.Sprintf("failure %d\n", maxOutputs), tasks[maxOutputs].Output)
+	assert.False(t, tasks[maxOutputs].OutputTruncated)
+}
