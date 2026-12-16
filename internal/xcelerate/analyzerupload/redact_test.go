@@ -4,6 +4,7 @@ package analyzerupload
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -154,14 +155,20 @@ func TestNewRedactor_ParsesTheDeclaredList(t *testing.T) {
 		envs map[string]string
 		want []string
 	}{
-		"no list":                {map[string]string{"A": "aaaa"}, nil},
-		"empty list":             {map[string]string{EnvSecretKeyList: "", "A": "aaaa"}, nil},
-		"spaces around names":    {map[string]string{EnvSecretKeyList: " A , B ", "A": "aaaa", "B": "bbbbb"}, []string{"bbbbb", "aaaa"}},
-		"missing and empty envs": {map[string]string{EnvSecretKeyList: "A,MISSING,EMPTY", "A": "aaaa", "EMPTY": ""}, []string{"aaaa"}},
-		"too short":              {map[string]string{EnvSecretKeyList: "A,B", "A": "abc", "B": "abcd"}, []string{"abcd"}},
-		"trailing newline":       {map[string]string{EnvSecretKeyList: "A", "A": "abcd\n"}, []string{"abcd"}},
-		"duplicate values":       {map[string]string{EnvSecretKeyList: "A,B,A", "A": "same", "B": "same"}, []string{"same"}},
-		"longest first":          {map[string]string{EnvSecretKeyList: "A,B,C", "A": "s3cr3t", "B": "s3cr3t-suffix", "C": "zzzzzz"}, []string{"s3cr3t-suffix", "s3cr3t", "zzzzzz"}},
+		"no list":                 {map[string]string{"A": "aaaa"}, nil},
+		"empty list":              {map[string]string{EnvSecretKeyList: "", "A": "aaaa"}, nil},
+		"spaces around names":     {map[string]string{EnvSecretKeyList: " A , B ", "A": "aaaa", "B": "bbbbb"}, []string{"bbbbb", "aaaa"}},
+		"missing and empty envs":  {map[string]string{EnvSecretKeyList: "A,MISSING,EMPTY", "A": "aaaa", "EMPTY": ""}, []string{"aaaa"}},
+		"too short":               {map[string]string{EnvSecretKeyList: "A,B", "A": "abc", "B": "abcd"}, []string{"abcd"}},
+		"trailing newline":        {map[string]string{EnvSecretKeyList: "A", "A": "abcd\n"}, []string{"abcd"}},
+		"duplicate values":        {map[string]string{EnvSecretKeyList: "A,B,A", "A": "same", "B": "same"}, []string{"same"}},
+		"longest first":           {map[string]string{EnvSecretKeyList: "A,B,C", "A": "s3cr3t", "B": "s3cr3t-suffix", "C": "zzzzzz"}, []string{"s3cr3t-suffix", "s3cr3t", "zzzzzz"}},
+		"pieces of 8+ characters": {map[string]string{EnvSecretKeyList: "A", "A": "open sesame-2024 now"}, []string{"open sesame-2024 now", "sesame-2024"}},
+		"short words only":        {map[string]string{EnvSecretKeyList: "A", "A": "correct horse battery staple"}, []string{"correct horse battery staple"}},
+		"CRLF and PEM armour": {
+			map[string]string{EnvSecretKeyList: "A", "A": "-----BEGIN PRIVATE KEY-----\r\nMIIEvQIBADANBgkq\r\n-----END PRIVATE KEY-----"},
+			[]string{"-----BEGIN PRIVATE KEY-----\r\nMIIEvQIBADANBgkq\r\n-----END PRIVATE KEY-----", "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkq\n-----END PRIVATE KEY-----", "MIIEvQIBADANBgkq"},
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			assert.Equal(t, tc.want, NewRedactor(tc.envs, "").secretValues)
@@ -374,6 +381,79 @@ func TestRedactor_NoPartOfASecretTheOutputCutRunsThroughSurvives(t *testing.T) {
 	}
 }
 
+func pemKey(eol string) string {
+	lines := []string{"-----BEGIN PRIVATE KEY-----"}
+	for i := range 6 {
+		lines = append(lines, fmt.Sprintf("MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC%013d", i))
+	}
+
+	return strings.Join(append(lines, "-----END PRIVATE KEY-----"), eol)
+}
+
+// A cut through a declared value holding whitespace keeps whole pieces of it, each masked on its own.
+func TestRedactor_NoPieceOfAMultiWordSecretACutRunsThroughSurvives(t *testing.T) {
+	const (
+		passphrase = "vault-alpha-0001 vault-bravo-0002 vault-charlie-0003 vault-delta-0004"
+		base       = 812533954.0
+		outputCap  = 4096
+		messageCap = 1024
+	)
+	key := pemKey("\n")
+	straddleOutput := func(secret, joiner string) string {
+		return strings.Repeat("a", 5000) + " " + secret + joiner + strings.Repeat("b", outputCap-len(secret)/2-1)
+	}
+	straddleMessage := func(secret string) string {
+		return strings.Repeat("w ", (messageCap-len(secret)/2)/2) + secret + " end"
+	}
+	section := func(i int, text, message string) slftest.Section {
+		return slftest.Section{
+			Title:     fmt.Sprint("Run script ", i),
+			Signature: fmt.Sprintf("PhaseScriptExecution Run%d /dd/Script.sh (in target 'App' from project 'App')", i),
+			Started:   base + 1,
+			Stopped:   base + 2,
+			Ints:      []int64{1, 0, 0, 0},
+			Text:      text,
+			Messages:  []slftest.Message{{Title: message, Severity: 2}},
+		}
+	}
+	path := slftest.WriteLog(t, "build.xcactivitylog", slftest.BuildLog(t, "Build App", base, base+10, []slftest.Section{
+		section(1, straddleOutput(key, "\n"), straddleMessage(key)),
+		section(2, straddleOutput(passphrase, " "), straddleMessage(passphrase)),
+	}))
+	rep, err := buildanalyzer.ReadReport(path)
+	require.NoError(t, err)
+
+	got := NewRedactor(map[string]string{EnvSecretKeyList: "KEY,PASSPHRASE", "KEY": key, "PASSPHRASE": passphrase}, "").Redact(rep)
+
+	for i, secret := range []string{key, passphrase} {
+		task := got.Tasks[i]
+		require.True(t, task.OutputTruncated)
+		require.Len(t, task.Diagnostics, 1)
+		for name, text := range map[string]string{"output": task.Output, "message": task.Diagnostics[0].Message} {
+			assert.Contains(t, text, redactedValue, "%s: the cut runs through the secret", name)
+			for piece := range strings.FieldsSeq(secret) {
+				if piece = strings.Trim(piece, "-"); len(piece) >= minSecretPieceLen {
+					assert.NotContains(t, text, piece, name)
+				}
+			}
+		}
+	}
+}
+
+func TestRedactor_MasksAMultiLineSecretDeclaredWithCRLF(t *testing.T) {
+	r := NewRedactor(map[string]string{EnvSecretKeyList: "KEY", "KEY": pemKey("\r\n")}, "")
+	rep := buildanalyzer.Report{Tasks: []buildanalyzer.Task{{Output: "before\n" + pemKey("\n") + "\nafter\n"}}}
+
+	assert.Equal(t, "before\n[REDACTED]\nafter\n", r.Redact(rep).Tasks[0].Output)
+}
+
+func TestRedactor_KeepsPEMArmourWordsOutsideTheSecret(t *testing.T) {
+	r := NewRedactor(map[string]string{EnvSecretKeyList: "KEY", "KEY": pemKey("\n")}, "")
+	const text = "PRIVATE KEY BEGIN END\n-----BEGIN CERTIFICATE-----\nMIIBpublic\n-----END CERTIFICATE-----\n"
+
+	assert.Equal(t, text, r.Redact(buildanalyzer.Report{Tasks: []buildanalyzer.Task{{Output: text}}}).Tasks[0].Output)
+}
+
 func TestRedactor_ScrubsTheHomeDir(t *testing.T) {
 	for name, tc := range map[string]struct {
 		home, in, want string
@@ -433,5 +513,7 @@ func TestRedactor_SecretValueCount(t *testing.T) {
 		"B":              "secret-two",
 		"C":              "secret-one",
 		"D":              "abc",
+		"E":              "secret-one",
 	}, "").SecretValueCount(), "distinct values of 4+ characters")
+	assert.Equal(t, 1, NewRedactor(map[string]string{EnvSecretKeyList: "A", "A": "several long-words in-one value"}, "").SecretValueCount(), "a value's pieces are not counted")
 }

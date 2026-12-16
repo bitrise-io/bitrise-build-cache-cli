@@ -25,6 +25,9 @@ const userinfoMark = "\x01"
 // minSecretValueLen keeps a short secret value like "1" from masking every occurrence of it.
 const minSecretValueLen = 4
 
+// minSecretPieceLen keeps a multi-word secret's short words, like PEM armour's PRIVATE and KEY, from masking every occurrence of them.
+const minSecretPieceLen = 8
+
 var sensitiveKeySubstrings = []string{ //nolint:gochecknoglobals
 	"TOKEN",
 	"SECRET",
@@ -39,6 +42,8 @@ var sensitiveKeySubstrings = []string{ //nolint:gochecknoglobals
 }
 
 var keyValueInText = regexp.MustCompile(`[^\s=]+=\S+`)
+
+var lineEndings = strings.NewReplacer("\r\n", "\n", "\r", "\n") //nolint:gochecknoglobals
 
 // joinedKey finds a KEY= that ?, #, &, ; or , joins onto a pair, as a URL or -DA=1,B=2 does; its value may be empty or start with a joiner.
 var joinedKey = regexp.MustCompile(`[?#&;,]([^?#&;,=\s]+)=`)
@@ -58,22 +63,38 @@ var _ redactor = Redactor{}
 // Redactor masks secrets in, and scrubs the home dir from, a Report's argv and free-text fields, the tasks' diagnostics and output included.
 type Redactor struct {
 	secretValues []string
+	declared     int
 	home         string
 }
 
 // NewRedactor also masks the values of the envs EnvSecretKeyList names, and scrubs home unless it is empty, relative or /.
 func NewRedactor(envs map[string]string, home string) Redactor {
-	var values []string
+	var declared []string
 	for name := range strings.SplitSeq(envs[EnvSecretKeyList], ",") {
 		if v := strings.TrimSpace(envs[strings.TrimSpace(name)]); len(v) >= minSecretValueLen {
-			values = append(values, v)
+			declared = append(declared, v)
+		}
+	}
+	slices.Sort(declared)
+	declared = slices.Compact(declared)
+
+	values := slices.Clone(declared)
+	for _, v := range declared {
+		values = append(values, lineEndings.Replace(v))
+		// A cut at a whitespace keeps a multi-word secret's pieces whole, so each, less PEM armour's dashes, is masked on its own.
+		if pieces := strings.Fields(v); len(pieces) > 1 {
+			for _, piece := range pieces {
+				if piece = strings.Trim(piece, "-"); len(piece) >= minSecretPieceLen {
+					values = append(values, piece)
+				}
+			}
 		}
 	}
 
 	// Longest first, so a secret containing another is masked whole.
 	slices.SortFunc(values, func(a, b string) int { return cmp.Or(cmp.Compare(len(b), len(a)), strings.Compare(a, b)) })
 
-	return Redactor{secretValues: slices.Compact(values), home: prefixmap.CleanRoot(home)}
+	return Redactor{secretValues: slices.Compact(values), declared: len(declared), home: prefixmap.CleanRoot(home)}
 }
 
 // Redact returns a redacted copy of rep, leaving rep intact; the copy shares unredacted slices with rep, so treat it as read-only.
@@ -113,7 +134,7 @@ func (r Redactor) redactTask(task *buildanalyzer.Task) {
 
 // SecretValueCount is how many distinct declared secret values the Redactor masks.
 func (r Redactor) SecretValueCount() int {
-	return len(r.secretValues)
+	return r.declared
 }
 
 // Private — rules
