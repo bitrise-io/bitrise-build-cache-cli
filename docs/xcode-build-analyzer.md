@@ -43,8 +43,9 @@ has merged.
 - **Execution reason**: when a task re-ran, which changed tasks led to it
   and whether its own value changed; each task's signature and value hash
   let the server tell what changed between two builds.
-- **Failure reason**: the `error:` lines each task emitted, which need the
-  nesting-aware walk (ACI-5725) to land on the right task.
+- **Failure reason**: the `error:` lines each task emitted. The
+  nesting-aware walk reads them on the task that wrote them; they reach the
+  Report with ACI-5725's second PR.
 - **Input files**: the files the plan read, with llbuild's stat of each
   and the project files' hashes, to compare two builds server-side.
 
@@ -330,20 +331,39 @@ The manifest is the authoritative "what Xcode planned to do" input.
 Path: `<DerivedData>/Logs/Build/<UUID>.xcactivitylog`, read by `activitylog`.
 
 Gzipped SLF; current logs start `SLF013#` (format version 13). Source of
-"did this plan actually run, and for how long"; per-task outcomes wait on
-the nesting-aware walk (see **Failure reason** under Goals). Each executed
+"did this plan actually run, and for how long". `slf.Decode` reads the
+body as a tree of sections. Each section writes a header (type, domain,
+title, signature, start and stop), its subsections, then its own tail:
+text, messages (each with sub-messages and a document location), 3 or 4
+status ints, subtitle, location, command detail, unique ID, result,
+`xcbuildSignature`, attachments, 0 or 1 trailing int, and six strings on an
+`IDEActivityLogUnitTestSection`. So a parent's text, messages and signature
+are attributed to it, not to its last subsection. A successful task's tail,
+anonymized:
+
+```
+-0#0#0#0#--<n>"SwiftCompile normal …36"<UUID>-<n>"00<llbuild key, hex>0(0#
+```
+
+A failed one writes `1#0#0#0#`, a cancelled one `1#1#0#0#`. Xcode 27
+writes four status ints (failed, cancelled, quiet, fetched from cache),
+older logs the last three. The decoder is strict: any other int count, an
+unknown section, message or location class, or a field of the wrong kind
+is a layout error, and `activitylog.Read` then walks the tokens flat as
+before, with the commands' new fields left empty, and Run adds the warning
+`read the log flat, without its nesting: …` (no `partial`). Each executed
 command is an `IDEActivityLogCommandInvocationSection` carrying:
 
 - `signature` — becomes `Task.Key`. It matches the manifest command's
   `description` modulo the `(in target 'X' from project 'Y')` suffix and
   `\X` escapes, so it is the join key.
 - `commandDetailDesc` — read only to find the `CreateBuildDescription`
-  section, whose `xcbuildSignature` names `BuildDescriptionHash`.
+  section, whose own `xcbuildSignature` names `BuildDescriptionHash`.
 - `timeStartedRecording` / `timeStoppedRecording` — wall-clock.
 
 `internal/xcactivitylog/reader.go` reads CompilationCacheMetrics from the
-same format. The analyzer shares no code with it and walks every section
-(not a line scanner — SLF payloads trip bufio.Scanner).
+same format with a regex over the body; the analyzer decodes it with `slf`
+(neither is a line scanner — SLF payloads trip bufio.Scanner).
 
 ## Output
 
@@ -520,7 +540,7 @@ the joined plan's `build` fields.
 | `title` | log read (S2) | Title of the log's longest build section, e.g. `Build CasProbe`. |
 | `startedAt`, `finishedAt` | log read (S2) | That section's start and stop, UTC. |
 | `duration` | log read (S2) | `finishedAt` − `startedAt`, in nanoseconds. |
-| `buildDescriptionHash` | log read (S2) | The last plan a `CreateBuildDescription` section names inside the build's window: `XCBuildData/<hash>.xcbuilddata`. Absent when none does. |
+| `buildDescriptionHash` | log read (S2) | The last plan a `CreateBuildDescription` section names in the primary build's section subtree (inside its window when the log was read flat): `XCBuildData/<hash>.xcbuilddata`. Absent when none does. |
 | `title` | NormalizePaths (S6b) | Its paths' roots by their virtual names. |
 | `scheme`, `command` | Run (S7) | The host's (`RunOptions.Scheme`, `RunOptions.Command`), not the log's; `command` is the short form the invocation carries, such as `build [Foo / Debug]`. Absent when the host gave none. |
 | `planHash` | Run (S7) | The plan whose manifest Run joined: `buildDescriptionHash`, or the newest plan's when it stood in for an unnamed one. Absent when none joined. |
@@ -1117,7 +1137,7 @@ What each reader returns, and the Report fields it feeds.
 | Reader | Record | Feeds |
 |---|---|---|
 | `activitylog` | `Build` | `build`: `DescriptionHash` → `buildDescriptionHash`, the other fields by name. |
-| `activitylog` | `Command` | One `Task`: `Signature` → `key`, with `target` and `tool` read off it; `StartedAt` → `startedAt`; `Duration` → `duration`; `ran` is true. |
+| `activitylog` | `Command` | One `Task`: `Signature` → `key`, with `target` and `tool` read off it; `StartedAt` → `startedAt`; `Duration` → `duration`; `ran` is true. `Parent`, `LLBuildKey`, `Output`, `Failed`, `Cancelled` and `Messages` feed no Report field yet. |
 | `buildplan` | `Command`, keyed by its manifest key in `Manifest.Commands` | The joined Task, or a planned-only one: the key → `manifestKey`, with `priority` and, on a planned-only task, `target` read off it (`buildplan.ParseKey`); `Inputs`, `Outputs`, `Args` by name; `Description` is the join key, and a planned-only task's `key` and `tool`. `Tool` (llbuild's label) feeds no field. Each pair of commands where one inputs a path the other outputs → one `Dependency`, however many paths link them; a directory-tree input `p/` links the producers of `p` and of every output under `p/`. |
 | `builddb` | `Snapshot` | `Iteration` (`info.iteration`) is what each matched rule's `Iteration` is compared with for `executionReason`, and `build.iteration` once build.db pairs with the log (S7); `Rules` holds the `RuleResult`s. `Deps` is the graph attribution walks (S5); `ClientVersion` feeds no field. |
 | `builddb` | `RuleResult`, keyed by its raw rule key in `Snapshot.Rules` | The Task whose `builddb.CommandKey(manifestKey)` is that key: `Iteration` → `iteration` and, with `ran`, `executionReason`; `Signature` → `signature`, as hex. A `ComputedAt` of `info.iteration` marks the rule changed for attribution, whatever its kind (S5), and sets `valueChanged` (S6). `Value`'s kind byte → `skipped-failed-input` or `skipped-not-started` (`builddb.IsPropagatedFailure`, `builddb.IsSkippedCommand`), and its SHA-256 → `valueHash` (S6). `BuiltAtStart` feeds no field. A Task with a `manifestKey` but no rule is `never-built`. |
@@ -1589,9 +1609,10 @@ key names one task.
   test` writes a Building and a Testing log, each with its own plan and one
   llbuild iteration, but the Testing log repeats some of the Building log's
   `CreateBuildDirectory` rows with their old times and a flag in the SLF
-  record that the flat walk doesn't read (the nesting-aware walk, ACI-5725,
-  will). Their rules carry the Building log's iteration, yet the Testing
-  log has a section for each, so they classify `unclassified`.
+  record. The walk decodes the record's ints, but which of them marks a
+  replay, and classifying by it, is a follow-up. Their rules carry the
+  Building log's iteration, yet the Testing log has a section for each, so
+  they classify `unclassified`.
 - **A build.db's first build is not attributed (S5).** At
   `info.iteration` 1 llbuild had built no rule, so it ran each one without
   checking its inputs, and every value is new, so no `valueChanged` either.
@@ -1710,7 +1731,8 @@ enforces that source's own invariants) and returns its raw records, never a
 in `buildanalyzer`, which nothing under it imports.
 
 - `internal/xcactivitylog/slf/` — the tokenizer for the activity log's SLF
-  encoding; `slftest/` writes synthetic logs for tests (S2).
+  encoding and `slf.Decode`, its section decoder; `slftest/` writes
+  synthetic logs for tests (S2).
 - `internal/xcelerate/buildanalyzer/` — pure data + readers, no network,
   no auth.
   - `activitylog/` — `activitylog.Read` returns the log's primary build
@@ -1870,7 +1892,7 @@ uploaded under the invocation ID its analytics row uses.
 ## References
 
 - `internal/xcactivitylog/reader.go` — the CompilationCacheMetrics SLF
-  reader; the analyzer has its own walker.
+  reader, a regex over the body; the analyzer decodes the section tree.
 - `internal/xcelerate/wrapperless/` — the CAS stats pipeline; its
   emitter is one of the analyzer's hosts.
 - [XCLogParser](https://github.com/MobileNativeFoundation/XCLogParser) —
