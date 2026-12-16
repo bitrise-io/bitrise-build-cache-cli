@@ -18,7 +18,7 @@ const (
 // Caps on the log text a Report carries.
 const (
 	maxTaskDiagnostics   = 20
-	maxReportDiagnostics = 2000
+	maxReportDiagnostics = 1000
 	maxMessageBytes      = 1024
 	maxOutputBytes       = 4096
 	maxOutputs           = 100
