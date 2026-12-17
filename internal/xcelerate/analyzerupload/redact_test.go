@@ -415,7 +415,7 @@ func piecesOf(secret string) []string {
 	return pieces
 }
 
-// xcodeStored is text a tool printed with LF line endings as Xcode stores it, each \n as eol.
+// xcodeStored is text with each \n as eol, a form Xcode may store a printed line break in.
 func xcodeStored(text, eol string) string {
 	return strings.ReplaceAll(text, "\n", eol)
 }
