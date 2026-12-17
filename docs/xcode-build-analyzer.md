@@ -518,7 +518,7 @@ Known limitations) and with its paths' roots by the virtual names
 holding whitespace first, line endings as `\n` or doubled, before their
 cut and `NormalizePaths`, so no cut can split one (`RunOptions.MaskText`,
 the Redactor's `MaskDeclared`); such a value is masked there even when
-it is a root. A cut never splits a whitespace-free
+it is, or is part of, a root. A cut never splits a whitespace-free
 value, so those are masked with the rest.
 Each becomes `[REDACTED]`. The home dir left in
 them, raw or percent-encoded, as inside a `file://` URL, becomes `/^home`.
