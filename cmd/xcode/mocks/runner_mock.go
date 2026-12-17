@@ -20,7 +20,7 @@ var _ xcode.XcodeRunner = &XcodeRunnerMock{}
 //
 //		// make and configure a mocked xcode.XcodeRunner
 //		mockedXcodeRunner := &XcodeRunnerMock{
-//			RunFunc: func(ctx context.Context, args []string) xcodeargs.RunStats {
+//			RunFunc: func(ctx context.Context, args []string, env []string) xcodeargs.RunStats {
 //				panic("mock out the Run method")
 //			},
 //		}
@@ -31,7 +31,7 @@ var _ xcode.XcodeRunner = &XcodeRunnerMock{}
 //	}
 type XcodeRunnerMock struct {
 	// RunFunc mocks the Run method.
-	RunFunc func(ctx context.Context, args []string) xcodeargs.RunStats
+	RunFunc func(ctx context.Context, args []string, env []string) xcodeargs.RunStats
 
 	// calls tracks calls to the methods.
 	calls struct {
@@ -41,27 +41,31 @@ type XcodeRunnerMock struct {
 			Ctx context.Context
 			// Args is the args argument value.
 			Args []string
+			// Env is the env argument value.
+			Env []string
 		}
 	}
 	lockRun sync.RWMutex
 }
 
 // Run calls RunFunc.
-func (mock *XcodeRunnerMock) Run(ctx context.Context, args []string) xcodeargs.RunStats {
+func (mock *XcodeRunnerMock) Run(ctx context.Context, args []string, env []string) xcodeargs.RunStats {
 	if mock.RunFunc == nil {
 		panic("XcodeRunnerMock.RunFunc: method is nil but XcodeRunner.Run was just called")
 	}
 	callInfo := struct {
 		Ctx  context.Context
 		Args []string
+		Env  []string
 	}{
 		Ctx:  ctx,
 		Args: args,
+		Env:  env,
 	}
 	mock.lockRun.Lock()
 	mock.calls.Run = append(mock.calls.Run, callInfo)
 	mock.lockRun.Unlock()
-	return mock.RunFunc(ctx, args)
+	return mock.RunFunc(ctx, args, env)
 }
 
 // RunCalls gets all the calls that were made to Run.
@@ -71,10 +75,12 @@ func (mock *XcodeRunnerMock) Run(ctx context.Context, args []string) xcodeargs.R
 func (mock *XcodeRunnerMock) RunCalls() []struct {
 	Ctx  context.Context
 	Args []string
+	Env  []string
 } {
 	var calls []struct {
 		Ctx  context.Context
 		Args []string
+		Env  []string
 	}
 	mock.lockRun.RLock()
 	calls = mock.calls.Run

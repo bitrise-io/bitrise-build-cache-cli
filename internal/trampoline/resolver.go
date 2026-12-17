@@ -1,5 +1,6 @@
-// Package trampoline implements the compiler shim installed over
-// io.bitrise.cas.xctoolchain/usr/bin/{swiftc,clang,swift}. Kept lean: no
+// Package trampoline implements the shim installed over
+// io.bitrise.cas.xctoolchain/usr/bin/{swiftc,clang,swift} and
+// io.bitrise.dsymutil.xctoolchain/usr/bin/dsymutil. Kept lean: no
 // imports from pkg/* or other internal/xcelerate/* subpackages so the shipped
 // trampoline binary stays small and starts fast.
 package trampoline
@@ -21,9 +22,6 @@ import (
 // (microseconds), but the resolver is on the per-compile hot path so we never
 // want to block on a stuck xcode-select.
 const xcodeSelectTimeout = 2 * time.Second
-
-// toolchainBundleID must match paths.XcodeToolchainBundleID (import-free trampoline).
-const toolchainBundleID = "io.bitrise.cas.xctoolchain"
 
 const (
 	defaultDeveloperDir = "/Applications/Xcode.app/Contents/Developer"
@@ -61,7 +59,7 @@ var defaultDeps = resolveDeps{
 	},
 	stat: os.Stat,
 	xcrun: func(name string) (string, error) {
-		//nolint:gosec // name is argv[0] basename, within {swiftc,clang,swift}.
+		//nolint:gosec // name is argv[0] basename, within {swiftc,clang,swift,dsymutil}.
 		out, err := exec.Command(xcrunPath, "-f", name).Output()
 		if err != nil {
 			return "", fmt.Errorf("xcrun -f %s: %w", name, err)
@@ -96,18 +94,21 @@ var defaultDeps = resolveDeps{
 }
 
 // ResolveReal returns the real toolchain binary for the given shim basename.
-// Primary path: $DEVELOPER_DIR/Toolchains/XcodeDefault.xctoolchain/usr/bin/<name>.
+// Primary path: $DEVELOPER_DIR[/Contents/Developer]/Toolchains/XcodeDefault.xctoolchain/usr/bin/<name>.
 // Fallback: `xcrun -f <name>`, cached under /tmp with mtime-based invalidation.
-// Hard-pins against self-reference: a resolved path inside the CAS toolchain
-// bundle returns an error so the trampoline cannot re-enter itself.
+// Hard-pins against self-reference: a resolved path inside one of our toolchain
+// bundles returns an error so the trampoline cannot re-enter itself.
 func ResolveReal(name string) (string, error) {
 	return resolveReal(name, defaultDeps)
 }
 
 func resolveReal(name string, d resolveDeps) (string, error) {
-	primary := filepath.Join(d.developerDir(), "Toolchains", "XcodeDefault.xctoolchain", "usr", "bin", name)
-	if isExecutable(primary, d.stat) && !isSelfReference(primary) {
-		return primary, nil
+	devDir := d.developerDir()
+	for _, root := range []string{devDir, paths.AppBundleDeveloperDir(devDir)} {
+		primary := filepath.Join(root, "Toolchains", "XcodeDefault.xctoolchain", "usr", "bin", name)
+		if isExecutable(primary, d.stat) && !isSelfReference(primary) {
+			return primary, nil
+		}
 	}
 
 	if cached, ok := readCache(name, d); ok && isExecutable(cached, d.stat) && !isSelfReference(cached) {
@@ -147,10 +148,9 @@ func xcodeSelectDir() string {
 	return strings.TrimSpace(string(out))
 }
 
-// isSelfReference returns true if path lives inside the CAS toolchain bundle,
-// which would cause the trampoline to re-exec itself.
+// isSelfReference reports whether path lives inside a bundle whose binaries are trampoline copies.
 func isSelfReference(path string) bool {
-	return strings.Contains(path, toolchainBundleID)
+	return strings.Contains(path, paths.XcodeToolchainBundleID) || strings.Contains(path, paths.XcodeDsymutilToolchainBundleID)
 }
 
 func isExecutable(path string, stat func(string) (os.FileInfo, error)) bool {

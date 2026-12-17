@@ -80,8 +80,10 @@ func NewRunner(logger log.Logger, config xcelerate.Config, logFile io.Writer) *D
 	}
 }
 
+// Run adds env to the inherited environment.
+//
 // nolint: gosec
-func (runner *DefaultRunner) Run(ctx context.Context, args []string) RunStats {
+func (runner *DefaultRunner) Run(ctx context.Context, args []string, env []string) RunStats {
 	xcodePath := runner.config.OriginalXcodebuildPath
 	if xcodePath == "" {
 		runner.logger.Warnf("no xcelerate xcode path specified, using default")
@@ -105,6 +107,9 @@ func (runner *DefaultRunner) Run(ctx context.Context, args []string) RunStats {
 	stderr := runner.newLineWriter(os.Stderr, &outputMu, capturer)
 
 	innerCmd := exec.CommandContext(ctx, xcodePath, args...)
+	if len(env) > 0 {
+		innerCmd.Env = append(os.Environ(), env...)
+	}
 	innerCmd.Stdin = os.Stdin
 	innerCmd.Stdout = stdout
 	innerCmd.Stderr = stderr

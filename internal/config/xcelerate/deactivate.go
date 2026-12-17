@@ -42,7 +42,9 @@ func Deactivate(ctx context.Context, logger log.Logger, params DeactivateParams)
 
 	if runtime.GOOS == "darwin" {
 		if params.DryRun {
-			logger.TInfof("[dry-run] would remove Xcode toolchain bundle under %s", paths.FromHome(home).XcodeToolchainBundleDir())
+			p := paths.FromHome(home)
+			logger.TInfof("[dry-run] would remove Xcode toolchain bundle under %s", p.XcodeToolchainBundleDir())
+			logger.TInfof("[dry-run] would remove the dsymutil CAS toolchain %s and its link %s", p.XcodeDsymutilToolchainBundleDir(), p.XcodeDsymutilToolchainsLinkPath())
 		} else {
 			uninstallXcodeToolchain(logger, osProxy)
 		}
