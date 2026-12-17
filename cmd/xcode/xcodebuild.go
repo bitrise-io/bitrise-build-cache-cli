@@ -9,6 +9,7 @@ import (
 	"io"
 	"maps"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -38,8 +39,10 @@ import (
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/spawn"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/utils"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/analytics"
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/analyzerupload"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/enrichment"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/invocationlog"
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/prefixmap"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/xcodeargs"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/xcresult"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/pkg/common/childstats"
@@ -75,6 +78,7 @@ const (
 	MsgInvocationSuccess        = "Invocation succeeded ✅ after %s"
 	MsgInvocationFailed         = "Invocation failed ❌ after %s: %s"
 	MsgInvocationSaved          = "Invocation saved. Visit 👉 https://app.bitrise.io/build-cache/invocations/xcode/%s"
+	MsgFinishingBuildAnalysis   = "Finishing build analysis… (Ctrl+C skips it)"
 	MsgProjectModeOptedOut      = "[project-mode] opt-in active, no marker; skipping invocation analytics"
 
 	ErrExecutingXcode = "Error executing xcodebuild: %v"
@@ -282,12 +286,21 @@ func runXcodebuildWrapper(ctx context.Context, argv []string, cobraCmd *cobra.Co
 			InvocationID: invocationID,
 		}
 	}
-	if runStats := runner.Run(ctx); runStats.Error != nil {
-		logger.Errorf(ErrExecutingXcode, runStats.Error)
-		os.Exit(runStats.ExitCode) //nolint:gocritic // exitAfterDefer: process is terminating so OS reclaims fd/gRPC conn; propagating xcodebuild's exit code is required for shell semantics
-	}
+	runStats := runner.Run(ctx)
+	exitAfterRun(logger, runStats, runner.analysisInterrupt)
 
 	return nil
+}
+
+// exitAfterRun ends the wrapper with xcodebuild's exit code, skipping the caller's defers: the OS reclaims the fd and gRPC conn.
+func exitAfterRun(logger log.Logger, runStats xcodeargs.RunStats, analysisInterrupt syscall.Signal) {
+	if analysisInterrupt != 0 {
+		logger.Debugf("%s ended the build analysis wait; exiting with xcodebuild's code", analysisInterrupt)
+	}
+	if runStats.Error != nil {
+		logger.Errorf(ErrExecutingXcode, runStats.Error)
+		os.Exit(runStats.ExitCode)
+	}
 }
 
 func init() {
@@ -355,6 +368,14 @@ type localInvocationLogger interface {
 	Append(rec invocations.Record) error
 }
 
+//go:generate moq -stub -out xcodebuild_analyzer_mock_test.go . analyzerSpawner
+
+type analyzerSpawner interface {
+	Spawn(job analyzerupload.Job)
+	Wait(ctx context.Context) bool
+	StopBy(deadline time.Time)
+}
+
 // XcodebuildRunner holds configuration for the xcodebuild wrapper and provides
 // Run as its main entry point.
 type XcodebuildRunner struct {
@@ -385,8 +406,10 @@ type XcodebuildRunner struct {
 	// OsProxy is used by analytics opt-out gating. If nil, utils.DefaultOsProxy{}.
 	OsProxy utils.OsProxy
 
-	// invocationAPI saves invocations. If nil, a production analytics client is created.
+	// invocationAPI saves invocations. If nil, analyticsClient is used.
 	invocationAPI invocationSaver
+	// analyticsClient is built on first use and shared by every analytics call of this invocation.
+	analyticsClient *analytics.Client
 	// relationAPI sends invocation relations. If nil, a production multiplatform client is created.
 	relationAPI relationSender
 	// localLogger appends to the local invocation log. If nil, paths.Default + invocations.NewWriter is used.
@@ -396,6 +419,12 @@ type XcodebuildRunner struct {
 	xcresultParser xcresult.Parser
 	// resolveCredential re-resolves after the build. If nil, the live resolver is used.
 	resolveCredential func(ctx context.Context) (authpkg.Credential, authpkg.Origin, error)
+	// analyzer analyzes and uploads the build as the invocation's details. If nil, an analyzerupload.Producer on analyticsClient.
+	analyzer analyzerSpawner
+	// buildRoots are the roots xcodebuild was given, recorded by assembleArgs.
+	buildRoots prefixmap.Roots
+	// analysisInterrupt is the signal that ended the build analysis wait, 0 if none did.
+	analysisInterrupt syscall.Signal
 }
 
 // resolveOsProxy returns the configured OsProxy or the production default.
@@ -481,11 +510,17 @@ func (c *XcodebuildRunner) Run(ctx context.Context) xcodeargs.RunStats {
 
 	c.writeJobSummary(runStats, proxyOutcome)
 
+	var (
+		analyzer         analyzerSpawner
+		analysisDeadline time.Time
+	)
 	if machineconfig.ProjectOptedOut(c.resolveOsProxy(), c.Logger) {
 		c.Logger.TInfof(MsgProjectModeOptedOut)
 	} else {
 		c.appendLocalInvocationLog(*inv, runStats)
-		c.saveInvocationAndRelation(ctx, *inv, runStats.CacheStats.Hits, runStats.CacheStats.TotalTasks)
+		if c.saveInvocationAndRelation(ctx, *inv, runStats.CacheStats.Hits, runStats.CacheStats.TotalTasks) {
+			analyzer, analysisDeadline = c.spawnAnalyzer(*inv, runStats.StartTime)
+		}
 	}
 
 	// Signal build-done AFTER the wrapper's own PUT + marker write so the proxy's slim emit sees the marker and skips.
@@ -500,6 +535,10 @@ func (c *XcodebuildRunner) Run(ctx context.Context) xcodeargs.RunStats {
 
 	if c.Doctor != nil {
 		c.Doctor.ReportAtEnd(ctx, buildOutcome{CAS: runStats.CacheStats, Proxy: proxyOutcome})
+	}
+
+	if analyzer != nil {
+		c.analysisInterrupt = c.awaitAnalyzer(ctx, analyzer, analysisDeadline)
 	}
 
 	return runStats
@@ -580,12 +619,13 @@ func (c *XcodebuildRunner) refreshCredential(ctx context.Context) {
 	c.Config.AuthConfig, c.Config.AuthOrigin = cred, origin
 }
 
-func (c *XcodebuildRunner) saveInvocationAndRelation(ctx context.Context, inv analytics.Invocation, hits, total int64) {
+// saveInvocationAndRelation reports whether the invocation PUT succeeded.
+func (c *XcodebuildRunner) saveInvocationAndRelation(ctx context.Context, inv analytics.Invocation, hits, total int64) bool {
 	saver, err := c.resolveInvocationAPI()
 	if err != nil {
 		c.Logger.Errorf("Failed to create analytics client: %v", err)
 
-		return
+		return false
 	}
 
 	hw := c.resolveHealthWriter()
@@ -598,7 +638,7 @@ func (c *XcodebuildRunner) saveInvocationAndRelation(ctx context.Context, inv an
 			c.Doctor.OnInvocationSaveFailure(ctx)
 		}
 
-		return
+		return false
 	}
 
 	// Wrapper self-enrich never runs through Correlate, so tick success with
@@ -611,6 +651,119 @@ func (c *XcodebuildRunner) saveInvocationAndRelation(ctx context.Context, inv an
 		c.sendRelation(parentID)
 		c.writeChildStatsLedger(parentID, inv, hits, total)
 	}
+
+	return true
+}
+
+// Overridden in tests.
+//
+//nolint:gochecknoglobals
+var (
+	analyzerNoticeAfter = time.Second
+	analyzerExitWait    = 30 * time.Second
+)
+
+const (
+	// analyzerAnalysisBudget leaves the upload at least 10 s of the exit wait.
+	analyzerAnalysisBudget = 20 * time.Second
+	// analyzerStopMargin lets an upload cut off at the deadline log so before the wait gives up.
+	analyzerStopMargin = 250 * time.Millisecond
+)
+
+// spawnAnalyzer returns nil when the switch is off; the deadline bounds the exit wait.
+func (c *XcodebuildRunner) spawnAnalyzer(inv analytics.Invocation, startedAt time.Time) (analyzerSpawner, time.Time) {
+	envs := utils.AllEnvs()
+	if !xcelerate.ResolveDetailsUpload(c.Config, envs, c.Logger) {
+		return nil, time.Time{}
+	}
+
+	analyzer, err := c.resolveAnalyzer(envs)
+	if err != nil {
+		c.Logger.Warnf("Invocation details skipped id=%s: %v", inv.InvocationID, err)
+
+		return nil, time.Time{}
+	}
+
+	deadline := time.Now().Add(analyzerExitWait)
+	analyzer.Spawn(analyzerupload.Job{
+		InvocationID: inv.InvocationID,
+		NotBefore:    startedAt,
+		Roots:        c.buildRoots,
+		Scheme:       c.XcodeArgs.Scheme(),
+		Command:      inv.Command,
+	})
+	analyzer.StopBy(deadline.Add(-analyzerStopMargin))
+
+	return analyzer, deadline
+}
+
+func (c *XcodebuildRunner) resolveAnalyzer(envs map[string]string) (analyzerSpawner, error) {
+	if c.analyzer != nil {
+		return c.analyzer, nil
+	}
+
+	client, err := c.resolveAnalyticsClient()
+	if err != nil {
+		return nil, err
+	}
+
+	return analyzerupload.NewProducer(client, envs, c.Logger, analyzerupload.Budgets{Analysis: analyzerAnalysisBudget}), nil
+}
+
+// awaitAnalyzer waits until deadline, announcing past analyzerNoticeAfter; a termination signal abandons the upload and is returned.
+func (c *XcodebuildRunner) awaitAnalyzer(ctx context.Context, analyzer analyzerSpawner, deadline time.Time) syscall.Signal {
+	// Only the deadline or a signal ends the wait, not the build's ctx.
+	ctx = context.WithoutCancel(ctx)
+	sig := make(chan os.Signal, 1)
+	if sigs := trappableExitSignals(); len(sigs) > 0 {
+		signal.Notify(sig, sigs...)
+	}
+	defer signal.Stop(sig)
+
+	notice := time.Now().Add(analyzerNoticeAfter)
+	if deadline.Before(notice) {
+		notice = deadline
+	}
+	if done, s := waitOrSignal(ctx, analyzer, notice, sig); done || s != 0 {
+		return s
+	}
+	if !time.Now().Before(deadline) {
+		return 0
+	}
+
+	c.Logger.TInfof(MsgFinishingBuildAnalysis)
+	_, s := waitOrSignal(ctx, analyzer, deadline, sig)
+
+	return s
+}
+
+func waitOrSignal(ctx context.Context, analyzer analyzerSpawner, until time.Time, sig <-chan os.Signal) (bool, syscall.Signal) {
+	ctx, cancel := context.WithDeadline(ctx, until)
+	defer cancel()
+
+	done := make(chan bool, 1)
+	go func() { done <- analyzer.Wait(ctx) }()
+
+	select {
+	case ok := <-done:
+		return ok, 0
+	case s := <-sig:
+		ss, _ := s.(syscall.Signal)
+
+		return false, ss
+	}
+}
+
+// trappableExitSignals leaves out a signal the wrapper was started ignoring, as SIGHUP under nohup.
+func trappableExitSignals() []os.Signal {
+	var sigs []os.Signal
+	for _, s := range []os.Signal{syscall.SIGHUP, syscall.SIGINT, syscall.SIGTERM} {
+		if !signal.Ignored(s) {
+			sigs = append(sigs, s)
+		}
+	}
+
+	return sigs
 }
 
 func (c *XcodebuildRunner) resolveHealthWriter() *enrichment.HealthWriter {
@@ -651,10 +804,20 @@ func (c *XcodebuildRunner) resolveInvocationAPI() (invocationSaver, error) {
 		return c.invocationAPI, nil
 	}
 
+	return c.resolveAnalyticsClient()
+}
+
+// resolveAnalyticsClient builds the client once; its token supplier reads c.Config, so a refreshed credential reaches every request.
+func (c *XcodebuildRunner) resolveAnalyticsClient() (*analytics.Client, error) {
+	if c.analyticsClient != nil {
+		return c.analyticsClient, nil
+	}
+
 	client, err := analytics.NewClient(configcommon.XcodeAnalyticsURL(utils.AllEnvs()), func() string { return authpkg.GradleToken(c.Config.AuthConfig, c.Config.AuthOrigin) }, c.Logger)
 	if err != nil {
 		return nil, fmt.Errorf("create analytics client: %w", err)
 	}
+	c.analyticsClient = client
 
 	return client, nil
 }
@@ -849,6 +1012,7 @@ func createProxySessionClient(config xcelerate.Config, logger log.Logger) (sessi
 // wrapper self-enrich `-resultBundlePath` on the CLI enrichment path.
 func (c *XcodebuildRunner) assembleArgs() []string {
 	additional := map[string]string{}
+	c.recordBuildRoots()
 
 	if !c.Config.BuildCacheEnabled {
 		return c.appendResultBundleArg(c.XcodeArgs.Args(additional))
@@ -899,6 +1063,7 @@ func (c *XcodebuildRunner) assembleArgs() []string {
 
 		if ps.ProjectTempDir != "" {
 			additional[xcodeargs.ProjectTempDirKey] = ps.ProjectTempDir
+			c.buildRoots.ProjectTempDir = ps.ProjectTempDir
 		}
 
 		userOtherCFlagsToSplice = c.XcodeArgs.UserOtherCFlags()
@@ -906,6 +1071,7 @@ func (c *XcodebuildRunner) assembleArgs() []string {
 
 		if wantsDD && acceptsDD {
 			extraArgv = append(extraArgv, xcodeargs.DerivedDataPathFlag, ps.DerivedDataPath)
+			c.buildRoots.DerivedDataPath = ps.DerivedDataPath
 		}
 	}
 
@@ -919,6 +1085,17 @@ func (c *XcodebuildRunner) assembleArgs() []string {
 	}
 
 	return c.appendResultBundleArg(append(toPass, extraArgv...))
+}
+
+// recordBuildRoots starts from the caller's own paths; assembleArgs adds the managed ones only where it injects them.
+func (c *XcodebuildRunner) recordBuildRoots() {
+	home, _ := os.UserHomeDir()
+	c.buildRoots = prefixmap.Roots{
+		Home:            home,
+		ProjectDir:      c.XcodeArgs.ProjectDir(),
+		DerivedDataPath: c.XcodeArgs.DerivedDataPath(),
+		ProjectTempDir:  c.XcodeArgs.ProjectTempDir(),
+	}
 }
 
 // Deterministic per InvocationID so argv-inject, parse and cleanup agree without extra state.

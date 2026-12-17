@@ -39,3 +39,14 @@ func TestXcodebuildRunner_analyticsClientsFollowTheServicesDomain(t *testing.T) 
 		})
 	}
 }
+
+func TestXcodebuildRunner_resolveAnalyticsClient_buildsOneClient(t *testing.T) {
+	runner := &XcodebuildRunner{Logger: log.NewLogger(log.WithOutput(io.Discard))}
+
+	invocationAPI, err := runner.resolveInvocationAPI()
+	require.NoError(t, err)
+	client, err := runner.resolveAnalyticsClient()
+	require.NoError(t, err)
+
+	assert.Same(t, client, invocationAPI, "the invocation PUT and later analytics calls must share one client")
+}
