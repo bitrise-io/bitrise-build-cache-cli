@@ -511,13 +511,14 @@ whose key names a secret (`TOKEN`, `SECRET`, `PASS`, `API_KEY`,
 `PRIVATE_KEY`, `AUTH`, `SESSION`, `CREDENTIAL`, …), alone or joined to
 others by `?`, `#`, `&`, `;` or `,`, as in a URL; a URL's userinfo; and
 every value (4+ characters) of the env vars `BITRISE_SECRET_ENV_KEY_LIST`
-names, as declared, with its line endings as `\n` and with its paths'
-roots by the virtual names `NormalizePaths` gave them, unless that leaves
-only a virtual name. `message` and `output`, the only fields cut, lose
-each declared value holding whitespace first, line endings as `\n`,
-before their cut and `NormalizePaths`, so no cut can split one
-(`RunOptions.MaskText`, the Redactor's `MaskDeclared`); such a value is
-masked there even when it is a root. A cut never splits a whitespace-free
+names, as declared, with its line endings as `\n` (also doubled, see
+Known limitations) and with its paths' roots by the virtual names
+`NormalizePaths` gave them, unless that leaves only a virtual name.
+`message` and `output`, the only fields cut, lose each declared value
+holding whitespace first, line endings as `\n` or doubled, before their
+cut and `NormalizePaths`, so no cut can split one (`RunOptions.MaskText`,
+the Redactor's `MaskDeclared`); such a value is masked there even when
+it is a root. A cut never splits a whitespace-free
 value, so those are masked with the rest.
 Each becomes `[REDACTED]`. The home dir left in
 them, raw or percent-encoded, as inside a `file://` URL, becomes `/^home`.
@@ -1812,6 +1813,9 @@ key names one task.
 - **Diagnostics and output are free text (S10b).** They are redacted like
   `build.command`, with the same heuristic, declared values holding
   whitespace masked before their cut; output is sent only for failed tasks.
+- **How Xcode stores a printed `\r\n` is inferred, not captured (S10b).**
+  It stores `\n` as `\r`, so a multi-line declared value is masked with
+  its line endings as `\n` and as `\n\n`, covering `\r` and `\r\r`.
 - **Redaction is heuristic (S9).** An undeclared secret is masked only as
   a secret-keyed `KEY=VALUE` or a URL's userinfo; any other form, such as a
   flag and its value as two args, an `Authorization:` header or a quoted

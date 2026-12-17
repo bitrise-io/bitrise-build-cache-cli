@@ -79,10 +79,11 @@ func NewRedactor(envs map[string]string, home string) Redactor {
 	values := slices.Clone(declared)
 	var spaced []string
 	for _, v := range declared {
-		values = append(values, buildanalyzer.NormalizeNewlines(v))
+		forms := newlineForms(v)
+		values = append(values, forms...)
 		// A cut never splits a whitespace-free value, so only one holding whitespace needs masking before it.
 		if strings.ContainsFunc(v, unicode.IsSpace) {
-			spaced = append(spaced, buildanalyzer.NormalizeNewlines(v))
+			spaced = append(spaced, forms...)
 		}
 	}
 
@@ -271,6 +272,16 @@ func declaredSpans(s string, secrets [][]byte, mark string) ([]span, []byte) {
 	}
 
 	return spans, blanked
+}
+
+// newlineForms is v with its line endings as `\n`, and doubled, in case Xcode stores a printed `\r\n` as `\r\r`.
+func newlineForms(v string) []string {
+	n := buildanalyzer.NormalizeNewlines(v)
+	if !strings.Contains(n, "\n") {
+		return []string{n}
+	}
+
+	return []string{n, strings.ReplaceAll(n, "\n", "\n\n")}
 }
 
 // needlesUnder adds each value as mapper writes it in text, so one NormalizePaths rewrote in an uncut field is still found.

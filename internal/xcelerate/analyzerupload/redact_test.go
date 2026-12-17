@@ -166,9 +166,17 @@ func TestNewRedactor_ParsesTheDeclaredList(t *testing.T) {
 		"duplicate values":       {envs: map[string]string{EnvSecretKeyList: "A,B,A", "A": "same", "B": "same"}, want: []string{"same"}},
 		"longest first":          {envs: map[string]string{EnvSecretKeyList: "A,B,C", "A": "s3cr3t", "B": "s3cr3t-suffix", "C": "zzzzzz"}, want: []string{"s3cr3t-suffix", "s3cr3t", "zzzzzz"}},
 		"multi-word, only whole": {envs: map[string]string{EnvSecretKeyList: "A", "A": "open sesame12 sesame1 now"}, want: []string{"open sesame12 sesame1 now"}},
+		"LF": {
+			envs: map[string]string{EnvSecretKeyList: "A", "A": "line-one\nline-two"},
+			want: []string{"line-one\n\nline-two", "line-one\nline-two"},
+		},
 		"CRLF": {
 			envs: map[string]string{EnvSecretKeyList: "A", "A": "-----BEGIN PRIVATE KEY-----\r\nMIIEvQIBADANBgkq\r\n-----END PRIVATE KEY-----"},
-			want: []string{"-----BEGIN PRIVATE KEY-----\r\nMIIEvQIBADANBgkq\r\n-----END PRIVATE KEY-----", "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkq\n-----END PRIVATE KEY-----"},
+			want: []string{
+				"-----BEGIN PRIVATE KEY-----\n\nMIIEvQIBADANBgkq\n\n-----END PRIVATE KEY-----",
+				"-----BEGIN PRIVATE KEY-----\r\nMIIEvQIBADANBgkq\r\n-----END PRIVATE KEY-----",
+				"-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkq\n-----END PRIVATE KEY-----",
+			},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -294,6 +302,10 @@ func TestRedactor_StaysLinearInRepeatedMatches(t *testing.T) {
 			strings.Repeat("a", 200_000),
 		},
 		"URL userinfo": {Redactor{}, strings.Repeat("a://b@ ", 50_000)},
+		"doubled line breaks": {
+			NewRedactor(map[string]string{EnvSecretKeyList: "S", "S": "aaaa\naaaa"}, ""),
+			strings.Repeat("aaaa\n\n", 100_000),
+		},
 		"declared value among URL userinfo": {
 			NewRedactor(map[string]string{EnvSecretKeyList: "S", "S": "s3cr3tvalue"}, ""),
 			"s3cr3tvalue " + strings.Repeat("a://b@ ", 20_000) + "a://s3cr3tvalue@ s3cr3tvalue",
@@ -416,6 +428,11 @@ func piecesOf(secret string) []string {
 	return pieces
 }
 
+// xcodeStored is text a tool printed with LF line endings as Xcode stores it, each \n as eol.
+func xcodeStored(text, eol string) string {
+	return strings.ReplaceAll(text, "\n", eol)
+}
+
 func TestRedactor_NoPieceOfAMultiWordSecretACutRunsThroughSurvives(t *testing.T) {
 	const (
 		passphrase = "vault-alpha-0001 vault-bravo-0002 vault-charlie-0003 vault-delta-0004"
@@ -443,13 +460,19 @@ func TestRedactor_NoPieceOfAMultiWordSecretACutRunsThroughSurvives(t *testing.T)
 			Messages:  []slftest.Message{{Title: message, Severity: 2}},
 		}
 	}
-	echoed := []string{pemKey("\n"), key, passphrase, strings.ReplaceAll(account, "\n", "\r\n")}
-	path := slftest.WriteLog(t, "build.xcactivitylog", slftest.BuildLog(t, "Build App", base, base+10, []slftest.Section{
-		section(1, straddleOutput(echoed[0], "\n"), straddleMessage(echoed[0])),
-		section(2, straddleOutput(echoed[1], "\r\n"), straddleMessage(echoed[1])),
-		section(3, straddleOutput(echoed[2], " "), straddleMessage(echoed[2])),
-		section(4, straddleOutput(echoed[3], "\r\n"), straddleMessage(echoed[3])),
-	}))
+	// Xcode stores a printed \n as \r, and a \r\n as \r or \r\r: which one is not captured.
+	echoed := []struct{ text, eol string }{
+		{pemKey("\r"), "\r"},
+		{pemKey("\r\r"), "\r\r"},
+		{passphrase, " "},
+		{xcodeStored(account, "\r"), "\r"},
+		{xcodeStored(account, "\r\r"), "\r\r"},
+	}
+	var sections []slftest.Section
+	for i, e := range echoed {
+		sections = append(sections, section(i+1, straddleOutput(e.text, e.eol), straddleMessage(e.text)))
+	}
+	path := slftest.WriteLog(t, "build.xcactivitylog", slftest.BuildLog(t, "Build App", base, base+10, sections))
 	r := NewRedactor(map[string]string{EnvSecretKeyList: "KEY,PASSPHRASE,ACCOUNT", "KEY": key, "PASSPHRASE": passphrase, "ACCOUNT": account}, "")
 	raw, err := buildanalyzer.ReadReport(path, nil)
 	require.NoError(t, err)
@@ -458,8 +481,8 @@ func TestRedactor_NoPieceOfAMultiWordSecretACutRunsThroughSurvives(t *testing.T)
 
 	got := r.Redact(masked)
 
-	for i, secret := range echoed {
-		pieces := piecesOf(secret)
+	for i, e := range echoed {
+		pieces := piecesOf(e.text)
 		cut := raw.Tasks[i]
 		require.True(t, cut.OutputTruncated)
 		require.Len(t, cut.Diagnostics, 1)
@@ -567,6 +590,9 @@ func TestRedactor_MaskDeclaredMasksOnlyTheDeclaredValues(t *testing.T) {
 	assert.Equal(t, "[REDACTED] [REDACTED] [REDACTED]"+rest, r.MaskDeclared("open sesame "+pemKey("\n")+" open sesame now"+rest))
 	assert.Equal(t, rest, NewRedactor(map[string]string{EnvSecretKeyList: "TOKEN", "TOKEN": "s3cr3t-suffix"}, "").MaskDeclared(rest), "a cut never splits a whitespace-free value")
 	assert.Equal(t, rest, Redactor{}.MaskDeclared(rest))
+
+	lines := NewRedactor(map[string]string{EnvSecretKeyList: "S", "S": "line-one\nline-two"}, "")
+	assert.Equal(t, "x\n[REDACTED]\n[REDACTED]\nline-one\n\n\nline-two", lines.MaskDeclared("x\nline-one\nline-two\nline-one\n\nline-two\nline-one\n\n\nline-two"))
 }
 
 func TestRedactor_KeepsAKeyMaskDeclaredMaskedSensitive(t *testing.T) {
@@ -645,28 +671,34 @@ func TestRedactor_MasksAMultiLineSecretDeclaredWithCRLF(t *testing.T) {
 func TestRedactor_MasksACRLFSecretAFailedScriptEchoesBelowTheCaps(t *testing.T) {
 	const base = 812533954.0
 	key := pemKey("\r\n")
-	path := slftest.WriteLog(t, "build.xcactivitylog", slftest.BuildLog(t, "Build App", base, base+10, []slftest.Section{{
-		Title:     "Run script",
-		Signature: "PhaseScriptExecution Run /dd/Script.sh (in target 'App' from project 'App')",
-		Started:   base + 1,
-		Stopped:   base + 2,
-		Ints:      []int64{1, 0, 0, 0},
-		Text:      "+ cat key.pem\r\n" + key + "\r\nfailed\r\n",
-		Messages:  []slftest.Message{{Title: "bad key:\r\n" + key, Severity: 2}},
-	}}))
-	rep, err := buildanalyzer.ReadReport(path, nil)
-	require.NoError(t, err)
-	task := rep.Tasks[0]
-	require.True(t, task.Failed)
-	require.False(t, task.OutputTruncated)
-	require.Len(t, task.Diagnostics, 1)
-	require.Contains(t, task.Output, pemKey("\n"), "the analysis normalizes the line endings")
-	require.Contains(t, task.Diagnostics[0].Message, pemKey("\n"), "the analysis normalizes the line endings")
+	// Each form Xcode may store a printed \r\n as.
+	for _, eol := range []string{"\r", "\r\r"} {
+		t.Run(fmt.Sprintf("%q", eol), func(t *testing.T) {
+			path := slftest.WriteLog(t, "build.xcactivitylog", slftest.BuildLog(t, "Build App", base, base+10, []slftest.Section{{
+				Title:     "Run script",
+				Signature: "PhaseScriptExecution Run /dd/Script.sh (in target 'App' from project 'App')",
+				Started:   base + 1,
+				Stopped:   base + 2,
+				Ints:      []int64{1, 0, 0, 0},
+				Text:      xcodeStored("+ cat key.pem\n"+pemKey("\n")+"\nfailed\n", eol),
+				Messages:  []slftest.Message{{Title: xcodeStored("bad key:\n"+pemKey("\n"), eol), Severity: 2}},
+			}}))
+			rep, err := buildanalyzer.ReadReport(path, nil)
+			require.NoError(t, err)
+			task := rep.Tasks[0]
+			nl := buildanalyzer.NormalizeNewlines(eol)
+			require.True(t, task.Failed)
+			require.False(t, task.OutputTruncated)
+			require.Len(t, task.Diagnostics, 1)
+			require.Contains(t, task.Output, pemKey(nl), "the analysis normalizes the line endings")
+			require.Contains(t, task.Diagnostics[0].Message, pemKey(nl), "the analysis normalizes the line endings")
 
-	got := NewRedactor(map[string]string{EnvSecretKeyList: "KEY", "KEY": key}, "").Redact(rep).Tasks[0]
+			got := NewRedactor(map[string]string{EnvSecretKeyList: "KEY", "KEY": key}, "").Redact(rep).Tasks[0]
 
-	assert.Equal(t, "+ cat key.pem\n[REDACTED]\nfailed\n", got.Output)
-	assert.Equal(t, "bad key:\n[REDACTED]", got.Diagnostics[0].Message)
+			assert.Equal(t, "+ cat key.pem"+nl+"[REDACTED]"+nl+"failed"+nl, got.Output)
+			assert.Equal(t, "bad key:"+nl+"[REDACTED]", got.Diagnostics[0].Message)
+		})
+	}
 }
 
 func TestRedactor_MasksADeclaredValueAsNormalizePathsRewroteIt(t *testing.T) {
