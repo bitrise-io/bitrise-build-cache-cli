@@ -351,6 +351,33 @@ func Test_ShortCommand_ShapingFlags(t *testing.T) {
 	}
 }
 
+func Test_Scheme(t *testing.T) {
+	tcs := []struct {
+		name string
+		args []string
+		want string
+	}{
+		{name: "separate value", args: []string{"xcodebuild", "build", "-scheme", "App"}, want: "App"},
+		{name: "equals form", args: []string{"xcodebuild", "build", "-scheme=App"}, want: "App"},
+		{name: "double dash", args: []string{"xcodebuild", "build", "--scheme", "App"}, want: "App"},
+		{name: "last wins", args: []string{"xcodebuild", "build", "-scheme", "First", "-scheme", "Second"}, want: "Second"},
+		{name: "missing", args: []string{"xcodebuild", "build", "-workspace", "App.xcworkspace"}},
+		{name: "value starting with a dash is not taken", args: []string{"xcodebuild", "build", "-scheme", "-workspace", "App.xcworkspace"}},
+		{name: "spaces kept", args: []string{"xcodebuild", "test", "-scheme", "App UI Tests"}, want: "App UI Tests"},
+	}
+
+	for _, tc := range tcs {
+		t.Run(tc.name, func(t *testing.T) {
+			SUT := xcodeargs.NewDefault(&cobra.Command{Use: "xcodebuild"}, tc.args, mockLogger)
+
+			assert.Equal(t, tc.want, SUT.Scheme())
+			if tc.want != "" {
+				assert.Contains(t, SUT.ShortCommand(), "["+tc.want+"]", "Scheme and ShortCommand must agree")
+			}
+		})
+	}
+}
+
 func Test_Command(t *testing.T) {
 	// given
 	args := strings.Split("xcodebuild -destination 'platform=iOS Simulator,OS=18.1,name=iPhone 16 Pro' -scheme WordPress -workspace WordPress.xcworkspace  CODE_SIGN_IDENTITY= CODE_SIGNING_REQUIRED=NO -showBuildTimingSummary test\n", " ")
