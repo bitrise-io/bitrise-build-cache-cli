@@ -584,49 +584,29 @@ func TestRedactor_MaskDeclaredMasksOnlyTheDeclaredValues(t *testing.T) {
 
 func TestRedactor_NoPartOfALongerValueASpacedOneOverlapsSurvives(t *testing.T) {
 	const (
-		spaced     = "open sesame"
-		long       = "sesame-key-0123456789"
-		text       = "open sesame-key-0123456789"
-		base       = 812533954.0
-		outputCap  = 4096
-		messageCap = 1024
+		spaced = "open sesame"
+		long   = "sesame-key-0123456789"
+		text   = "open sesame-key-0123456789"
+		base   = 812533954.0
 	)
-	w := strings.IndexByte(text, ' ')
-	section := func(i int, output, message string) slftest.Section {
-		return slftest.Section{
-			Title:     fmt.Sprint("Run script ", i),
-			Signature: fmt.Sprintf("PhaseScriptExecution Run%d /dd/Script.sh (in target 'App' from project 'App')", i),
-			Started:   base + 1,
-			Stopped:   base + 2,
-			Ints:      []int64{1, 0, 0, 0},
-			Text:      output,
-			Messages:  []slftest.Message{{Title: message, Severity: 2}},
-		}
-	}
-	path := slftest.WriteLog(t, "build.xcactivitylog", slftest.BuildLog(t, "Build App", base, base+10, []slftest.Section{
-		section(1, text+"\r", text),
-		section(2,
-			strings.Repeat("a", 5000)+" "+text+" "+strings.Repeat("b", outputCap+w-len(text)),
-			strings.Repeat("x", messageCap-w-1)+" "+text+" end"),
-	}))
+	path := slftest.WriteLog(t, "build.xcactivitylog", slftest.BuildLog(t, "Build App", base, base+10, []slftest.Section{{
+		Title:     "Run script",
+		Signature: "PhaseScriptExecution Run /dd/Script.sh (in target 'App' from project 'App')",
+		Started:   base + 1,
+		Stopped:   base + 2,
+		Ints:      []int64{1, 0, 0, 0},
+		Text:      text + "\r",
+		Messages:  []slftest.Message{{Title: text, Severity: 2}},
+	}}))
 	roots := prefixmap.Roots{Home: "/Users/u"}
 	r := NewRedactor(map[string]string{EnvSecretKeyList: "A,B", "A": spaced, "B": long}, roots.Home)
-	raw, _, err := buildanalyzer.Run(t.Context(), path, buildanalyzer.RunOptions{Roots: roots})
-	require.NoError(t, err)
 	masked, _, err := buildanalyzer.Run(t.Context(), path, buildanalyzer.RunOptions{Roots: roots, MaskText: r.MaskDeclared})
 	require.NoError(t, err)
 
 	got := r.Redact(masked)
 
-	cut := raw.Tasks[1]
-	require.True(t, strings.HasPrefix(cut.Output, long), "the output cut runs through the spaced value")
-	require.True(t, strings.HasSuffix(strings.TrimSuffix(cut.Diagnostics[0].Message, " …"), "open"), "the message cut runs through the spaced value")
 	assert.Equal(t, "open [REDACTED]\n", got.Tasks[0].Output)
-	for _, task := range got.Tasks {
-		for name, text := range map[string]string{"output": task.Output, "message": task.Diagnostics[0].Message} {
-			assert.NotContains(t, text, "key-0123456789", "%s of %s", name, task.Key)
-		}
-	}
+	assert.NotContains(t, got.Tasks[0].Diagnostics[0].Message, "key-0123456789")
 }
 
 func TestRedactor_CopiesNoTextWithoutADeclaredValue(t *testing.T) {

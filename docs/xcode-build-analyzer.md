@@ -515,15 +515,16 @@ names, as declared, with its line endings as `\n` (also doubled, see
 Known limitations) and with its paths' roots by the virtual names
 `NormalizePaths` gave them, unless that leaves only a virtual name.
 `message` and `output`, the only fields cut, lose each declared value
-holding whitespace before their cut and `NormalizePaths`, so no cut can
-split one (`RunOptions.MaskText`, the Redactor's `MaskDeclared`); such a
-value is masked there even when it is, or is part of, a root. A cut never
+holding whitespace that no other declared value overlaps before their cut
+and `NormalizePaths`, so no cut can split one (`RunOptions.MaskText`, the
+Redactor's `MaskDeclared`); such a value is masked there even when it is,
+or is part of, a root. A cut never
 splits a whitespace-free value, so those are masked with the rest.
 Each becomes `[REDACTED]`. The home dir left in
 them, raw or percent-encoded, as inside a `file://` URL, becomes `/^home`.
 Keys and paths are normalized, never masked, as other fields reference them
 byte for byte. Upload redacts a copy of the analysis's report, which
-already has the values holding whitespace masked in `message` and `output`.
+already has those values masked in `message` and `output`.
 
 **Switch.** Off by default. `activate xcode --details-upload` turns it on
 in the xcelerate config; `BITRISE_BUILD_CACHE_XCODE_DETAILS_UPLOAD`
@@ -623,7 +624,7 @@ the joined plan's `build` fields.
 | `cancelled` | log read (S10b) | True when Xcode stopped the task before it finished: on a stopped build, and also on the in-flight tasks and a failed batch's other files when another task failed. Only with `build.taskStatusKnown`. |
 | `diagnostics` | log read (S10b) | The errors, then the warnings, the task's own section wrote, each in log order, as `Diagnostic`s; notes and sub-messages left out. At most 20 a task and 1,000 a report, every task's errors in log order before any warning. Absent when there are none or the log was read flat. |
 | `diagnosticsTruncated` | log read (S10b) | True when a cap left one of the task's errors or warnings out, all of them included. |
-| `output` | log read (S10b) | A failed task's own text, `\r\n` and `\r` as `\n`, declared values holding whitespace masked; past 4 KiB, first without a trailing `Failed frontend command:` line and the one line after it (a failed Swift compile's frontend command), then its last 4,096 bytes from the first line start in them (else past the first whitespace, else none of them). Only the first 100 failed tasks with text left after the cut, in log order, carry it; one cut to nothing carries only `outputTruncated`. |
+| `output` | log read (S10b) | A failed task's own text, `\r\n` and `\r` as `\n`, declared values holding whitespace masked unless another overlaps them; past 4 KiB, first without a trailing `Failed frontend command:` line and the one line after it (a failed Swift compile's frontend command), then its last 4,096 bytes from the first line start in them (else past the first whitespace, else none of them). Only the first 100 failed tasks with text left after the cut, in log order, carry it; one cut to nothing carries only `outputTruncated`. |
 | `outputTruncated` | log read (S10b) | True when `output` was cut, or left out past the 100th failed task. |
 | `diagnostics`, `output` | NormalizePaths (S10b) | A diagnostic's `file` by `Normalize`; its `message`, and `output`, by `NormalizeText`. |
 
@@ -632,7 +633,7 @@ the joined plan's `build` fields.
 | Field | Meaning |
 |---|---|
 | `severity` | `error` or `warning` (Xcode's 2 and 1). |
-| `message` | Its title, `\r` as `\n`, declared values holding whitespace masked; past 1 KiB cut back to its last whitespace within 1,024 bytes (else to nothing) and ended with a space and `…` (only `…` when nothing is kept), so a path ending at the cut still normalizes and scrubs. Redacted as free text. |
+| `message` | Its title, `\r` as `\n`, declared values holding whitespace masked unless another overlaps them; past 1 KiB cut back to its last whitespace within 1,024 bytes (else to nothing) and ended with a space and `…` (only `…` when nothing is kept), so a path ending at the cut still normalizes and scrubs. Redacted as free text. |
 | `file` | The path its location's `file://` URL names, percent-decoded, normalized; absent without a location or for another scheme. |
 | `line`, `column` | 1-based; absent without a text position. |
 
@@ -1811,7 +1812,8 @@ key names one task.
   (`diagnosticsTruncated`, `outputTruncated`).
 - **Diagnostics and output are free text (S10b).** They are redacted like
   `build.command`, with the same heuristic, declared values holding
-  whitespace masked before their cut; output is sent only for failed tasks.
+  whitespace masked before their cut unless another overlaps them; output
+  is sent only for failed tasks.
 - **How Xcode stores a printed `\r\n` is inferred, not captured (S10b).**
   It stores `\n` as `\r`, so a multi-line declared value is masked with
   its line endings as `\n` and as `\n\n`, covering `\r` and `\r\r`.
@@ -1823,7 +1825,8 @@ key names one task.
   one written on its own, or a re-encoded copy of any declared value (such
   as percent-encoded), is sent, and nothing in a key or path is masked; a
   declared value that is a common word masks every occurrence of it in the
-  redacted fields.
+  redacted fields; of two declared values that overlap in a text, the
+  longer is masked and the rest of the other is sent, even across a cut.
 - **A DerivedData under no root is sent as is (S7).** `build.derivedDataPath`
   maps through home and the project only; one elsewhere, such as a CI dir
   under `/tmp`, keeps its absolute path, as input files outside every root

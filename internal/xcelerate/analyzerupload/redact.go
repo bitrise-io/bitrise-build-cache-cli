@@ -134,7 +134,7 @@ func (r Redactor) redactTask(task *buildanalyzer.Task, secrets []string) {
 	task.Output = r.redact(task.Output, secrets, maskPairsInText)
 }
 
-// MaskDeclared masks each declared value holding whitespace in newline-normalized s, before any cut or path rewrite.
+// MaskDeclared masks each declared value holding whitespace that no other declared value overlaps in newline-normalized s, before any cut or path rewrite.
 func (r Redactor) MaskDeclared(s string) string {
 	if len(r.maskValues) == 0 {
 		return s
