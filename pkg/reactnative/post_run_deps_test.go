@@ -95,7 +95,7 @@ func TestPostRunDeps_appendLocalInvocationLog_writesRecord(t *testing.T) {
 func TestPostRunDeps_appendLocalInvocationLog_exitErrorPropagatesCode(t *testing.T) {
 	deps, logger := depsForLocalLogTest(t)
 
-	execCmd := exec.Command("bash", "-c", "exit 137")
+	execCmd := exec.CommandContext(t.Context(), "bash", "-c", "exit 137")
 	execErr := execCmd.Run()
 
 	metadata := common.CacheConfigMetadata{CLIVersion: "v3.0.1"}
@@ -104,6 +104,18 @@ func TestPostRunDeps_appendLocalInvocationLog_exitErrorPropagatesCode(t *testing
 	calls := logger.AppendCalls()
 	require.Len(t, calls, 1)
 	assert.Equal(t, 137, calls[0].Rec.ExitCode)
+}
+
+func TestPostRunDeps_appendLocalInvocationLog_signalMapsTo128PlusN(t *testing.T) {
+	deps, logger := depsForLocalLogTest(t)
+
+	execErr := exec.CommandContext(t.Context(), "bash", "-c", "kill -TERM $$").Run()
+
+	deps.appendLocalInvocationLog("inv-s", "yarn build", common.CacheConfigMetadata{}, childstats.Summary{}, time.Second, execErr)
+
+	calls := logger.AppendCalls()
+	require.Len(t, calls, 1)
+	assert.Equal(t, 143, calls[0].Rec.ExitCode)
 }
 
 func TestPostRunDeps_appendLocalInvocationLog_genericErrorMapsToOne(t *testing.T) {

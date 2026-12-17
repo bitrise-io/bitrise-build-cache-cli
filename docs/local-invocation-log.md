@@ -26,7 +26,7 @@ One JSON object per line. UTF-8, LF-terminated. Records ≤ 4 KiB land atomicall
 | `cli_version` | string | yes | The bitrise-build-cache CLI semver that produced the record. |
 | `started_at` | RFC3339 timestamp | yes | When the tool invocation started. |
 | `finished_at` | RFC3339 timestamp | no | Equal to `started_at + duration`. The canonical Go writer emits one record per completed invocation, so this is always set today; future streaming writers may omit it for in-flight records. |
-| `exit_code` | int | yes | Real exit code where available; 0 = success. |
+| `exit_code` | int | yes | Real exit code where available; 0 = success. The xcodebuild and React Native wrappers record a tool killed by signal N as 128+N, as a shell reports it. |
 | `ci_provider` | string | no | Detected CI provider id (e.g. `bitrise`); empty/omitted ⇒ local run. |
 | `username` | string | no | Resolved local-invocation display name (env → keychain → config file → OS username). |
 | `hit_rate` | number ∈ [0, 1] | no | Cache hit rate for the invocation. Omitted when zero / unknown — readers cannot distinguish "no hit" from "not reported". |

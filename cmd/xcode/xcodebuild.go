@@ -284,7 +284,8 @@ func runXcodebuildWrapper(ctx context.Context, argv []string, cobraCmd *cobra.Co
 	}
 	if runStats := runner.Run(ctx); runStats.Error != nil {
 		logger.Errorf(ErrExecutingXcode, runStats.Error)
-		os.Exit(runStats.ExitCode) //nolint:gocritic // exitAfterDefer: process is terminating so OS reclaims fd/gRPC conn; propagating xcodebuild's exit code is required for shell semantics
+		// Skips the defers like os.Exit: the OS reclaims the fd and gRPC conn.
+		runStats.Exit()
 	}
 
 	return nil

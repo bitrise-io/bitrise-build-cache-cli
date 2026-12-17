@@ -32,10 +32,10 @@ const MsgRNNotActivated = "Bitrise Build Cache for React Native is not activated
 
 // ExecFunc runs a command with the given environment, executable name, and
 // arguments. It returns the child process's exit code (0 on success, the
-// child's exit status on non-zero exit, or 1 on launch failure) alongside any
-// launch error. Exit-code propagation is the caller's responsibility —
-// implementations must NOT call os.Exit, so any post-run hook set up around
-// ExecFn can complete before the process terminates.
+// child's exit status on non-zero exit, 128+N when signal N killed it, or 1 on
+// launch failure) alongside any launch error. Exit-code propagation is the
+// caller's responsibility — implementations must NOT call os.Exit, so any
+// post-run hook set up around ExecFn can complete before the process terminates.
 type ExecFunc func(environ []string, name string, args ...string) (int, error)
 
 // RunnerParams holds the configuration for creating a Runner.

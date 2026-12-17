@@ -26,6 +26,16 @@ func TestExecRunner_capturesStdoutStderrAndExit(t *testing.T) {
 	assert.Equal(t, 7, code)
 }
 
+func TestExecRunner_signalKilledCommandReports128PlusN(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell required")
+	}
+
+	_, _, code, err := ExecRunner{}.Run(context.Background(), "/bin/sh", "-c", "kill -TERM $$")
+	require.NoError(t, err)
+	assert.Equal(t, 143, code)
+}
+
 func TestExecRunner_zeroExitReturnsCleanly(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX shell required")
