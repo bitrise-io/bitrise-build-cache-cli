@@ -527,9 +527,11 @@ byte for byte. Upload redacts a copy of the analysis's report, which
 already has those values masked in `message` and `output`.
 
 **Switch.** Off by default. `activate xcode --details-upload` turns it on
-in the xcelerate config; `BITRISE_BUILD_CACHE_XCODE_DETAILS_UPLOAD`
-overrides the config in either direction. With the switch off nothing is
-analyzed either.
+in the xcelerate config, where a later activation without the flag keeps
+it and `--details-upload=false` clears it; the flag is hidden until the
+backend accepts the upload. `BITRISE_BUILD_CACHE_XCODE_DETAILS_UPLOAD`
+overrides the config in either direction; a value that is not a boolean
+is ignored with a Warn. With the switch off nothing is analyzed either.
 
 ## Data model
 
@@ -1850,7 +1852,7 @@ key names one task.
 | S10 | `analyzerupload.Producer` and `Job`, gated by construction (a nil Producer runs nothing): `Spawn` never blocks; two jobs at once; host-set analysis and upload budgets (default 60 s and 20 s); `StopBy`, the host's exit deadline; a DerivedData's newest log unless it predates the build. |
 | S10a | The section-tree walk (`slf.Decode`, a flat read as its fallback). |
 | S10b | The join by a row's llbuild key, swift sub-events narrowed by key scope (`buildplan.KeyScope`); `Task.Failed`, `Cancelled`, `Diagnostics`, `Output` and their truncation flags, `build.taskStatusKnown`; `partial` `log-layout-unsupported` and `unjoined` `diagnostics`. |
-| S11 | The details-upload switch and the wrapper host. |
+| S11 | The details-upload switch: `Config.DetailsUploadEnabled`, the hidden `activate xcode --details-upload` (kept across activations, `applyPersistedToggles`), `EnvDetailsUpload`, `ResolveDetailsUpload`. The wrapper host: after its saved invocation PUT, one job on the DerivedData and `PROJECT_TEMP_DIR` xcodebuild was given, `XcodeArgs.Scheme()`, a 20 s analysis budget and an exit wait of at most 30 s, announced past 1 s, that a termination signal ends. |
 | S12 | The proxy hosts (enricher, wrapperless emitter) with the shutdown budget. |
 
 ## Placement in the repo
@@ -1919,9 +1921,15 @@ in `buildanalyzer`, which nothing under it imports.
 - `internal/xcelerate/analyzerupload/` — redaction, `redact.go` and
   `home.go` (S9); `producer.go`: the `Producer`, `Job`, `Budgets` and the
   log pick (S10); `upload.go`: the redacted upload and `StopBy` (S10).
-- `internal/config/xcelerate/` — `DetailsUploadEnabled` and
-  `EnvDetailsUpload`; `cmd/xcode/activate_xcode.go` — the
-  `--details-upload` flag (S11).
+- `internal/config/xcelerate/` — `Config.DetailsUploadEnabled`,
+  `applyPersistedToggles`; `details_upload.go`: `EnvDetailsUpload` and
+  `ResolveDetailsUpload` (S11).
+- `cmd/xcode/activate_xcode.go` — the hidden `--details-upload` flag and
+  `markExplicitToggles`; `cmd/xcode/xcodebuild.go` — the wrapper host:
+  `analyzerSpawner`, `spawnAnalyzer`, `awaitAnalyzer` and the roots
+  `assembleArgs` records (S11).
+- `internal/xcelerate/xcodeargs/` — `XcodeArgs.Scheme()`, the `-scheme`
+  value `ShortCommand` renders (S11).
 - `docs/xcode-build-analyzer.md` — this file.
 
 ## Runtime integration
@@ -1931,9 +1939,11 @@ details upload is switched on. A host spawns the Producer after the
 invocation PUT; it analyzes off the build's path and uploads a redacted
 copy of the Report:
 
-- the xcodebuild wrapper, on the `-derivedDataPath` it gave xcodebuild
-  (skipped when Xcode picked its own). Its exit waits up to 30 s for the
-  analysis and upload.
+- the xcodebuild wrapper, once its own invocation PUT succeeded, on the
+  DerivedData xcodebuild was given: the caller's `-derivedDataPath`, or the
+  managed one where the wrapper injected it, likewise `PROJECT_TEMP_DIR`.
+  When Xcode picked its own, the job is skipped as no build log. It reads
+  the switch once per build, never for a query action like `-list`.
 - the wrapperless emitter in the proxy, on the End event's log.
 - the enricher in the proxy, for IDE builds, on the log its
   `LogStoreManifest.plist` entry names.
@@ -1976,6 +1986,18 @@ off with a Warn, and ones that would start later are skipped with an Info
 line. Analysis still running at the deadline is dropped, so details for
 the last build a proxy handles during shutdown can be lost. The wrapper is
 not bound by this.
+
+The wrapper gives the analysis 20 s and holds its exit at most 30 s from
+the spawn: silently for the first second, then with `Finishing build
+analysis… (Ctrl+C skips it)`. Uploads still running 250 ms before the 30 s
+are cut off with a Warn. A SIGHUP, SIGINT or SIGTERM during that wait ends
+it at once and abandons the upload; the wrapper still exits with
+xcodebuild's code. A Ctrl+C during the build itself does not skip the
+analysis. On Xcode 26 a failed or cancelled build often writes its log in
+full only when xcodebuild has a result bundle, which the wrapper's
+self-enrich adds unless the caller passed one; with `--no-xcresult`,
+`selfEnrichDisabled` or `--cache-skip-flags`, such a build may leave no
+log, and its job is skipped.
 
 build.db is read without locks, since llbuild holds an exclusive lock for a
 whole build; a read that overlaps a write is dropped and the report marked
