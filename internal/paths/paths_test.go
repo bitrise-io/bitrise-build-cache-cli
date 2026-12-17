@@ -103,6 +103,10 @@ func TestXcodeSelectLinkCASPluginPath(t *testing.T) {
 	assert.Equal(t, "/var/db/xcode_select_link/usr/lib/libToolchainCASPlugin.dylib", XcodeSelectLinkCASPluginPath())
 }
 
+func TestXcodeBuildLogsDir(t *testing.T) {
+	assert.Equal(t, "/project/DD/Logs/Build", XcodeBuildLogsDir("/project/DD"))
+}
+
 func TestDerivedDataFromManifestPath_ValidShape(t *testing.T) {
 	// Canonical IDE layout: <DD>/Logs/Build/LogStoreManifest.plist
 	assert.Equal(t,

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/paths"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/toolconfig"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/utils"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcactivitylog"
@@ -138,7 +139,7 @@ func findNewestRecentActivityLog(derivedDataRoot string, cutoff time.Time) (stri
 			continue
 		}
 
-		buildLogsDir := filepath.Join(derivedDataRoot, projDir.Name(), "Logs", "Build")
+		buildLogsDir := paths.XcodeBuildLogsDir(filepath.Join(derivedDataRoot, projDir.Name()))
 		logs, err := os.ReadDir(buildLogsDir)
 		if err != nil {
 			continue
