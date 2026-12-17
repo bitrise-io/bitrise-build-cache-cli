@@ -574,7 +574,7 @@ func TestRedactor_MaskDeclaredMasksOnlyTheDeclaredValues(t *testing.T) {
 	}, "/Users/u")
 	const rest = " s3cr3t-suffix /Users/u/x API_TOKEN=abc https://u:p@h/x"
 
-	assert.Equal(t, "[REDACTED] [REDACTED] [REDACTED]"+rest, r.MaskDeclared("open sesame "+pemKey("\n")+" open sesame now"+rest))
+	assert.Equal(t, "[REDACTED] [REDACTED] [REDACTED]"+strings.Replace(rest, "u:p", userinfoMark, 1), r.MaskDeclared("open sesame "+pemKey("\n")+" open sesame now"+rest))
 	assert.Equal(t, rest, NewRedactor(map[string]string{EnvSecretKeyList: "TOKEN", "TOKEN": "s3cr3t-suffix"}, "").MaskDeclared(rest), "a cut never splits a whitespace-free value")
 	assert.Equal(t, rest, Redactor{}.MaskDeclared(rest))
 
@@ -607,6 +607,32 @@ func TestRedactor_NoPartOfALongerValueASpacedOneOverlapsSurvives(t *testing.T) {
 
 	assert.Equal(t, "open [REDACTED]\n", got.Tasks[0].Output)
 	assert.NotContains(t, got.Tasks[0].Diagnostics[0].Message, "key-0123456789")
+}
+
+func TestRedactor_NoURLUserinfoAMaskedSchemeHidesSurvives(t *testing.T) {
+	const (
+		text = "fetch https://alice:p4ssw0rd@example.com/x"
+		base = 812533954.0
+	)
+	path := slftest.WriteLog(t, "build.xcactivitylog", slftest.BuildLog(t, "Build App", base, base+10, []slftest.Section{{
+		Title:     "Run script",
+		Signature: "PhaseScriptExecution Run /dd/Script.sh (in target 'App' from project 'App')",
+		Started:   base + 1,
+		Stopped:   base + 2,
+		Ints:      []int64{1, 0, 0, 0},
+		Text:      text + "\r",
+		Messages:  []slftest.Message{{Title: text, Severity: 2}},
+	}}))
+	roots := prefixmap.Roots{Home: "/Users/u"}
+	r := NewRedactor(map[string]string{EnvSecretKeyList: "S", "S": "fetch https"}, roots.Home)
+	masked, _, err := buildanalyzer.Run(t.Context(), path, buildanalyzer.RunOptions{Roots: roots, MaskText: r.MaskDeclared})
+	require.NoError(t, err)
+
+	got := r.Redact(masked).Tasks[0]
+
+	assert.Equal(t, "[REDACTED]://[REDACTED]@example.com/x\n", got.Output)
+	require.Len(t, got.Diagnostics, 1)
+	assert.Equal(t, "[REDACTED]://[REDACTED]@example.com/x", got.Diagnostics[0].Message)
 }
 
 func TestRedactor_CopiesNoTextWithoutADeclaredValue(t *testing.T) {
