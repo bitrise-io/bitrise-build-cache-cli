@@ -59,8 +59,8 @@ var _ redactor = Redactor{}
 // Redactor masks secrets in, and scrubs the home dir from, a Report's argv and free-text fields.
 type Redactor struct {
 	values       []string
-	secretValues [][]byte
-	maskValues   [][]byte
+	secretValues []string
+	maskValues   []string
 	declared     int
 	home         string
 }
@@ -116,7 +116,7 @@ func (r Redactor) Redact(rep buildanalyzer.Report) buildanalyzer.Report {
 }
 
 // redactTask replaces, never edits, the slices task shares with the caller's Report.
-func (r Redactor) redactTask(task *buildanalyzer.Task, secrets [][]byte) {
+func (r Redactor) redactTask(task *buildanalyzer.Task, secrets []string) {
 	if task.Args != nil {
 		args := make([]string, len(task.Args))
 		for j, arg := range task.Args {
@@ -155,7 +155,7 @@ func (r Redactor) SecretValueCount() int {
 
 // Private — rules
 
-func (r Redactor) redact(s string, secrets [][]byte, rule func(string) string) string {
+func (r Redactor) redact(s string, secrets []string, rule func(string) string) string {
 	s = rule(markSecrets(s, secrets))
 
 	return scrubHome(strings.ReplaceAll(strings.ReplaceAll(s, secretMark, redactedValue), userinfoMark, redactedValue), r.home)
@@ -225,7 +225,7 @@ type span struct {
 }
 
 // markSecrets finds URL userinfo with and without the declared values blanked, so masking one cannot hide the other.
-func markSecrets(s string, secrets [][]byte) string {
+func markSecrets(s string, secrets []string) string {
 	spans, blanked := declaredSpans(s, secrets, secretMark)
 	if len(spans) > 0 {
 		spans = append(spans, userinfoSpans(string(blanked))...)
@@ -254,12 +254,21 @@ func replaceSpans(s string, spans []span) string {
 }
 
 // declaredSpans finds what masking each declared value in turn, longest first, would mask, and returns s with those bytes blanked to NUL, which no declared value holds.
-func declaredSpans(s string, secrets [][]byte, mark string) ([]span, []byte) {
+func declaredSpans(s string, secrets []string, mark string) ([]span, []byte) {
 	var spans []span
-	blanked := []byte(s)
+	var blanked []byte
 	for _, needle := range secrets {
+		// Text holding no declared value is never copied.
+		if blanked == nil {
+			if !strings.Contains(s, needle) {
+				continue
+			}
+			blanked = []byte(s)
+		}
+
+		b := []byte(needle)
 		for pos := 0; ; {
-			i := bytes.Index(blanked[pos:], needle)
+			i := bytes.Index(blanked[pos:], b)
 			if i < 0 {
 				break
 			}
@@ -285,7 +294,7 @@ func newlineForms(v string) []string {
 }
 
 // needlesUnder adds each value as mapper writes it in text, so one NormalizePaths rewrote in an uncut field is still found.
-func (r Redactor) needlesUnder(mapper prefixmap.Mapper) [][]byte {
+func (r Redactor) needlesUnder(mapper prefixmap.Mapper) []string {
 	values := slices.Clone(r.values)
 	for _, v := range r.values {
 		// A value that is a root alone becomes the root's bare name, which every path under it starts with.
@@ -297,18 +306,12 @@ func (r Redactor) needlesUnder(mapper prefixmap.Mapper) [][]byte {
 	return needles(values)
 }
 
-// needles sorts values longest first, so a secret containing another is masked whole, and converts them once.
-func needles(values []string) [][]byte {
+// needles sorts values longest first, so a secret containing another is masked whole.
+func needles(values []string) []string {
 	values = slices.Clone(values)
 	slices.SortFunc(values, func(a, b string) int { return cmp.Or(cmp.Compare(len(b), len(a)), strings.Compare(a, b)) })
-	values = slices.Compact(values)
 
-	out := make([][]byte, len(values))
-	for i, v := range values {
-		out[i] = []byte(v)
-	}
-
-	return out
+	return slices.Compact(values)
 }
 
 func userinfoSpans(text string) []span {

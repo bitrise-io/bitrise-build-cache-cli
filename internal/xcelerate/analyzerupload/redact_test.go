@@ -180,22 +180,9 @@ func TestNewRedactor_ParsesTheDeclaredList(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			assert.Equal(t, tc.want, strs(NewRedactor(tc.envs, "").secretValues))
+			assert.Equal(t, tc.want, NewRedactor(tc.envs, "").secretValues)
 		})
 	}
-}
-
-func strs(needles [][]byte) []string {
-	if len(needles) == 0 {
-		return nil
-	}
-
-	out := make([]string, len(needles))
-	for i, n := range needles {
-		out[i] = string(n)
-	}
-
-	return out
 }
 
 func TestRedactor_HoldsWhicheverRuleRunsFirst(t *testing.T) {
@@ -593,6 +580,13 @@ func TestRedactor_MaskDeclaredMasksOnlyTheDeclaredValues(t *testing.T) {
 
 	lines := NewRedactor(map[string]string{EnvSecretKeyList: "S", "S": "line-one\nline-two"}, "")
 	assert.Equal(t, "x\n[REDACTED]\n[REDACTED]\nline-one\n\n\nline-two", lines.MaskDeclared("x\nline-one\nline-two\nline-one\n\nline-two\nline-one\n\n\nline-two"))
+}
+
+func TestRedactor_CopiesNoTextWithoutADeclaredValue(t *testing.T) {
+	r := NewRedactor(map[string]string{EnvSecretKeyList: "S", "S": "open sesame"}, "")
+	text := strings.Repeat("/Users/u/src/app/A.swift:1: error ", 1000)
+
+	assert.Zero(t, testing.AllocsPerRun(10, func() { r.MaskDeclared(text) }))
 }
 
 func TestRedactor_KeepsAKeyMaskDeclaredMaskedSensitive(t *testing.T) {
