@@ -39,6 +39,53 @@ func TestOverrideFromExistingConfig_ExplicitTrueStaysOn(t *testing.T) {
 	assert.True(t, params.WrapperlessPipelineEnabled, "explicit --wrapperless-pipeline=true must beat persisted false")
 }
 
+func TestApplyPersistedToggles_ResolvesEachToggleIndependently(t *testing.T) {
+	type toggle struct{ explicit, flag, saved bool }
+
+	cases := []struct {
+		name                 string
+		wrapperless, details toggle
+		wantW, wantD         bool
+	}{
+		{name: "D unset carries saved on", details: toggle{saved: true}, wrapperless: toggle{explicit: true, flag: true}, wantD: true, wantW: true},
+		{name: "D unset carries saved off", wrapperless: toggle{explicit: true, saved: true}},
+		{name: "D explicit on beats saved off", details: toggle{explicit: true, flag: true}, wrapperless: toggle{saved: true}, wantD: true, wantW: true},
+		{name: "D explicit off beats saved on", details: toggle{explicit: true, saved: true}},
+		{name: "D explicit on keeps saved on", details: toggle{explicit: true, flag: true, saved: true}, wantD: true},
+		{name: "D unset replaces a non-flag on with saved", details: toggle{flag: true}},
+		{name: "W unset replaces a non-flag on with saved", wrapperless: toggle{flag: true}, details: toggle{saved: true}, wantD: true},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			params := Params{
+				WrapperlessPipelineEnabled:  tc.wrapperless.flag,
+				WrapperlessPipelineExplicit: tc.wrapperless.explicit,
+				DetailsUploadEnabled:        tc.details.flag,
+				DetailsUploadExplicit:       tc.details.explicit,
+			}
+
+			applyPersistedToggles(&params, Config{
+				WrapperlessPipelineEnabled: tc.wrapperless.saved,
+				DetailsUploadEnabled:       tc.details.saved,
+			})
+
+			assert.Equal(t, tc.wantW, params.WrapperlessPipelineEnabled, "wrapperless")
+			assert.Equal(t, tc.wantD, params.DetailsUploadEnabled, "details upload")
+		})
+	}
+}
+
+func TestOverrideFromExistingConfig_CarriesDetailsUploadForward(t *testing.T) {
+	osProxy := osProxyWithConfig(t, t.TempDir(), Config{DetailsUploadEnabled: true})
+
+	params := Params{}
+	overrideActivateXcodeParamsFromExistingConfig(
+		log.NewLogger(), osProxy, &params, utils.DefaultDecoderFactory{}, map[string]string{})
+
+	assert.True(t, params.DetailsUploadEnabled, "a re-run without --details-upload must keep the persisted opt-in")
+}
+
 func loadParamsWithSavedWrapperless(t *testing.T, savedWrapperless bool, params Params) Params {
 	t.Helper()
 

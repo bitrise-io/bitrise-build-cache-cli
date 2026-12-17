@@ -18,6 +18,7 @@ const (
 	activateXcode = "Activate Bitrise Build Cache for Xcode"
 
 	wrapperlessPipelineFlag = "wrapperless-pipeline"
+	detailsUploadFlag       = "details-upload"
 )
 
 // Re-exported constants for backward compatibility with existing tests.
@@ -138,6 +139,12 @@ Useful if there are multiple Xcode versions installed and you want to use a spec
 		wrapperlessPipelineFlag,
 		activateXcodeParams.WrapperlessPipelineEnabled,
 		"Opt into the wrapperless single-ID pipeline (see docs/wrapperless.md).")
+	activateXcodeCmd.Flags().BoolVar(&activateXcodeParams.DetailsUploadEnabled,
+		detailsUploadFlag,
+		activateXcodeParams.DetailsUploadEnabled,
+		"Upload a redacted analysis of each build as the invocation's details (see docs/xcode-build-analyzer.md). Overridden by "+xcelerate.EnvDetailsUpload+".")
+	// Hidden until the backend accepts the details upload.
+	_ = activateXcodeCmd.Flags().MarkHidden(detailsUploadFlag)
 	activateXcodeCmd.Flags().BoolVar(&activateXcodeParams.BuildCacheSkipFlags,
 		"cache-skip-flags",
 		activateXcodeParams.BuildCacheSkipFlags,
@@ -181,4 +188,5 @@ func ActivateXcodeCommandFn(
 
 func markExplicitToggles(cmd *cobra.Command, params *xcelerate.Params) {
 	params.WrapperlessPipelineExplicit = cmd.Flags().Changed(wrapperlessPipelineFlag)
+	params.DetailsUploadExplicit = cmd.Flags().Changed(detailsUploadFlag)
 }

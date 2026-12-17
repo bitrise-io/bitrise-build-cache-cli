@@ -311,6 +311,9 @@ func applyPersistedToggles(params *Params, existing Config) {
 	if !params.WrapperlessPipelineExplicit {
 		params.WrapperlessPipelineEnabled = existing.WrapperlessPipelineEnabled
 	}
+	if !params.DetailsUploadExplicit {
+		params.DetailsUploadEnabled = existing.DetailsUploadEnabled
+	}
 }
 
 func isXcelerateInPath(osProxy utils.OsProxy, envs map[string]string) bool {
