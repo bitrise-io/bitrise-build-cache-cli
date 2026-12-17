@@ -232,6 +232,7 @@ func replaceSpans(s string, spans []span) string {
 	}
 
 	var b strings.Builder
+	b.Grow(len(s))
 	last := 0
 	for _, sp := range spans {
 		b.WriteString(s[last:sp.start])
