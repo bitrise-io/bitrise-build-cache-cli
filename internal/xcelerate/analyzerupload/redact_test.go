@@ -290,8 +290,8 @@ func TestRedactor_StaysLinearInRepeatedMatches(t *testing.T) {
 		},
 		"URL userinfo": {Redactor{}, strings.Repeat("a://b@ ", 50_000)},
 		"doubled line breaks": {
-			NewRedactor(map[string]string{EnvSecretKeyList: "S", "S": "aaaa\naaaa"}, ""),
-			strings.Repeat("aaaa\n\n", 100_000),
+			NewRedactor(map[string]string{EnvSecretKeyList: "S", "S": "aaaa\nbbbb"}, ""),
+			strings.Repeat("aaaa\n\nbbbb\n\n", 50_000),
 		},
 		"declared value among URL userinfo": {
 			NewRedactor(map[string]string{EnvSecretKeyList: "S", "S": "s3cr3tvalue"}, ""),
@@ -455,7 +455,7 @@ func TestRedactor_NoPieceOfAMultiWordSecretACutRunsThroughSurvives(t *testing.T)
 		{xcodeStored(account, "\r"), "\r"},
 		{xcodeStored(account, "\r\r"), "\r\r"},
 	}
-	var sections []slftest.Section
+	sections := make([]slftest.Section, 0, len(echoed))
 	for i, e := range echoed {
 		sections = append(sections, section(i+1, straddleOutput(e.text, e.eol), straddleMessage(e.text)))
 	}
