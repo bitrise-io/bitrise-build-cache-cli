@@ -1827,6 +1827,9 @@ key names one task.
   declared value that is a common word masks every occurrence of it in the
   redacted fields; of two declared values that overlap in a text, the
   longer is masked and the rest of the other is sent, even across a cut.
+  A declared value without whitespace that starts inside a root's path,
+  such as `vault/credential-…` with the project dir `/Users/u/vault`, is
+  sent in every field once that root reads as its virtual name.
 - **A DerivedData under no root is sent as is (S7).** `build.derivedDataPath`
   maps through home and the project only; one elsewhere, such as a CI dir
   under `/tmp`, keeps its absolute path, as input files outside every root
