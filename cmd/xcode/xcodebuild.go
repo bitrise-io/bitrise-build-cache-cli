@@ -385,8 +385,10 @@ type XcodebuildRunner struct {
 	// OsProxy is used by analytics opt-out gating. If nil, utils.DefaultOsProxy{}.
 	OsProxy utils.OsProxy
 
-	// invocationAPI saves invocations. If nil, a production analytics client is created.
+	// invocationAPI saves invocations. If nil, analyticsClient is used.
 	invocationAPI invocationSaver
+	// analyticsClient is built on first use and shared by every analytics call of this invocation.
+	analyticsClient *analytics.Client
 	// relationAPI sends invocation relations. If nil, a production multiplatform client is created.
 	relationAPI relationSender
 	// localLogger appends to the local invocation log. If nil, paths.Default + invocations.NewWriter is used.
@@ -651,10 +653,20 @@ func (c *XcodebuildRunner) resolveInvocationAPI() (invocationSaver, error) {
 		return c.invocationAPI, nil
 	}
 
+	return c.resolveAnalyticsClient()
+}
+
+// resolveAnalyticsClient builds the client once; its token supplier reads c.Config, so a refreshed credential reaches every request.
+func (c *XcodebuildRunner) resolveAnalyticsClient() (*analytics.Client, error) {
+	if c.analyticsClient != nil {
+		return c.analyticsClient, nil
+	}
+
 	client, err := analytics.NewClient(configcommon.XcodeAnalyticsURL(utils.AllEnvs()), func() string { return authpkg.GradleToken(c.Config.AuthConfig, c.Config.AuthOrigin) }, c.Logger)
 	if err != nil {
 		return nil, fmt.Errorf("create analytics client: %w", err)
 	}
+	c.analyticsClient = client
 
 	return client, nil
 }
