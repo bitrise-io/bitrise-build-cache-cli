@@ -411,7 +411,7 @@ func TestRedactor_NoPartOfASecretTheOutputCutRunsThroughSurvives(t *testing.T) {
 		Ints:      []int64{1, 0, 0, 0},
 		Text:      strings.Repeat("a", 5000) + " " + secret + suffix,
 	}}))
-	rep, err := buildanalyzer.ReadReport(path)
+	rep, err := buildanalyzer.ReadReport(path, nil)
 	require.NoError(t, err)
 	require.True(t, rep.Tasks[0].OutputTruncated)
 
@@ -462,7 +462,7 @@ func TestRedactor_NoPieceOfAMultiWordSecretACutRunsThroughSurvives(t *testing.T)
 		section(1, straddleOutput(key, "\n"), straddleMessage(key)),
 		section(2, straddleOutput(passphrase, " "), straddleMessage(passphrase)),
 	}))
-	rep, err := buildanalyzer.ReadReport(path)
+	rep, err := buildanalyzer.ReadReport(path, nil)
 	require.NoError(t, err)
 
 	got := NewRedactor(map[string]string{EnvSecretKeyList: "KEY,PASSPHRASE", "KEY": key, "PASSPHRASE": passphrase}, "").Redact(rep)
@@ -506,7 +506,7 @@ func TestRedactor_ScrubsAHomeDirAMessageCutEndsAt(t *testing.T) {
 		Ints:      []int64{1, 0, 0, 0},
 		Messages:  []slftest.Message{{Title: message, Severity: 2}},
 	}}))
-	rep, err := buildanalyzer.ReadReport(path)
+	rep, err := buildanalyzer.ReadReport(path, nil)
 	require.NoError(t, err)
 	require.Len(t, rep.Tasks[0].Diagnostics, 1)
 	require.Contains(t, rep.Tasks[0].Diagnostics[0].Message, home, "the cut keeps the home dir")
@@ -537,7 +537,7 @@ func TestRedactor_MasksACRLFSecretAFailedScriptEchoesBelowTheCaps(t *testing.T) 
 		Text:      "+ cat key.pem\r\n" + key + "\r\nfailed\r\n",
 		Messages:  []slftest.Message{{Title: "bad key:\r\n" + key, Severity: 2}},
 	}}))
-	rep, err := buildanalyzer.ReadReport(path)
+	rep, err := buildanalyzer.ReadReport(path, nil)
 	require.NoError(t, err)
 	task := rep.Tasks[0]
 	require.True(t, task.Failed)

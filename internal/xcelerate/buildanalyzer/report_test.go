@@ -41,7 +41,7 @@ func TestReadReport_Synthesized(t *testing.T) {
 		},
 	}))
 
-	report, err := buildanalyzer.ReadReport(path)
+	report, err := buildanalyzer.ReadReport(path, nil)
 	require.NoError(t, err)
 
 	assert.Equal(t, buildanalyzer.Report{
@@ -88,7 +88,7 @@ func TestReadReport_JoinsByTheSectionsLLBuildKey(t *testing.T) {
 		{Title: intents, Signature: row, Started: base + 3, Stopped: base + 4, XCBuildSignature: keyed(simulator)},
 	}))
 
-	report, err := buildanalyzer.ReadReport(path)
+	report, err := buildanalyzer.ReadReport(path, nil)
 	require.NoError(t, err)
 	buildanalyzer.JoinManifest(&report, buildplan.Manifest{Commands: map[string]buildplan.Command{
 		simulator: {Tool: "shell", Description: intents},
@@ -129,7 +129,7 @@ func TestReadReport_ASectionWithoutAKeyJoinsItsParentsScopesDriver(t *testing.T)
 	}
 	path := slftest.WriteLog(t, "build.xcactivitylog", slftest.BuildLog(t, "Build TwoSDK", base, base+10, sections))
 
-	report, err := buildanalyzer.ReadReport(path)
+	report, err := buildanalyzer.ReadReport(path, nil)
 	require.NoError(t, err)
 	buildanalyzer.JoinManifest(&report, buildplan.Manifest{Commands: sharedDrivers()})
 
@@ -170,7 +170,7 @@ func TestReadReport_ASectionWhoseKeyHasNoScopeJoinsItsParentsScopesDriver(t *tes
 	}
 	path := slftest.WriteLog(t, "build.xcactivitylog", slftest.BuildLog(t, "Build TwoSDK", base, base+10, sections))
 
-	report, err := buildanalyzer.ReadReport(path)
+	report, err := buildanalyzer.ReadReport(path, nil)
 	require.NoError(t, err)
 	buildanalyzer.JoinManifest(&report, buildplan.Manifest{Commands: sharedDrivers()})
 
@@ -184,7 +184,7 @@ func TestReadReport_ASectionWhoseKeyHasNoScopeJoinsItsParentsScopesDriver(t *tes
 func TestReadReport_NoCommands(t *testing.T) {
 	path := slftest.WriteLog(t, "empty.xcactivitylog", slftest.BuildLog(t, "Build Empty", 812533954, 812533955, nil))
 
-	report, err := buildanalyzer.ReadReport(path)
+	report, err := buildanalyzer.ReadReport(path, nil)
 	require.NoError(t, err)
 
 	assert.Equal(t, "Build Empty", report.Build.Title)
@@ -192,7 +192,7 @@ func TestReadReport_NoCommands(t *testing.T) {
 }
 
 func TestReadReport_MissingFile(t *testing.T) {
-	_, err := buildanalyzer.ReadReport(filepath.Join(t.TempDir(), "nope.xcactivitylog"))
+	_, err := buildanalyzer.ReadReport(filepath.Join(t.TempDir(), "nope.xcactivitylog"), nil)
 	require.ErrorIs(t, err, fs.ErrNotExist)
 }
 
@@ -213,7 +213,7 @@ func TestReadReport_TargetAndToolOfTheSignature(t *testing.T) {
 	}
 	path := slftest.WriteLog(t, "targets.xcactivitylog", slftest.BuildLog(t, "Build Store", base, base+2, sections))
 
-	report, err := buildanalyzer.ReadReport(path)
+	report, err := buildanalyzer.ReadReport(path, nil)
 	require.NoError(t, err)
 
 	require.Len(t, report.Tasks, len(signatures))
@@ -229,7 +229,7 @@ func TestReadReport_RealSample(t *testing.T) {
 	path := filepath.Join("..", "..", "xcactivitylog", "testdata", "sample.xcactivitylog")
 	require.FileExists(t, path)
 
-	report, err := buildanalyzer.ReadReport(path)
+	report, err := buildanalyzer.ReadReport(path, nil)
 	require.NoError(t, err)
 
 	assert.Equal(t, "Build CasProbe", report.Build.Title)

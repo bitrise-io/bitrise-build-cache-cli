@@ -27,6 +27,9 @@ type RunOptions struct {
 	// Scheme and Command are copied onto Report.Build.
 	Scheme  string
 	Command string
+	// MaskText rewrites each kept diagnostic's message and failed task's output, newlines normalized, before
+	// the cut and NormalizePaths; nil keeps them.
+	MaskText func(string) string
 }
 
 // PartialReason says why Run left build data out of a Report.
@@ -183,7 +186,7 @@ func (r *runner) readLog(ctx context.Context, logPath string) bool {
 	ctx, cancel := r.stage(ctx, logShare)
 	defer cancel()
 
-	report, flat, err := readReport(ctx, logPath)
+	report, flat, err := readReport(ctx, logPath, r.opts.MaskText)
 	if err != nil {
 		r.report.Tasks = []Task{}
 		r.degrade(stageReason(err, PartialLogUnreadable, PartialLogTimeout), err)

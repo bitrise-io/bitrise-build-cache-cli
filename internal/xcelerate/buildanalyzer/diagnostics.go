@@ -40,7 +40,7 @@ var newlines = strings.NewReplacer("\r\n", "\n", "\r", "\n")
 func NormalizeNewlines(s string) string { return newlines.Replace(s) }
 
 // addDiagnostics gives each task its command's errors, then warnings, within the caps; every task's errors take the report's budget before any warning.
-func addDiagnostics(tasks []Task, cmds []activitylog.Command) {
+func addDiagnostics(tasks []Task, cmds []activitylog.Command, mask func(string) string) {
 	// Counts, not copies: a log's messages can outweigh the rest of the Report.
 	keep := make([][2]int, len(cmds))
 	for i, cmd := range cmds {
@@ -73,7 +73,7 @@ func addDiagnostics(tasks []Task, cmds []activitylog.Command) {
 					break
 				}
 				if m.Severity == severity {
-					tasks[i].Diagnostics = append(tasks[i].Diagnostics, diagnosticOf(m))
+					tasks[i].Diagnostics = append(tasks[i].Diagnostics, diagnosticOf(m, mask))
 					n--
 				}
 			}
@@ -81,17 +81,17 @@ func addDiagnostics(tasks []Task, cmds []activitylog.Command) {
 	}
 }
 
-func diagnosticOf(m activitylog.Message) Diagnostic {
+func diagnosticOf(m activitylog.Message, mask func(string) string) Diagnostic {
 	severity := DiagnosticWarning
 	if m.Severity == severityError {
 		severity = DiagnosticError
 	}
 
-	return Diagnostic{Severity: severity, Message: cutMessage(NormalizeNewlines(m.Title)), File: fileOf(m.URL), Line: m.Line, Column: m.Column}
+	return Diagnostic{Severity: severity, Message: cutMessage(mask(NormalizeNewlines(m.Title))), File: fileOf(m.URL), Line: m.Line, Column: m.Column}
 }
 
 // addOutputs gives the first maxOutputs failed tasks with text left after cutOutput theirs.
-func addOutputs(tasks []Task, cmds []activitylog.Command) {
+func addOutputs(tasks []Task, cmds []activitylog.Command, mask func(string) string) {
 	slots := maxOutputs
 	for i, cmd := range cmds {
 		if !tasks[i].Failed || cmd.Output == "" {
@@ -104,7 +104,7 @@ func addOutputs(tasks []Task, cmds []activitylog.Command) {
 			continue
 		}
 
-		output, cut := cutOutput(NormalizeNewlines(cmd.Output))
+		output, cut := cutOutput(mask(NormalizeNewlines(cmd.Output)))
 		tasks[i].OutputTruncated = cut
 		if output == "" {
 			continue

@@ -23,8 +23,8 @@ func diagnose(cmds ...activitylog.Command) []Task {
 	for i, cmd := range cmds {
 		tasks[i].Failed, tasks[i].Cancelled = cmd.Failed, cmd.Cancelled
 	}
-	addDiagnostics(tasks, cmds)
-	addOutputs(tasks, cmds)
+	addDiagnostics(tasks, cmds, keepText)
+	addOutputs(tasks, cmds, keepText)
 
 	return tasks
 }
@@ -252,4 +252,27 @@ func TestAddOutputs_ATextCutToNothingTakesNoSlot(t *testing.T) {
 	assert.True(t, tasks[0].OutputTruncated)
 	assert.Equal(t, fmt.Sprintf("failure %d\n", maxOutputs), tasks[maxOutputs].Output)
 	assert.False(t, tasks[maxOutputs].OutputTruncated)
+}
+
+func TestAddDiagnosticsAndOutputs_MaskTheKeptTextBeforeTheCut(t *testing.T) {
+	var masked []string
+	mask := func(s string) string {
+		masked = append(masked, s)
+
+		return strings.ReplaceAll(s, "alpha\nbravo", "[M]")
+	}
+	long := strings.Repeat("w ", maxOutputBytes)
+	cmds := []activitylog.Command{
+		{Failed: true, Output: long + "alpha\r\nbravo\r\n", Messages: []activitylog.Message{message(severityError, long+"alpha\rbravo"), message(0, "a note")}},
+		{Output: "succeeded alpha\nbravo\n"},
+	}
+	tasks := []Task{{Failed: true}, {}}
+
+	addDiagnostics(tasks, cmds, mask)
+	addOutputs(tasks, cmds, mask)
+
+	assert.Equal(t, []string{long + "alpha\nbravo", long + "alpha\nbravo\n"}, masked, "newlines normalized, uncut, kept text only")
+	assert.True(t, tasks[0].OutputTruncated)
+	assert.True(t, strings.HasSuffix(tasks[0].Output, " [M]\n"))
+	assert.True(t, strings.HasSuffix(tasks[0].Diagnostics[0].Message, cutMark))
 }

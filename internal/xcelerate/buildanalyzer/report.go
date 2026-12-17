@@ -10,15 +10,15 @@ import (
 )
 
 // ReadReport decompresses a .xcactivitylog and returns a Report with one
-// Task per IDEActivityLogCommandInvocationSection found in the log.
-func ReadReport(path string) (Report, error) {
-	report, _, err := readReport(context.Background(), path)
+// Task per IDEActivityLogCommandInvocationSection found in the log; maskText is RunOptions.MaskText.
+func ReadReport(path string, maskText func(string) string) (Report, error) {
+	report, _, err := readReport(context.Background(), path, maskText)
 
 	return report, err
 }
 
 // readReport also returns why the log was read flat; nil when its section tree decoded.
-func readReport(ctx context.Context, path string) (Report, error, error) {
+func readReport(ctx context.Context, path string, maskText func(string) string) (Report, error, error) {
 	activity, err := activitylog.Read(ctx, path)
 	if err != nil {
 		return Report{}, nil, fmt.Errorf("read report: %w", err)
@@ -39,11 +39,16 @@ func readReport(ctx context.Context, path string) (Report, error, error) {
 		}
 		report.Tasks = append(report.Tasks, task)
 	}
-	addDiagnostics(report.Tasks, activity.Commands)
-	addOutputs(report.Tasks, activity.Commands)
+	if maskText == nil {
+		maskText = keepText
+	}
+	addDiagnostics(report.Tasks, activity.Commands, maskText)
+	addOutputs(report.Tasks, activity.Commands, maskText)
 
 	return report, activity.Fallback, nil
 }
+
+func keepText(s string) string { return s }
 
 // Private — signature grammar
 

@@ -72,7 +72,7 @@ func batchErrorLog(t *testing.T, version int64) string {
 }
 
 func TestReadReport_AFailedBatchCompilesTasks(t *testing.T) {
-	report, err := buildanalyzer.ReadReport(batchErrorLog(t, 13))
+	report, err := buildanalyzer.ReadReport(batchErrorLog(t, 13), nil)
 	require.NoError(t, err)
 
 	assert.True(t, report.Build.TaskStatusKnown)
@@ -108,7 +108,7 @@ func TestReadReport_AFailedBatchCompilesTasks(t *testing.T) {
 
 // An unverified version's diagnostics still flow.
 func TestReadReport_AnUnverifiedVersionsStatusIsUnknown(t *testing.T) {
-	report, err := buildanalyzer.ReadReport(batchErrorLog(t, 11))
+	report, err := buildanalyzer.ReadReport(batchErrorLog(t, 11), nil)
 	require.NoError(t, err)
 
 	assert.False(t, report.Build.TaskStatusKnown)
@@ -133,7 +133,7 @@ func TestReadReport_ALogReadFlatHasNoStatusNorDiagnostics(t *testing.T) {
 	}
 	path := slftest.WriteLog(t, "flat.xcactivitylog", slftest.BuildLog(t, "Build BatchLib", diagBase, diagBase+10, []slftest.Section{section}))
 
-	report, err := buildanalyzer.ReadReport(path)
+	report, err := buildanalyzer.ReadReport(path, nil)
 	require.NoError(t, err)
 
 	assert.False(t, report.Build.TaskStatusKnown)
