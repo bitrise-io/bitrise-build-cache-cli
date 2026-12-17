@@ -418,7 +418,8 @@ func piecesOf(secret string) []string {
 func TestRedactor_NoPieceOfAMultiWordSecretACutRunsThroughSurvives(t *testing.T) {
 	const (
 		passphrase = "vault-alpha-0001 vault-bravo-0002 vault-charlie-0003 vault-delta-0004"
-		account    = "{\n  \"private_key_id\": \"0123456789abcdef0123\",\n  \"client_email\": \"ci@proj.iam.gserviceaccount.com\"\n}"
+		account    = "{\n  \"type\": \"service_account_0123\",\n  \"private_key_id\": \"0123456789abcdef0123\",\n" +
+			"  \"client_email\": \"ci@proj.iam.gserviceaccount.com\",\n  \"token_uri\": \"https://oauth2.googleapis.com/token\"\n}"
 		base       = 812533954.0
 		outputCap  = 4096
 		messageCap = 1024
