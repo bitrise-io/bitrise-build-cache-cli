@@ -25,9 +25,6 @@ const userinfoMark = "\x01"
 // minSecretValueLen keeps a short secret value like "1" from masking every occurrence of it.
 const minSecretValueLen = 4
 
-// minSecretPieceLen keeps a multi-word secret's short words, like PEM armour's PRIVATE and KEY, from masking every occurrence.
-const minSecretPieceLen = 8
-
 var sensitiveKeySubstrings = []string{ //nolint:gochecknoglobals
 	"TOKEN",
 	"SECRET",
@@ -60,12 +57,10 @@ var _ redactor = Redactor{}
 
 // Redactor masks secrets in, and scrubs the home dir from, a Report's argv and free-text fields.
 type Redactor struct {
-	values, pieces []string
-	secretValues   [][]byte
-	// cutSecretValues adds multi-word values' pieces, for the only fields a cut runs through.
-	cutSecretValues [][]byte
-	declared        int
-	home            string
+	values       []string
+	secretValues [][]byte
+	declared     int
+	home         string
 }
 
 // NewRedactor also masks the values of the envs EnvSecretKeyList names, and scrubs home unless it is empty, relative or /.
@@ -80,34 +75,23 @@ func NewRedactor(envs map[string]string, home string) Redactor {
 	declared = slices.Compact(declared)
 
 	values := slices.Clone(declared)
-	var pieces []string
 	for _, v := range declared {
 		values = append(values, buildanalyzer.NormalizeNewlines(v))
-		// A cut at a whitespace keeps a multi-word secret's pieces whole, so each of 8+ bytes, less PEM armour's dashes, is masked on its own.
-		if fields := strings.Fields(v); len(fields) > 1 {
-			for _, piece := range fields {
-				if piece = strings.Trim(piece, "-"); len(piece) >= minSecretPieceLen {
-					pieces = append(pieces, piece)
-				}
-			}
-		}
 	}
 
 	return Redactor{
-		values:          values,
-		pieces:          pieces,
-		secretValues:    needles(values),
-		cutSecretValues: needles(append(values, pieces...)),
-		declared:        len(declared),
-		home:            prefixmap.CleanRoot(home),
+		values:       values,
+		secretValues: needles(values),
+		declared:     len(declared),
+		home:         prefixmap.CleanRoot(home),
 	}
 }
 
 // Redact returns a redacted copy of rep, leaving rep intact; the copy shares unredacted slices with rep, so treat it as read-only.
 func (r Redactor) Redact(rep buildanalyzer.Report) buildanalyzer.Report {
-	secrets, cut := r.secretValues, r.cutSecretValues
+	secrets := r.secretValues
 	if roots := rep.PathRoots(); roots != (prefixmap.Roots{}) && len(r.values) > 0 {
-		secrets, cut = r.needlesUnder(roots.Mapper())
+		secrets = r.needlesUnder(roots.Mapper())
 	}
 
 	rep.Build.Title = r.redact(rep.Build.Title, secrets, maskPairsInText)
@@ -116,14 +100,14 @@ func (r Redactor) Redact(rep buildanalyzer.Report) buildanalyzer.Report {
 
 	rep.Tasks = slices.Clone(rep.Tasks)
 	for i := range rep.Tasks {
-		r.redactTask(&rep.Tasks[i], secrets, cut)
+		r.redactTask(&rep.Tasks[i], secrets)
 	}
 
 	return rep
 }
 
 // redactTask replaces, never edits, the slices task shares with the caller's Report.
-func (r Redactor) redactTask(task *buildanalyzer.Task, secrets, cut [][]byte) {
+func (r Redactor) redactTask(task *buildanalyzer.Task, secrets [][]byte) {
 	if task.Args != nil {
 		args := make([]string, len(task.Args))
 		for j, arg := range task.Args {
@@ -135,12 +119,12 @@ func (r Redactor) redactTask(task *buildanalyzer.Task, secrets, cut [][]byte) {
 	if task.Diagnostics != nil {
 		diagnostics := slices.Clone(task.Diagnostics)
 		for j := range diagnostics {
-			diagnostics[j].Message = r.redact(diagnostics[j].Message, cut, maskPairsInText)
+			diagnostics[j].Message = r.redact(diagnostics[j].Message, secrets, maskPairsInText)
 		}
 		task.Diagnostics = diagnostics
 	}
 
-	task.Output = r.redact(task.Output, cut, maskPairsInText)
+	task.Output = r.redact(task.Output, secrets, maskPairsInText)
 }
 
 // MaskDeclared masks each declared value in s as the build wrote it, before any cut or path rewrite.
@@ -280,24 +264,17 @@ func declaredSpans(s string, secrets [][]byte, mark string) ([]span, []byte) {
 	return spans, blanked
 }
 
-// needlesUnder adds each value and piece as mapper writes it in text, so one NormalizePaths rewrote is still found.
-func (r Redactor) needlesUnder(mapper prefixmap.Mapper) ([][]byte, [][]byte) {
-	values := append(slices.Clone(r.values), normalizedSecrets(r.values, mapper, minSecretValueLen)...)
-	pieces := append(slices.Clone(r.pieces), normalizedSecrets(r.pieces, mapper, minSecretPieceLen)...)
-
-	return needles(values), needles(append(values, pieces...))
-}
-
-func normalizedSecrets(secrets []string, mapper prefixmap.Mapper, minLen int) []string {
-	var out []string
-	for _, s := range secrets {
-		// A secret that is a root alone becomes the root's bare name, which every path under it starts with.
-		if n := mapper.NormalizeText(s); n != s && n != mapper.Root(s) && len(n) >= minLen {
-			out = append(out, n)
+// needlesUnder adds each value as mapper writes it in text, so one NormalizePaths rewrote in an uncut field is still found.
+func (r Redactor) needlesUnder(mapper prefixmap.Mapper) [][]byte {
+	values := slices.Clone(r.values)
+	for _, v := range r.values {
+		// A value that is a root alone becomes the root's bare name, which every path under it starts with.
+		if n := mapper.NormalizeText(v); n != v && n != mapper.Root(v) && len(n) >= minSecretValueLen {
+			values = append(values, n)
 		}
 	}
 
-	return out
+	return needles(values)
 }
 
 // needles sorts values longest first, so a secret containing another is masked whole, and converts them once.

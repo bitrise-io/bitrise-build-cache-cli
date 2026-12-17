@@ -151,58 +151,29 @@ func TestRedactor_MasksDeclaredSecretValues(t *testing.T) {
 	}, got.Tasks[0].Args)
 }
 
-// want is what the cut fields search for; args, what every other field does, when it differs.
 func TestNewRedactor_ParsesTheDeclaredList(t *testing.T) {
 	for name, tc := range map[string]struct {
-		envs       map[string]string
-		want, args []string
+		envs map[string]string
+		want []string
 	}{
-		"no list":                 {envs: map[string]string{"A": "aaaa"}},
-		"empty list":              {envs: map[string]string{EnvSecretKeyList: "", "A": "aaaa"}},
-		"spaces around names":     {envs: map[string]string{EnvSecretKeyList: " A , B ", "A": "aaaa", "B": "bbbbb"}, want: []string{"bbbbb", "aaaa"}},
-		"missing and empty envs":  {envs: map[string]string{EnvSecretKeyList: "A,MISSING,EMPTY", "A": "aaaa", "EMPTY": ""}, want: []string{"aaaa"}},
-		"too short":               {envs: map[string]string{EnvSecretKeyList: "A,B", "A": "abc", "B": "abcd"}, want: []string{"abcd"}},
-		"trailing newline":        {envs: map[string]string{EnvSecretKeyList: "A", "A": "abcd\n"}, want: []string{"abcd"}},
-		"duplicate values":        {envs: map[string]string{EnvSecretKeyList: "A,B,A", "A": "same", "B": "same"}, want: []string{"same"}},
-		"longest first":           {envs: map[string]string{EnvSecretKeyList: "A,B,C", "A": "s3cr3t", "B": "s3cr3t-suffix", "C": "zzzzzz"}, want: []string{"s3cr3t-suffix", "s3cr3t", "zzzzzz"}},
-		"pieces of 8+ characters": {envs: map[string]string{EnvSecretKeyList: "A", "A": "open sesame12 sesame1 now"}, want: []string{"open sesame12 sesame1 now", "sesame12"}, args: []string{"open sesame12 sesame1 now"}},
-		"short words only":        {envs: map[string]string{EnvSecretKeyList: "A", "A": "correct horse battery staple"}, want: []string{"correct horse battery staple"}},
-		"CRLF and PEM armour": {
+		"no list":                {envs: map[string]string{"A": "aaaa"}},
+		"empty list":             {envs: map[string]string{EnvSecretKeyList: "", "A": "aaaa"}},
+		"spaces around names":    {envs: map[string]string{EnvSecretKeyList: " A , B ", "A": "aaaa", "B": "bbbbb"}, want: []string{"bbbbb", "aaaa"}},
+		"missing and empty envs": {envs: map[string]string{EnvSecretKeyList: "A,MISSING,EMPTY", "A": "aaaa", "EMPTY": ""}, want: []string{"aaaa"}},
+		"too short":              {envs: map[string]string{EnvSecretKeyList: "A,B", "A": "abc", "B": "abcd"}, want: []string{"abcd"}},
+		"trailing newline":       {envs: map[string]string{EnvSecretKeyList: "A", "A": "abcd\n"}, want: []string{"abcd"}},
+		"duplicate values":       {envs: map[string]string{EnvSecretKeyList: "A,B,A", "A": "same", "B": "same"}, want: []string{"same"}},
+		"longest first":          {envs: map[string]string{EnvSecretKeyList: "A,B,C", "A": "s3cr3t", "B": "s3cr3t-suffix", "C": "zzzzzz"}, want: []string{"s3cr3t-suffix", "s3cr3t", "zzzzzz"}},
+		"multi-word, only whole": {envs: map[string]string{EnvSecretKeyList: "A", "A": "open sesame12 sesame1 now"}, want: []string{"open sesame12 sesame1 now"}},
+		"CRLF": {
 			envs: map[string]string{EnvSecretKeyList: "A", "A": "-----BEGIN PRIVATE KEY-----\r\nMIIEvQIBADANBgkq\r\n-----END PRIVATE KEY-----"},
-			want: []string{"-----BEGIN PRIVATE KEY-----\r\nMIIEvQIBADANBgkq\r\n-----END PRIVATE KEY-----", "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkq\n-----END PRIVATE KEY-----", "MIIEvQIBADANBgkq"},
-			args: []string{"-----BEGIN PRIVATE KEY-----\r\nMIIEvQIBADANBgkq\r\n-----END PRIVATE KEY-----", "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkq\n-----END PRIVATE KEY-----"},
+			want: []string{"-----BEGIN PRIVATE KEY-----\r\nMIIEvQIBADANBgkq\r\n-----END PRIVATE KEY-----", "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkq\n-----END PRIVATE KEY-----"},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			r := NewRedactor(tc.envs, "")
-			assert.Equal(t, tc.want, strs(r.cutSecretValues))
-			if tc.args == nil {
-				tc.args = tc.want
-			}
-			assert.Equal(t, tc.args, strs(r.secretValues))
+			assert.Equal(t, tc.want, strs(NewRedactor(tc.envs, "").secretValues))
 		})
 	}
-}
-
-// A piece of a multi-word secret is masked only where a cut can leave it on its own.
-func TestRedactor_MasksAMultiWordSecretsPiecesOnlyInTheCutFields(t *testing.T) {
-	const passphrase = "open sesame-2024 now"
-	r := NewRedactor(map[string]string{EnvSecretKeyList: "P", "P": passphrase}, "")
-	rep := buildanalyzer.Report{
-		Build: buildanalyzer.BuildMeta{Command: "build sesame-2024"},
-		Tasks: []buildanalyzer.Task{{
-			Args:        []string{"-Dbranch=sesame-2024", passphrase},
-			Diagnostics: []buildanalyzer.Diagnostic{{Message: "sesame-2024 now …"}},
-			Output:      "… sesame-2024 now\n",
-		}},
-	}
-
-	got := r.Redact(rep)
-
-	assert.Equal(t, "build sesame-2024", got.Build.Command)
-	assert.Equal(t, []string{"-Dbranch=sesame-2024", redactedValue}, got.Tasks[0].Args)
-	assert.Equal(t, "[REDACTED] now …", got.Tasks[0].Diagnostics[0].Message)
-	assert.Equal(t, "… [REDACTED] now\n", got.Tasks[0].Output)
 }
 
 func strs(needles [][]byte) []string {
@@ -698,7 +669,7 @@ func TestRedactor_MasksADeclaredValueAsNormalizePathsRewroteIt(t *testing.T) {
 		Tasks: []buildanalyzer.Task{{
 			Args:        []string{"-key", inProject},
 			Diagnostics: []buildanalyzer.Diagnostic{{Message: "restore failed: " + backup}, {Message: "missing " + inProject}},
-			Output:      "+ " + backup + "\nls " + home + "/vault-password-0123456789\n",
+			Output:      "+ " + backup + "\n",
 		}},
 	}
 	rep.NormalizePaths(prefixmap.Roots{Home: home, ProjectDir: home + "/src/app"})
@@ -712,7 +683,7 @@ func TestRedactor_MasksADeclaredValueAsNormalizePathsRewroteIt(t *testing.T) {
 	assert.Equal(t, []string{"-key", "[REDACTED]"}, task.Args)
 	assert.Equal(t, "restore failed: [REDACTED]", task.Diagnostics[0].Message)
 	assert.Equal(t, "missing [REDACTED]", task.Diagnostics[1].Message)
-	assert.Equal(t, "+ [REDACTED]\nls [REDACTED]\n", task.Output, "the value, then its piece")
+	assert.Equal(t, "+ [REDACTED]\n", task.Output)
 }
 
 func TestRedactor_KeepsTheRootADeclaredValueIsAlone(t *testing.T) {
@@ -723,13 +694,6 @@ func TestRedactor_KeepsTheRootADeclaredValueIsAlone(t *testing.T) {
 	got := NewRedactor(map[string]string{EnvSecretKeyList: "DIR", "DIR": project}, "").Redact(rep)
 
 	assert.Equal(t, "/^src/App.swift:1: error", got.Tasks[0].Output)
-}
-
-func TestRedactor_KeepsPEMArmourWordsOutsideTheSecret(t *testing.T) {
-	r := NewRedactor(map[string]string{EnvSecretKeyList: "KEY", "KEY": pemKey("\n")}, "")
-	const text = "PRIVATE KEY BEGIN END\n-----BEGIN CERTIFICATE-----\nMIIBpublic\n-----END CERTIFICATE-----\n"
-
-	assert.Equal(t, text, r.Redact(buildanalyzer.Report{Tasks: []buildanalyzer.Task{{Output: text}}}).Tasks[0].Output)
 }
 
 func TestRedactor_ScrubsTheHomeDir(t *testing.T) {
@@ -793,5 +757,4 @@ func TestRedactor_SecretValueCount(t *testing.T) {
 		"D":              "abc",
 		"E":              "secret-one",
 	}, "").SecretValueCount(), "distinct values of 4+ characters")
-	assert.Equal(t, 1, NewRedactor(map[string]string{EnvSecretKeyList: "A", "A": "several long-words in-one value"}, "").SecretValueCount(), "a value's pieces are not counted")
 }
