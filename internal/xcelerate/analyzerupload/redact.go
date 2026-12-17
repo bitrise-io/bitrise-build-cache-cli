@@ -75,20 +75,20 @@ func NewRedactor(envs map[string]string, home string) Redactor {
 	slices.Sort(declared)
 	declared = slices.Compact(declared)
 
-	values := slices.Clone(declared)
-	var spaced []string
+	var forms []string
 	for _, v := range declared {
-		forms := newlineForms(v)
-		values = append(values, forms...)
-		if buildanalyzer.CutCanSplit(v) {
-			spaced = append(spaced, forms...)
-		}
+		forms = append(forms, newlineForms(v)...)
+	}
+	values := append(slices.Clone(declared), forms...)
+	var maskValues []string
+	if slices.ContainsFunc(declared, buildanalyzer.CutCanSplit) {
+		maskValues = needles(forms)
 	}
 
 	return Redactor{
 		values:       values,
 		secretValues: needles(values),
-		maskValues:   needles(spaced),
+		maskValues:   maskValues,
 		declared:     len(declared),
 		home:         prefixmap.CleanRoot(home),
 	}
@@ -140,7 +140,9 @@ func (r Redactor) MaskDeclared(s string) string {
 		return s
 	}
 
+	// A longer whitespace-free value still blocks a shorter overlapping one, but is left whole for Redact.
 	spans, _ := declaredSpans(s, r.maskValues, redactedValue)
+	spans = slices.DeleteFunc(spans, func(sp span) bool { return !buildanalyzer.CutCanSplit(s[sp.start:sp.end]) })
 	slices.SortFunc(spans, func(a, b span) int { return cmp.Compare(a.start, b.start) })
 
 	return replaceSpans(s, spans)
