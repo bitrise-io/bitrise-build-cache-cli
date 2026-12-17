@@ -96,7 +96,7 @@ func NewRedactor(envs map[string]string, home string) Redactor {
 	}
 }
 
-// Redact returns a redacted copy of rep, leaving rep intact; the copy shares unredacted slices with rep, so treat it as read-only.
+// Redact returns a redacted, read-only copy of rep sharing its unredacted slices; a cut can split a value holding whitespace, so message and output need MaskDeclared as RunOptions.MaskText first.
 func (r Redactor) Redact(rep buildanalyzer.Report) buildanalyzer.Report {
 	secrets := r.secretValues
 	if roots := rep.PathRoots(); roots != (prefixmap.Roots{}) && len(r.values) > 0 {

@@ -523,8 +523,8 @@ value, so those are masked with the rest.
 Each becomes `[REDACTED]`. The home dir left in
 them, raw or percent-encoded, as inside a `file://` URL, becomes `/^home`.
 Keys and paths are normalized, never masked, as other fields reference them
-byte for byte. Redaction works on a copy; the analysis's own report is
-unchanged.
+byte for byte. Upload redacts a copy of the analysis's report, which
+already has the values holding whitespace masked in `message` and `output`.
 
 **Switch.** Off by default. `activate xcode --details-upload` turns it on
 in the xcelerate config; `BITRISE_BUILD_CACHE_XCODE_DETAILS_UPLOAD`
