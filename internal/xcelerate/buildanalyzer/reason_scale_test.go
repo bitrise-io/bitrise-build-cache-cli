@@ -17,17 +17,36 @@ import (
 func ranBuild(n int) (Report, builddb.Snapshot) {
 	const iteration = 2
 
-	// A full 8-byte signature, so each task pays the hex encoding a real row does.
+	// A full 8-byte signature and a two-output command's 165-byte value: each task pays what a real row does.
 	signature := []byte{0x9f, 0xc2, 0xe7, 0x15, 0x83, 0xcb, 0xe7, 0xbe}
+	value := make([]byte, 165)
 	snap := builddb.Snapshot{Iteration: iteration, Rules: make(map[string]builddb.RuleResult, n)}
 	report := Report{Tasks: make([]Task, 0, n), taskKeys: make(map[string]string, n)}
 
 	for i := range n {
 		manifestKey := fmt.Sprintf("P0:target-T%d:Compile %d", i/100, i)
 		key := builddb.CommandKey(manifestKey)
-		snap.Rules[key] = builddb.RuleResult{Key: key, Iteration: iteration, Signature: signature}
+		snap.Rules[key] = builddb.RuleResult{Key: key, Iteration: iteration, Signature: signature, Value: value}
 		report.Tasks = append(report.Tasks, Task{Key: manifestKey, ManifestKey: manifestKey, Ran: true})
 		report.taskKeys[manifestKey] = manifestKey
+	}
+
+	return report, snap
+}
+
+// driverBuild is one swift driver's n sub-events, all backed by its rule; on Nuke 81 sub-events share a 10,805-byte value.
+func driverBuild(n int) (Report, builddb.Snapshot) {
+	const iteration = 2
+
+	manifestKey := "P0:target-T0:SwiftDriver Compilation"
+	key := builddb.CommandKey(manifestKey)
+	snap := builddb.Snapshot{Iteration: iteration, Rules: map[string]builddb.RuleResult{
+		key: {Key: key, Iteration: iteration, Value: make([]byte, 133*n)},
+	}}
+	report := Report{Tasks: make([]Task, 0, n)}
+
+	for i := range n {
+		report.Tasks = append(report.Tasks, Task{Key: fmt.Sprintf("SwiftCompile %d.swift", i), ManifestKey: manifestKey, Ran: true})
 	}
 
 	return report, snap
@@ -201,6 +220,19 @@ func BenchmarkClassify_CleanBuild(b *testing.B) {
 			for b.Loop() {
 				report := base
 				report.Tasks = append([]Task(nil), base.Tasks...)
+				require.NoError(b, Classify(b.Context(), &report, snap))
+			}
+		})
+	}
+}
+
+func BenchmarkClassify_OneDriversSubEvents(b *testing.B) {
+	for _, n := range []int{100, 2000} {
+		b.Run(fmt.Sprintf("tasks=%d", n), func(b *testing.B) {
+			base, snap := driverBuild(n)
+
+			for b.Loop() {
+				report := base
 				require.NoError(b, Classify(b.Context(), &report, snap))
 			}
 		})

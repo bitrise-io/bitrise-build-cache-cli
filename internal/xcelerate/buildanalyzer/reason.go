@@ -2,6 +2,7 @@ package buildanalyzer
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
 	"slices"
@@ -28,16 +29,23 @@ const (
 	// is zero (a NULL `built_at` reads as 0), the row's is newer than the snapshot's, or older although the log shows
 	// the task ran.
 	ReasonUnclassified ExecutionReason = "unclassified"
+	// ReasonSkippedFailedInput — llbuild did not run the task this build because an input failed or is
+	// missing: it wrote the rule's row anyway, its value a PropagatedFailureCommand.
+	ReasonSkippedFailedInput ExecutionReason = "skipped-failed-input"
+	// ReasonSkippedNotStarted — swift-build declined to start the task this build (shouldCommandStart), as
+	// it does an asset catalog's unthinned variant outside previews: llbuild wrote the rule's row anyway,
+	// its value a SkippedCommand.
+	ReasonSkippedNotStarted ExecutionReason = "skipped-not-started"
 )
 
-// Classify sets ExecutionReason, Iteration and Signature on every Task with a ManifestKey, from its
-// Command rule; tasks without one (compilation-cache queries, build-service setup, …) keep an empty
-// ExecutionReason. Except on a build.db's first build, a task whose rule ran this build is
-// attributed to the changed Commands upstream of it, each named by its Task.Key or, with no task,
-// its manifest key; a report JoinManifest did not fill in this process, such as one decoded from
-// JSON, gets UpstreamChangedCount and RootCause but empty key lists. snap must be read from the
-// build.db the report's own build left, before any later build. A ctx error leaves report
-// untouched.
+// Classify sets ExecutionReason, Iteration, Signature, ValueHash and ValueChanged on every Task with
+// a ManifestKey, from its Command rule; tasks without one (compilation-cache queries, build-service
+// setup, …) keep an empty ExecutionReason. Except on a build.db's first build, a task whose rule
+// ran this build is attributed to the changed Commands upstream of it, each named by its Task.Key
+// or, with no task, its manifest key; a report JoinManifest did not fill in this process, such as
+// one decoded from JSON, gets UpstreamChangedCount and RootCause but empty key lists. snap must be
+// read from the build.db the report's own build left, before any later build. A ctx error leaves
+// report untouched.
 func Classify(ctx context.Context, report *Report, snap builddb.Snapshot) error {
 	if report == nil {
 		return nil
@@ -50,6 +58,7 @@ func Classify(ctx context.Context, report *Report, snap builddb.Snapshot) error 
 	}
 
 	tasks := slices.Clone(report.Tasks)
+	hashes := valueHashes{}
 
 	for i := range tasks {
 		if err := ctx.Err(); err != nil {
@@ -57,8 +66,8 @@ func Classify(ctx context.Context, report *Report, snap builddb.Snapshot) error 
 		}
 
 		task := &tasks[i]
-		task.ExecutionReason, task.Iteration, task.Signature = "", 0, ""
-		task.UpstreamChangedCount, task.RootCause = 0, false
+		task.ExecutionReason, task.Iteration, task.Signature, task.ValueHash = "", 0, "", ""
+		task.UpstreamChangedCount, task.RootCause, task.ValueChanged = 0, false, false
 		task.ChangeCauseKeys, task.ChangeCauseKeysTruncated = nil, false
 
 		if task.ManifestKey == "" {
@@ -77,8 +86,22 @@ func Classify(ctx context.Context, report *Report, snap builddb.Snapshot) error 
 			task.Signature = hex.EncodeToString(rule.Signature)
 		}
 
+		if len(rule.Value) > 0 {
+			task.ValueHash = hashes.of(task.ManifestKey, rule.Value)
+		}
+
 		task.ExecutionReason = reasonForRule(rule, snap.Iteration, task.Ran)
-		if causes != nil && (task.ExecutionReason == ReasonRanThisBuild || task.ExecutionReason == ReasonRanUnlogged) {
+		skipped := task.ExecutionReason == ReasonSkippedFailedInput || task.ExecutionReason == ReasonSkippedNotStarted
+		// A first build gives every rule its first value, and a skipped command's only records the skip.
+		task.ValueChanged = snap.Iteration > 1 && !skipped && rule.Iteration == snap.Iteration && rule.ComputedAt == snap.Iteration
+		if causes == nil {
+			continue
+		}
+
+		switch {
+		case skipped:
+			// Not run, so no rerun to explain.
+		case task.ExecutionReason == ReasonRanThisBuild || task.ExecutionReason == ReasonRanUnlogged:
 			a := causes.attribute(builddb.CommandKey(task.ManifestKey))
 			task.UpstreamChangedCount, task.RootCause = a.upstream, a.upstream == 0
 			task.ChangeCauseKeys, task.ChangeCauseKeysTruncated = a.causes, a.truncated
@@ -95,6 +118,25 @@ func Classify(ctx context.Context, report *Report, snap builddb.Snapshot) error 
 	return nil
 }
 
+// valueHashes hashes each rule's value once: a swift driver's large value backs every one of its sub-events.
+type valueHashes map[string]string
+
+func (h valueHashes) of(manifestKey string, value []byte) string {
+	hash, ok := h[manifestKey]
+	if !ok {
+		hash = valueHash(value)
+		h[manifestKey] = hash
+	}
+
+	return hash
+}
+
+func valueHash(value []byte) string {
+	sum := sha256.Sum256(value)
+
+	return hex.EncodeToString(sum[:8])
+}
+
 // lookupRule finds the task's Command rule.
 func lookupRule(rules map[string]builddb.RuleResult, task *Task) (builddb.RuleResult, bool) {
 	rule, ok := rules[builddb.CommandKey(task.ManifestKey)]
@@ -107,6 +149,12 @@ func reasonForRule(rule builddb.RuleResult, iteration int64, ran bool) Execution
 	case iteration == 0:
 		// llbuild commits a build's rows with its iteration, which starts at 1.
 		return ReasonUnclassified
+	case rule.Iteration == iteration && builddb.IsPropagatedFailure(rule.Value):
+		// A joined log section is its missing input's error, or another task's: llbuild never started it.
+		return ReasonSkippedFailedInput
+	case rule.Iteration == iteration && builddb.IsSkippedCommand(rule.Value):
+		// swift-build logs no section for it, so one that joined is another task's.
+		return ReasonSkippedNotStarted
 	case rule.Iteration == iteration && ran:
 		return ReasonRanThisBuild
 	case rule.Iteration == iteration:

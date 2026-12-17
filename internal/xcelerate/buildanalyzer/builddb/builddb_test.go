@@ -241,6 +241,17 @@ func TestCommandKey_RoundTripsAManifestKey(t *testing.T) {
 	}
 }
 
+func TestValueKinds_ReadTheFirstByte(t *testing.T) {
+	assert.True(t, IsPropagatedFailure([]byte{12}))
+	assert.True(t, IsSkippedCommand([]byte{14, 0}))
+	for _, value := range [][]byte{nil, {}, {10, 12, 14}, {13}} {
+		assert.False(t, IsPropagatedFailure(value), "%x", value)
+		assert.False(t, IsSkippedCommand(value), "%x", value)
+	}
+	assert.False(t, IsPropagatedFailure([]byte{14}))
+	assert.False(t, IsSkippedCommand([]byte{12}))
+}
+
 func TestLocate_PresentAndAbsent(t *testing.T) {
 	dir := t.TempDir()
 	path, err := Locate(dir)

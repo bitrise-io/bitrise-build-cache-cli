@@ -75,6 +75,22 @@ func ManifestKey(ruleKey string) string {
 	return strings.TrimPrefix(ruleKey, commandKind)
 }
 
+// llbuild's BuildValue kinds, a value's first byte, of a command it did not run.
+const (
+	valueKindPropagatedFailure = 12
+	valueKindSkippedCommand    = 14
+)
+
+// IsPropagatedFailure reports whether value is a PropagatedFailureCommand: llbuild skipped the command for a failed or missing input.
+func IsPropagatedFailure(value []byte) bool {
+	return len(value) > 0 && value[0] == valueKindPropagatedFailure
+}
+
+// IsSkippedCommand reports whether value is a SkippedCommand: swift-build declined to start the command.
+func IsSkippedCommand(value []byte) bool {
+	return len(value) > 0 && value[0] == valueKindSkippedCommand
+}
+
 // Locate returns `<derivedData>/Build/Intermediates.noindex/XCBuildData/build.db`:
 // Xcode 26 keeps one DB there for every `.xcbuilddata` sibling; "" when there is none.
 func Locate(derivedData string) (string, error) {
