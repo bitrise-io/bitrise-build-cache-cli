@@ -514,9 +514,11 @@ every value (4+ characters) of the env vars `BITRISE_SECRET_ENV_KEY_LIST`
 names, as declared, with its line endings as `\n` and with its paths'
 roots by the virtual names `NormalizePaths` gave them, unless that leaves
 only a virtual name. `message` and `output`, the only fields cut, lose
-the declared values first, as the build wrote them (line endings as
-`\n`), before their cut and `NormalizePaths`, so no cut can split one
-(`RunOptions.MaskText`, the Redactor's `MaskDeclared`).
+each declared value holding whitespace first, line endings as `\n`,
+before their cut and `NormalizePaths`, so no cut can split one
+(`RunOptions.MaskText`, the Redactor's `MaskDeclared`); such a value is
+masked there even when it is a root. A cut never splits a whitespace-free
+value, so those are masked with the rest.
 Each becomes `[REDACTED]`. The home dir left in
 them, raw or percent-encoded, as inside a `file://` URL, becomes `/^home`.
 Keys and paths are normalized, never masked, as other fields reference them
@@ -621,7 +623,7 @@ the joined plan's `build` fields.
 | `cancelled` | log read (S10b) | True when Xcode stopped the task before it finished: on a stopped build, and also on the in-flight tasks and a failed batch's other files when another task failed. Only with `build.taskStatusKnown`. |
 | `diagnostics` | log read (S10b) | The errors, then the warnings, the task's own section wrote, each in log order, as `Diagnostic`s; notes and sub-messages left out. At most 20 a task and 1,000 a report, every task's errors in log order before any warning. Absent when there are none or the log was read flat. |
 | `diagnosticsTruncated` | log read (S10b) | True when a cap left one of the task's errors or warnings out, all of them included. |
-| `output` | log read (S10b) | A failed task's own text, `\r\n` and `\r` as `\n`, declared values masked; past 4 KiB, first without a trailing `Failed frontend command:` line and the one line after it (a failed Swift compile's frontend command), then its last 4,096 bytes from the first line start in them (else past the first whitespace, else none of them). Only the first 100 failed tasks with text left after the cut, in log order, carry it; one cut to nothing carries only `outputTruncated`. |
+| `output` | log read (S10b) | A failed task's own text, `\r\n` and `\r` as `\n`, declared values holding whitespace masked; past 4 KiB, first without a trailing `Failed frontend command:` line and the one line after it (a failed Swift compile's frontend command), then its last 4,096 bytes from the first line start in them (else past the first whitespace, else none of them). Only the first 100 failed tasks with text left after the cut, in log order, carry it; one cut to nothing carries only `outputTruncated`. |
 | `outputTruncated` | log read (S10b) | True when `output` was cut, or left out past the 100th failed task. |
 | `diagnostics`, `output` | NormalizePaths (S10b) | A diagnostic's `file` by `Normalize`; its `message`, and `output`, by `NormalizeText`. |
 
@@ -630,12 +632,12 @@ the joined plan's `build` fields.
 | Field | Meaning |
 |---|---|
 | `severity` | `error` or `warning` (Xcode's 2 and 1). |
-| `message` | Its title, `\r` as `\n`, declared values masked; past 1 KiB cut back to its last whitespace within 1,024 bytes (else to nothing) and ended with a space and `…` (only `…` when nothing is kept), so a path ending at the cut still normalizes and scrubs. Redacted as free text. |
+| `message` | Its title, `\r` as `\n`, declared values holding whitespace masked; past 1 KiB cut back to its last whitespace within 1,024 bytes (else to nothing) and ended with a space and `…` (only `…` when nothing is kept), so a path ending at the cut still normalizes and scrubs. Redacted as free text. |
 | `file` | The path its location's `file://` URL names, percent-decoded, normalized; absent without a location or for another scheme. |
 | `line`, `column` | 1-based; absent without a text position. |
 
-The cuts happen after declared values are masked and before the rest of
-redaction, never inside a token: a text with no line start or whitespace
+The cuts happen after declared values holding whitespace are masked and
+before the rest of redaction, never inside a token: a text with no line start or whitespace
 in its window keeps none of it, so an undeclared whitespace-free secret
 a cut runs through is left out whole rather than leaving a fragment the
 redactor would not recognize.
@@ -1808,8 +1810,8 @@ key names one task.
   out, and a message, output, task or report past its cap is cut
   (`diagnosticsTruncated`, `outputTruncated`).
 - **Diagnostics and output are free text (S10b).** They are redacted like
-  `build.command`, with the same heuristic, declared values masked before
-  their cut; output is sent only for failed tasks.
+  `build.command`, with the same heuristic, declared values holding
+  whitespace masked before their cut; output is sent only for failed tasks.
 - **Redaction is heuristic (S9).** An undeclared secret is masked only as
   a secret-keyed `KEY=VALUE` or a URL's userinfo; any other form, such as a
   flag and its value as two args, an `Authorization:` header or a quoted

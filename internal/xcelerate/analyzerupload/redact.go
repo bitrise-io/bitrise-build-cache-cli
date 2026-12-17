@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/buildanalyzer"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/prefixmap"
@@ -59,6 +60,7 @@ var _ redactor = Redactor{}
 type Redactor struct {
 	values       []string
 	secretValues [][]byte
+	maskValues   [][]byte
 	declared     int
 	home         string
 }
@@ -75,13 +77,19 @@ func NewRedactor(envs map[string]string, home string) Redactor {
 	declared = slices.Compact(declared)
 
 	values := slices.Clone(declared)
+	var spaced []string
 	for _, v := range declared {
 		values = append(values, buildanalyzer.NormalizeNewlines(v))
+		// A cut never splits a whitespace-free value, so only one holding whitespace needs masking before it.
+		if strings.ContainsFunc(v, unicode.IsSpace) {
+			spaced = append(spaced, buildanalyzer.NormalizeNewlines(v))
+		}
 	}
 
 	return Redactor{
 		values:       values,
 		secretValues: needles(values),
+		maskValues:   needles(spaced),
 		declared:     len(declared),
 		home:         prefixmap.CleanRoot(home),
 	}
@@ -127,13 +135,13 @@ func (r Redactor) redactTask(task *buildanalyzer.Task, secrets [][]byte) {
 	task.Output = r.redact(task.Output, secrets, maskPairsInText)
 }
 
-// MaskDeclared masks each declared value in s as the build wrote it, before any cut or path rewrite.
+// MaskDeclared masks each declared value holding whitespace in newline-normalized s, before any cut or path rewrite.
 func (r Redactor) MaskDeclared(s string) string {
-	if len(r.secretValues) == 0 {
+	if len(r.maskValues) == 0 {
 		return s
 	}
 
-	spans, _ := declaredSpans(s, r.secretValues, redactedValue)
+	spans, _ := declaredSpans(s, r.maskValues, redactedValue)
 	slices.SortFunc(spans, func(a, b span) int { return cmp.Compare(a.start, b.start) })
 
 	return replaceSpans(s, spans)

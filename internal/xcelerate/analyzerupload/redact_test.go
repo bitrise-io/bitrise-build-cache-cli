@@ -5,6 +5,7 @@ package analyzerupload
 import (
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -554,16 +555,23 @@ func TestRedactor_NoPieceOfADeclaredValueACutThroughASpacedRootLeavesSurvives(t 
 }
 
 func TestRedactor_MaskDeclaredMasksOnlyTheDeclaredValues(t *testing.T) {
-	r := NewRedactor(map[string]string{EnvSecretKeyList: "KEY,PART,WHOLE", "KEY": pemKey("\r\n"), "PART": "s3cr3t", "WHOLE": "s3cr3t-suffix"}, "/Users/u")
-	const rest = " /Users/u/x API_TOKEN=abc https://u:p@h/x"
+	r := NewRedactor(map[string]string{
+		EnvSecretKeyList: "KEY,PART,WHOLE,TOKEN",
+		"KEY":            pemKey("\r\n"),
+		"PART":           "open sesame",
+		"WHOLE":          "open sesame now",
+		"TOKEN":          "s3cr3t-suffix",
+	}, "/Users/u")
+	const rest = " s3cr3t-suffix /Users/u/x API_TOKEN=abc https://u:p@h/x"
 
-	assert.Equal(t, "[REDACTED] [REDACTED] [REDACTED] [REDACTED]"+rest, r.MaskDeclared(pemKey("\n")+" "+pemKey("\r\n")+" s3cr3t-suffix s3cr3t"+rest))
+	assert.Equal(t, "[REDACTED] [REDACTED] [REDACTED]"+rest, r.MaskDeclared("open sesame "+pemKey("\n")+" open sesame now"+rest))
+	assert.Equal(t, rest, NewRedactor(map[string]string{EnvSecretKeyList: "TOKEN", "TOKEN": "s3cr3t-suffix"}, "").MaskDeclared(rest), "a cut never splits a whitespace-free value")
 	assert.Equal(t, rest, Redactor{}.MaskDeclared(rest))
 }
 
 func TestRedactor_KeepsAKeyMaskDeclaredMaskedSensitive(t *testing.T) {
-	r := NewRedactor(map[string]string{EnvSecretKeyList: "S", "S": "password"}, "")
-	rep := buildanalyzer.Report{Tasks: []buildanalyzer.Task{{Output: r.MaskDeclared("build -Dmy_password=hunter2")}}}
+	r := NewRedactor(map[string]string{EnvSecretKeyList: "S", "S": "pass word"}, "")
+	rep := buildanalyzer.Report{Tasks: []buildanalyzer.Task{{Output: r.MaskDeclared("build -Dmy_pass word=hunter2")}}}
 
 	assert.Equal(t, "build -Dmy_[REDACTED]=[REDACTED]", r.Redact(rep).Tasks[0].Output)
 }
@@ -571,7 +579,7 @@ func TestRedactor_KeepsAKeyMaskDeclaredMaskedSensitive(t *testing.T) {
 // Keys and paths are referenced byte for byte, so only the text a cut runs through is masked before it.
 func TestRedactor_MaskDeclaredLeavesTheKeysAndPathsRunReads(t *testing.T) {
 	const (
-		secret = "vault-dir-0123456789"
+		secret = "vault dir 0123456789"
 		base   = 812533954.0
 	)
 	signature := "PhaseScriptExecution Run /src/" + secret + "/Script.sh (in target 'App' from project 'App')"
@@ -585,7 +593,7 @@ func TestRedactor_MaskDeclaredLeavesTheKeysAndPathsRunReads(t *testing.T) {
 		Messages: []slftest.Message{{
 			Title:    "failed in /src/" + secret,
 			Severity: 2,
-			Location: &slftest.Location{URL: "file:///src/" + secret + "/A.swift", StartingLine: 1, StartingColumn: 1, EndingLine: 1, EndingColumn: 1, CharacterRangeEnd: -1},
+			Location: &slftest.Location{URL: "file:///src/" + url.PathEscape(secret) + "/A.swift", StartingLine: 1, StartingColumn: 1, EndingLine: 1, EndingColumn: 1, CharacterRangeEnd: -1},
 		}},
 	}}))
 	r := NewRedactor(map[string]string{EnvSecretKeyList: "S", "S": secret}, "")
@@ -697,6 +705,33 @@ func TestRedactor_KeepsTheRootADeclaredValueIsAlone(t *testing.T) {
 	got := NewRedactor(map[string]string{EnvSecretKeyList: "DIR", "DIR": project}, "").Redact(rep)
 
 	assert.Equal(t, "/^src/App.swift:1: error", got.Tasks[0].Output)
+}
+
+func TestRedactor_KeepsTheRootsDeclaredValuesAreInMessageAndOutput(t *testing.T) {
+	const (
+		home    = "/Users/vagrant"
+		project = home + "/git/MyAppName"
+		base    = 812533954.0
+	)
+	text := "error: " + project + "/Sources/A.swift:1 " + home + "/Library/x"
+	path := slftest.WriteLog(t, "build.xcactivitylog", slftest.BuildLog(t, "Build App", base, base+10, []slftest.Section{{
+		Title:     "Run script",
+		Signature: "PhaseScriptExecution Run /dd/Script.sh (in target 'App' from project 'App')",
+		Started:   base + 1,
+		Stopped:   base + 2,
+		Ints:      []int64{1, 0, 0, 0},
+		Text:      text + "\r",
+		Messages:  []slftest.Message{{Title: text, Severity: 2}},
+	}}))
+	r := NewRedactor(map[string]string{EnvSecretKeyList: "DIR,APP,USER", "DIR": project, "APP": "MyAppName", "USER": "vagrant"}, home)
+
+	rep, _, err := buildanalyzer.Run(t.Context(), path, buildanalyzer.RunOptions{Roots: prefixmap.Roots{Home: home, ProjectDir: project}, MaskText: r.MaskDeclared})
+	require.NoError(t, err)
+
+	task := r.Redact(rep).Tasks[0]
+	assert.Equal(t, "error: /^src/Sources/A.swift:1 /^home/Library/x\n", task.Output)
+	require.Len(t, task.Diagnostics, 1)
+	assert.Equal(t, "error: /^src/Sources/A.swift:1 /^home/Library/x", task.Diagnostics[0].Message)
 }
 
 func TestRedactor_ScrubsTheHomeDir(t *testing.T) {
