@@ -16,6 +16,8 @@ import (
 
 const (
 	activateXcode = "Activate Bitrise Build Cache for Xcode"
+
+	wrapperlessPipelineFlag = "wrapperless-pipeline"
 )
 
 // Re-exported constants for backward compatibility with existing tests.
@@ -60,7 +62,7 @@ This command will:
 		}
 		activateXcodeParams.PushEnabled = push
 
-		activateXcodeParams.WrapperlessPipelineExplicit = cmd.Flags().Changed("wrapperless-pipeline")
+		markExplicitToggles(cmd, &activateXcodeParams)
 
 		if err := xcelerate.Activate(
 			cmd.Context(),
@@ -133,7 +135,7 @@ Useful if there are multiple Xcode versions installed and you want to use a spec
 		activateXcodeParams.XcodebuildTimestampsEnabled,
 		"Enable xcodebuild timestamps. This will add timestamps to the xcodebuild output.")
 	activateXcodeCmd.Flags().BoolVar(&activateXcodeParams.WrapperlessPipelineEnabled,
-		"wrapperless-pipeline",
+		wrapperlessPipelineFlag,
 		activateXcodeParams.WrapperlessPipelineEnabled,
 		"Opt into the wrapperless single-ID pipeline (see docs/wrapperless.md).")
 	activateXcodeCmd.Flags().BoolVar(&activateXcodeParams.BuildCacheSkipFlags,
@@ -175,4 +177,8 @@ func ActivateXcodeCommandFn(
 	envs map[string]string,
 ) error {
 	return xcelerate.Activate(ctx, logger, osProxy, commandFunc, encoderFactory, decoderFactory, activateParams, envs) //nolint:wrapcheck // thin wrapper, error context added by caller
+}
+
+func markExplicitToggles(cmd *cobra.Command, params *xcelerate.Params) {
+	params.WrapperlessPipelineExplicit = cmd.Flags().Changed(wrapperlessPipelineFlag)
 }

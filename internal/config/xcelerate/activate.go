@@ -301,11 +301,16 @@ func overrideActivateXcodeParamsFromExistingConfig(
 		existingConfig.OriginalXcrunPath,
 	)
 
-	if !activateXcodeParams.WrapperlessPipelineExplicit {
-		activateXcodeParams.WrapperlessPipelineEnabled = existingConfig.WrapperlessPipelineEnabled
-	}
+	applyPersistedToggles(activateXcodeParams, existingConfig)
 
 	return previous
+}
+
+// applyPersistedToggles carries each opt-in toggle forward from the saved config unless its flag was passed.
+func applyPersistedToggles(params *Params, existing Config) {
+	if !params.WrapperlessPipelineExplicit {
+		params.WrapperlessPipelineEnabled = existing.WrapperlessPipelineEnabled
+	}
 }
 
 func isXcelerateInPath(osProxy utils.OsProxy, envs map[string]string) bool {
