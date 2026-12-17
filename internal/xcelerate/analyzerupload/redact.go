@@ -6,7 +6,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"unicode"
 
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/buildanalyzer"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/prefixmap"
@@ -81,8 +80,7 @@ func NewRedactor(envs map[string]string, home string) Redactor {
 	for _, v := range declared {
 		forms := newlineForms(v)
 		values = append(values, forms...)
-		// A cut never splits a whitespace-free value, so only one holding whitespace needs masking before it.
-		if strings.ContainsFunc(v, unicode.IsSpace) {
+		if buildanalyzer.CutCanSplit(v) {
 			spaced = append(spaced, forms...)
 		}
 	}

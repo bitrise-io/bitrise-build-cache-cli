@@ -119,6 +119,9 @@ func addOutputs(tasks []Task, cmds []activitylog.Command, mask func(string) stri
 	}
 }
 
+// CutCanSplit reports whether a cut of a message or output can split v: each cut ends at a unicode.IsSpace rune or a line start.
+func CutCanSplit(v string) bool { return strings.ContainsFunc(v, unicode.IsSpace) }
+
 // cutMessage cuts at a whitespace, else keeps no text: a cut inside a token leaves part of a secret the redactor cannot recognize.
 func cutMessage(s string) string {
 	if len(s) <= maxMessageBytes {

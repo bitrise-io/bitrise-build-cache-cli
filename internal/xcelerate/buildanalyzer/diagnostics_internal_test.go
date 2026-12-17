@@ -122,6 +122,16 @@ func TestCutMessage(t *testing.T) {
 	assert.Equal(t, short, cutMessage(short))
 }
 
+func TestCutCanSplit_HoldsWhereTheCutsEnd(t *testing.T) {
+	for _, sep := range []string{" ", "\t", "\n", " ", " ", "　", "-", "/", "é"} {
+		split := CutCanSplit("a" + sep + "b")
+
+		output, _ := cutOutput(strings.Repeat("a", maxOutputBytes) + sep + "b")
+		assert.Equal(t, split, output == "b", "%q: output", sep)
+		assert.Equal(t, split, cutMessage("a"+sep+strings.Repeat("b", maxMessageBytes)) != cutMark, "%q: message", sep)
+	}
+}
+
 func TestAddOutputs(t *testing.T) {
 	head := strings.Repeat("early line\r", 500)
 	lastLines := "/src/A.swift:1:1: error: boom\r\nlast line\r"
