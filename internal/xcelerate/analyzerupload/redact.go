@@ -143,6 +143,18 @@ func (r Redactor) redactTask(task *buildanalyzer.Task, secrets, cut [][]byte) {
 	task.Output = r.redact(task.Output, cut, maskPairsInText)
 }
 
+// MaskDeclared masks each declared value in s as the build wrote it, before any cut or path rewrite.
+func (r Redactor) MaskDeclared(s string) string {
+	if len(r.secretValues) == 0 {
+		return s
+	}
+
+	spans, _ := declaredSpans(s, r.secretValues, redactedValue)
+	slices.SortFunc(spans, func(a, b span) int { return cmp.Compare(a.start, b.start) })
+
+	return replaceSpans(s, spans)
+}
+
 // SecretValueCount is how many distinct declared secret values the Redactor masks.
 func (r Redactor) SecretValueCount() int {
 	return r.declared
@@ -202,7 +214,8 @@ func sensitiveKey(key string) bool {
 		return false
 	}
 
-	if strings.Contains(key, secretMark) {
+	// A declared value MaskDeclared masked before Run's cut keeps its key sensitive too.
+	if strings.Contains(key, secretMark) || strings.Contains(key, redactedValue) {
 		return true
 	}
 
@@ -220,12 +233,16 @@ type span struct {
 
 // markSecrets finds URL userinfo with and without the declared values blanked, so masking one cannot hide the other.
 func markSecrets(s string, secrets [][]byte) string {
-	spans, blanked := declaredSpans(s, secrets)
+	spans, blanked := declaredSpans(s, secrets, secretMark)
 	if len(spans) > 0 {
-		spans = append(spans, userinfoSpans(blanked)...)
+		spans = append(spans, userinfoSpans(string(blanked))...)
 	}
-	spans = mergeSpans(append(spans, userinfoSpans(s)...))
 
+	return replaceSpans(s, mergeSpans(append(spans, userinfoSpans(s)...)))
+}
+
+// replaceSpans replaces each of the sorted, disjoint spans with its mark.
+func replaceSpans(s string, spans []span) string {
 	if len(spans) == 0 {
 		return s
 	}
@@ -243,7 +260,7 @@ func markSecrets(s string, secrets [][]byte) string {
 }
 
 // declaredSpans finds what masking each declared value in turn, longest first, would mask, and returns s with those bytes blanked to NUL, which no declared value holds.
-func declaredSpans(s string, secrets [][]byte) ([]span, string) {
+func declaredSpans(s string, secrets [][]byte, mark string) ([]span, []byte) {
 	var spans []span
 	blanked := []byte(s)
 	for _, needle := range secrets {
@@ -253,14 +270,14 @@ func declaredSpans(s string, secrets [][]byte) ([]span, string) {
 				break
 			}
 
-			sp := span{pos + i, pos + i + len(needle), secretMark}
+			sp := span{pos + i, pos + i + len(needle), mark}
 			clear(blanked[sp.start:sp.end])
 			spans = append(spans, sp)
 			pos = sp.end
 		}
 	}
 
-	return spans, string(blanked)
+	return spans, blanked
 }
 
 // needlesUnder adds each value and piece as mapper writes it in text, so one NormalizePaths rewrote is still found.

@@ -432,7 +432,18 @@ func pemKey(eol string) string {
 	return strings.Join(append(lines, "-----END PRIVATE KEY-----"), eol)
 }
 
-// A cut through a declared value holding whitespace keeps whole pieces of it, each of 8+ characters masked on its own.
+// piecesOf is what a cut at a whitespace can leave of secret: its words of 8+ characters, less PEM armour's dashes.
+func piecesOf(secret string) []string {
+	var pieces []string
+	for piece := range strings.FieldsSeq(secret) {
+		if piece = strings.Trim(piece, "-"); len(piece) >= 8 {
+			pieces = append(pieces, piece)
+		}
+	}
+
+	return pieces
+}
+
 func TestRedactor_NoPieceOfAMultiWordSecretACutRunsThroughSurvives(t *testing.T) {
 	const (
 		passphrase = "vault-alpha-0001 vault-bravo-0002 vault-charlie-0003 vault-delta-0004"
@@ -440,7 +451,7 @@ func TestRedactor_NoPieceOfAMultiWordSecretACutRunsThroughSurvives(t *testing.T)
 		outputCap  = 4096
 		messageCap = 1024
 	)
-	key := pemKey("\n")
+	key := pemKey("\r\n")
 	straddleOutput := func(secret, joiner string) string {
 		return strings.Repeat("a", 5000) + " " + secret + joiner + strings.Repeat("b", outputCap-len(secret)/2-1)
 	}
@@ -458,37 +469,161 @@ func TestRedactor_NoPieceOfAMultiWordSecretACutRunsThroughSurvives(t *testing.T)
 			Messages:  []slftest.Message{{Title: message, Severity: 2}},
 		}
 	}
+	echoed := []string{pemKey("\n"), key, passphrase}
 	path := slftest.WriteLog(t, "build.xcactivitylog", slftest.BuildLog(t, "Build App", base, base+10, []slftest.Section{
-		section(1, straddleOutput(key, "\n"), straddleMessage(key)),
-		section(2, straddleOutput(passphrase, " "), straddleMessage(passphrase)),
+		section(1, straddleOutput(echoed[0], "\n"), straddleMessage(echoed[0])),
+		section(2, straddleOutput(echoed[1], "\r\n"), straddleMessage(echoed[1])),
+		section(3, straddleOutput(echoed[2], " "), straddleMessage(echoed[2])),
 	}))
-	rep, err := buildanalyzer.ReadReport(path, nil)
+	r := NewRedactor(map[string]string{EnvSecretKeyList: "KEY,PASSPHRASE", "KEY": key, "PASSPHRASE": passphrase}, "")
+	raw, err := buildanalyzer.ReadReport(path, nil)
+	require.NoError(t, err)
+	masked, err := buildanalyzer.ReadReport(path, r.MaskDeclared)
 	require.NoError(t, err)
 
-	got := NewRedactor(map[string]string{EnvSecretKeyList: "KEY,PASSPHRASE", "KEY": key, "PASSPHRASE": passphrase}, "").Redact(rep)
+	got := r.Redact(masked)
 
-	for i, secret := range []string{key, passphrase} {
-		var pieces []string
-		for piece := range strings.FieldsSeq(secret) {
-			if piece = strings.Trim(piece, "-"); len(piece) >= minSecretPieceLen {
-				pieces = append(pieces, piece)
-			}
-		}
-		cut := rep.Tasks[i]
+	for i, secret := range echoed {
+		pieces := piecesOf(secret)
+		cut := raw.Tasks[i]
 		require.True(t, cut.OutputTruncated)
 		require.Len(t, cut.Diagnostics, 1)
-		require.NotContains(t, cut.Output, secret, "the output cut runs through the secret")
 		require.Contains(t, cut.Output, pieces[len(pieces)-1], "the output cut runs through the secret")
-		require.NotContains(t, cut.Diagnostics[0].Message, secret, "the message cut runs through the secret")
+		require.NotContains(t, cut.Output, pieces[0], "the output cut runs through the secret")
 		require.Contains(t, cut.Diagnostics[0].Message, pieces[0], "the message cut runs through the secret")
+		require.NotContains(t, cut.Diagnostics[0].Message, pieces[len(pieces)-1], "the message cut runs through the secret")
 
 		task := got.Tasks[i]
 		for name, text := range map[string]string{"output": task.Output, "message": task.Diagnostics[0].Message} {
 			for _, piece := range pieces {
-				assert.NotContains(t, text, piece, name)
+				assert.NotContains(t, text, piece, "%s of %s", name, task.Key)
 			}
 		}
 	}
+}
+
+func TestRedactor_NoPieceOfADeclaredValueACutThroughASpacedRootLeavesSurvives(t *testing.T) {
+	const (
+		base       = 812533954.0
+		outputCap  = 4096
+		messageCap = 1024
+	)
+	for name, tc := range map[string]struct {
+		roots         prefixmap.Roots
+		value, marker string
+		// rendered is what only a cut, then NormalizePaths, writes of the value.
+		rendered string
+	}{
+		"a project dir with a space": {
+			roots:    prefixmap.Roots{Home: "/Users/u", ProjectDir: "/Users/u/My Project"},
+			value:    "backup /Users/u/My Project/vault-password-0123456789 suffix",
+			marker:   "vault-password",
+			rendered: "/^src/vault-password-0123456789",
+		},
+		"a cut inside the project dir leaves the spaced home": {
+			roots:    prefixmap.Roots{Home: "/Users/John Doe", ProjectDir: "/Users/John Doe/Vault-0123456789 copy"},
+			value:    "open /Users/John Doe/Vault-0123456789 copy/key.p8 now",
+			marker:   "Vault-0123456789",
+			rendered: "/^home/Vault-0123456789",
+		},
+		"a cut inside the project dir starts in the spaced home": {
+			roots:    prefixmap.Roots{Home: "/Users/John Doe", ProjectDir: "/Volumes/Macintosh HD/Users/John Doe/App"},
+			value:    "ls /Volumes/Macintosh HD/Users/John Doe/App/key-0123456789abcdef",
+			marker:   "0123456789abcdef",
+			rendered: "HD/^home/App/key-0123456789abcdef",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			// One task per whitespace in the value: its message is cut back to it, its output from past it.
+			var sections []slftest.Section
+			for w, c := range tc.value {
+				if c != ' ' {
+					continue
+				}
+				message := strings.Repeat("x", messageCap-w-1) + " " + tc.value + " end"
+				output := strings.Repeat("a", 5000) + " " + tc.value + " " + strings.Repeat("b", outputCap+w-len(tc.value))
+				sections = append(sections, slftest.Section{
+					Title:     fmt.Sprint("Run script ", w),
+					Signature: fmt.Sprintf("PhaseScriptExecution Run%d /dd/Script.sh (in target 'App' from project 'App')", w),
+					Started:   base + 1,
+					Stopped:   base + 2,
+					Ints:      []int64{1, 0, 0, 0},
+					Text:      output,
+					Messages:  []slftest.Message{{Title: message, Severity: 2}},
+				})
+			}
+			path := slftest.WriteLog(t, "build.xcactivitylog", slftest.BuildLog(t, "Build App", base, base+10, sections))
+			r := NewRedactor(map[string]string{EnvSecretKeyList: "VALUE", "VALUE": tc.value}, tc.roots.Home)
+			raw, _, err := buildanalyzer.Run(t.Context(), path, buildanalyzer.RunOptions{Roots: tc.roots})
+			require.NoError(t, err)
+			masked, _, err := buildanalyzer.Run(t.Context(), path, buildanalyzer.RunOptions{Roots: tc.roots, MaskText: r.MaskDeclared})
+			require.NoError(t, err)
+
+			got := r.Redact(masked)
+
+			rendered := false
+			for i, task := range raw.Tasks {
+				require.True(t, task.OutputTruncated)
+				require.Len(t, task.Diagnostics, 1)
+				for name, text := range map[string][2]string{
+					"output":  {task.Output, got.Tasks[i].Output},
+					"message": {task.Diagnostics[0].Message, got.Tasks[i].Diagnostics[0].Message},
+				} {
+					require.NotContains(t, text[0], tc.value, "the %s cut runs through the value", name)
+					rendered = rendered || strings.Contains(text[0], tc.rendered)
+					assert.NotContains(t, strings.TrimRight(strings.TrimLeft(text[1], "x "), "b "), tc.marker, "%s of %s", name, sections[i].Title)
+				}
+			}
+			require.True(t, rendered, "a cut, then NormalizePaths, writes %q", tc.rendered)
+		})
+	}
+}
+
+func TestRedactor_MaskDeclaredMasksOnlyTheDeclaredValues(t *testing.T) {
+	r := NewRedactor(map[string]string{EnvSecretKeyList: "KEY,PART,WHOLE", "KEY": pemKey("\r\n"), "PART": "s3cr3t", "WHOLE": "s3cr3t-suffix"}, "/Users/u")
+	const rest = " /Users/u/x API_TOKEN=abc https://u:p@h/x"
+
+	assert.Equal(t, "[REDACTED] [REDACTED] [REDACTED] [REDACTED]"+rest, r.MaskDeclared(pemKey("\n")+" "+pemKey("\r\n")+" s3cr3t-suffix s3cr3t"+rest))
+	assert.Equal(t, rest, Redactor{}.MaskDeclared(rest))
+}
+
+func TestRedactor_KeepsAKeyMaskDeclaredMaskedSensitive(t *testing.T) {
+	r := NewRedactor(map[string]string{EnvSecretKeyList: "S", "S": "password"}, "")
+	rep := buildanalyzer.Report{Tasks: []buildanalyzer.Task{{Output: r.MaskDeclared("build -Dmy_password=hunter2")}}}
+
+	assert.Equal(t, "build -Dmy_[REDACTED]=[REDACTED]", r.Redact(rep).Tasks[0].Output)
+}
+
+// Keys and paths are referenced byte for byte, so only the text a cut runs through is masked before it.
+func TestRedactor_MaskDeclaredLeavesTheKeysAndPathsRunReads(t *testing.T) {
+	const (
+		secret = "vault-dir-0123456789"
+		base   = 812533954.0
+	)
+	signature := "PhaseScriptExecution Run /src/" + secret + "/Script.sh (in target 'App' from project 'App')"
+	path := slftest.WriteLog(t, "build.xcactivitylog", slftest.BuildLog(t, "Build App", base, base+10, []slftest.Section{{
+		Title:     "Run script",
+		Signature: signature,
+		Started:   base + 1,
+		Stopped:   base + 2,
+		Ints:      []int64{1, 0, 0, 0},
+		Text:      "+ cd /src/" + secret + "\n",
+		Messages: []slftest.Message{{
+			Title:    "failed in /src/" + secret,
+			Severity: 2,
+			Location: &slftest.Location{URL: "file:///src/" + secret + "/A.swift", StartingLine: 1, StartingColumn: 1, EndingLine: 1, EndingColumn: 1, CharacterRangeEnd: -1},
+		}},
+	}}))
+	r := NewRedactor(map[string]string{EnvSecretKeyList: "S", "S": secret}, "")
+
+	rep, err := buildanalyzer.ReadReport(path, r.MaskDeclared)
+	require.NoError(t, err)
+
+	task := rep.Tasks[0]
+	assert.Equal(t, signature, task.Key)
+	assert.Equal(t, "/src/"+secret+"/A.swift", task.Diagnostics[0].File)
+	assert.Equal(t, "failed in /src/[REDACTED]", task.Diagnostics[0].Message)
+	assert.Equal(t, "+ cd /src/[REDACTED]\n", task.Output)
 }
 
 func TestRedactor_ScrubsAHomeDirAMessageCutEndsAt(t *testing.T) {

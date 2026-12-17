@@ -20,6 +20,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcactivitylog/slf/slftest"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/analytics"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/buildanalyzer"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/prefixmap"
@@ -52,7 +53,37 @@ func TestProducer_PassesTheJobToRun(t *testing.T) {
 	calls := run.recorded()
 	require.Len(t, calls, 1)
 	assert.Equal(t, logPath, calls[0].logPath)
-	assert.Equal(t, buildanalyzer.RunOptions{Roots: roots, Scheme: "App", Command: "build [App / Debug]"}, calls[0].opts)
+	opts := calls[0].opts
+	require.NotNil(t, opts.MaskText)
+	opts.MaskText = nil
+	assert.Equal(t, buildanalyzer.RunOptions{Roots: roots, Scheme: "App", Command: "build [App / Debug]"}, opts)
+}
+
+func TestProducer_MasksAFailedTasksTextBeforeRunCutsIt(t *testing.T) {
+	const (
+		passphrase = "vault-alpha-0001 vault-bravo-0002 vault-charlie-0003"
+		base       = 812533954.0
+	)
+	logPath := slftest.WriteLog(t, "build.xcactivitylog", slftest.BuildLog(t, "Build App", base, base+10, []slftest.Section{{
+		Title:     "Run script",
+		Signature: "PhaseScriptExecution Run /dd/Script.sh (in target 'App' from project 'App')",
+		Started:   base + 1,
+		Stopped:   base + 2,
+		Ints:      []int64{1, 0, 0, 0},
+		Text:      strings.Repeat("a", 5000) + " " + passphrase + " " + strings.Repeat("b", 4096-len(passphrase)/2),
+	}}))
+	putter, sent := capturingPutter(nil)
+	p, _ := newTestProducer(t, putter, Budgets{}, buildanalyzer.Run)
+	p.envs = map[string]string{EnvSecretKeyList: "PASSPHRASE", "PASSPHRASE": passphrase}
+
+	spawnAndWait(t, p, Job{InvocationID: "inv-1", LogPath: logPath, Roots: prefixmap.Roots{Home: "/Users/u"}})
+
+	require.Len(t, sent(), 1)
+	var got buildanalyzer.Report
+	require.NoError(t, json.Unmarshal([]byte(sent()[0]), &got))
+	require.True(t, got.Tasks[0].OutputTruncated)
+	assert.True(t, strings.HasPrefix(got.Tasks[0].Output, "[REDACTED] b"), got.Tasks[0].Output)
+	assert.NotContains(t, got.Tasks[0].Output, "vault-charlie-0003")
 }
 
 func TestProducer_UploadsARedactedCopy(t *testing.T) {
