@@ -198,7 +198,7 @@ func sensitiveKey(key string) bool {
 		return false
 	}
 
-	// A declared value MaskDeclared masked before Run's cut keeps its key sensitive too.
+	// A declared value masked here, or before the cut, keeps its key sensitive.
 	if strings.Contains(key, secretMark) || strings.Contains(key, redactedValue) {
 		return true
 	}

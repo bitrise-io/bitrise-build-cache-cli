@@ -27,8 +27,7 @@ type RunOptions struct {
 	// Scheme and Command are copied onto Report.Build.
 	Scheme  string
 	Command string
-	// MaskText rewrites each kept diagnostic's message and failed task's output, newlines normalized, before
-	// the cut and NormalizePaths; nil keeps them.
+	// MaskText rewrites kept messages and failed outputs, newlines normalized, before their cut and NormalizePaths.
 	MaskText func(string) string
 }
 
