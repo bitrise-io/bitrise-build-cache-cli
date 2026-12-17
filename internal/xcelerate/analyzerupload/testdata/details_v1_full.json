@@ -11,7 +11,8 @@
       "buildDescriptionHash": "958aa5a5aff23179544adb48b3bcdf1b",
       "planHash": "958aa5a5aff23179544adb48b3bcdf1b",
       "derivedDataPath": "/^home/dd/nuke",
-      "iteration": 2
+      "iteration": 2,
+      "taskStatusKnown": true
     },
     "tasks": [
       {

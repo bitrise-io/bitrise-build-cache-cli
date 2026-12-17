@@ -93,7 +93,7 @@ func TestRunner_AStageOutOfItsShareIsPartial(t *testing.T) {
 				require.NoError(t, os.WriteFile(filepath.Join(dd, "build.xcactivitylog"), body.Bytes(), 0o600))
 			},
 			stage: func(ctx context.Context, r *runner, dd string) bool {
-				return r.readLog(ctx, filepath.Join(dd, "build.xcactivitylog"))
+				return r.readLog(ctx, filepath.Join(dd, "build.xcactivitylog")) || r.diagnosticsJoined
 			},
 		},
 		{

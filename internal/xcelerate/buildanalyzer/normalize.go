@@ -38,7 +38,11 @@ func (r *Report) NormalizePaths(roots prefixmap.Roots) {
 	r.RootCauseKeys = renameSorted(r.RootCauseKeys, rename)
 	r.InputFiles = normalizeInputFiles(r.InputFiles, mapper)
 	r.taskKeys = nil
+	r.roots = roots
 }
+
+// PathRoots are the roots NormalizePaths mapped, zero before it ran.
+func (r Report) PathRoots() prefixmap.Roots { return r.roots }
 
 // Private — path normalization
 
@@ -56,6 +60,14 @@ func normalizeTask(task *Task, mapper prefixmap.Mapper, rename func(string) stri
 	task.Inputs = mapAll(task.Inputs, node)
 	task.Outputs = mapAll(task.Outputs, node)
 	task.Args = mapAll(task.Args, mapper.NormalizeText)
+	task.llbuildKey, task.scope = "", ""
+	task.Output = mapper.NormalizeText(task.Output)
+	task.Diagnostics = slices.Clone(task.Diagnostics)
+	for i := range task.Diagnostics {
+		d := &task.Diagnostics[i]
+		d.File = mapper.Normalize(d.File)
+		d.Message = mapper.NormalizeText(d.Message)
+	}
 
 	all := task.allCauseKeys
 	if len(all) < len(task.ChangeCauseKeys) {

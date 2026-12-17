@@ -220,8 +220,8 @@ func TestRead_FailedAndCancelled(t *testing.T) {
 	}
 }
 
-// SLF 12 (Xcode 26.2+) writes four status ints and no trailing int, but what its ints mean is unverified.
-func TestRead_SLF12StatusUnknown(t *testing.T) {
+// SLF 12 (Xcode 26.2+) writes no trailing int; its status ints mean what SLF 13's do.
+func TestRead_SLF12FailedAndCancelled(t *testing.T) {
 	noTrailing := []int64{}
 	log := readTree(t, slftest.VersionedTreeLog(t, 12, slftest.Section{
 		Class:    "IDEActivityLogSection",
@@ -231,16 +231,37 @@ func TestRead_SLF12StatusUnknown(t *testing.T) {
 		Ints:     []int64{1, 0, 0, 0},
 		Trailing: noTrailing,
 		Children: []slftest.Section{
-			{Title: "Failed?", Signature: "Task A", Ints: []int64{1, 0, 0, 0}, Trailing: noTrailing},
-			{Title: "Cancelled?", Signature: "Task B", Ints: []int64{1, 1, 0, 0}, Trailing: noTrailing},
+			{Title: "Succeeded", Signature: "Task A", Ints: []int64{0, 0, 0, 0}, Trailing: noTrailing},
+			{Title: "Failed", Signature: "Task B", Ints: []int64{1, 0, 0, 0}, Trailing: noTrailing},
+			{Title: "Cancelled", Signature: "Task C", Ints: []int64{1, 1, 0, 0}, Trailing: noTrailing},
+			{Title: "Replayed", Signature: "Task D", Ints: []int64{0, 0, 0, 1}, Trailing: noTrailing},
 		},
 	}))
 
-	assert.False(t, log.StatusKnown)
-	require.Len(t, log.Commands, 2)
+	assert.True(t, log.StatusKnown)
+	require.Len(t, log.Commands, 4)
+	type status struct{ failed, cancelled bool }
+	got := make([]status, 0, len(log.Commands))
 	for _, cmd := range log.Commands {
-		assert.False(t, cmd.Failed, cmd.Signature)
-		assert.False(t, cmd.Cancelled, cmd.Signature)
+		got = append(got, status{cmd.Failed, cmd.Cancelled})
+	}
+	assert.Equal(t, []status{{}, {failed: true}, {cancelled: true}, {}}, got)
+}
+
+func TestRead_UnverifiedVersionsStatusUnknown(t *testing.T) {
+	for _, version := range []int64{11, 14} {
+		log := readTree(t, slftest.VersionedTreeLog(t, version, slftest.Section{
+			Class:    "IDEActivityLogSection",
+			Title:    "Build App",
+			Started:  treeBase,
+			Stopped:  treeBase + 1,
+			Ints:     []int64{1, 0, 0, 0},
+			Children: []slftest.Section{{Title: "Failed?", Signature: "Task A", Ints: []int64{1, 0, 0, 0}}},
+		}))
+
+		assert.False(t, log.StatusKnown, version)
+		require.Len(t, log.Commands, 1)
+		assert.False(t, log.Commands[0].Failed, version)
 	}
 }
 

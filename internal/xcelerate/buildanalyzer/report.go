@@ -10,22 +10,18 @@ import (
 )
 
 // ReadReport decompresses a .xcactivitylog and returns a Report with one
-// Task per IDEActivityLogCommandInvocationSection found in the log.
-func ReadReport(path string) (Report, error) {
-	report, _, err := readReport(context.Background(), path)
+// Task per IDEActivityLogCommandInvocationSection found in the log; maskText is RunOptions.MaskText.
+func ReadReport(path string, maskText func(string) string) (Report, error) {
+	report, _, err := readReport(context.Background(), path, maskText)
 
 	return report, err
 }
 
-func readReport(ctx context.Context, path string) (Report, []error, error) {
+// readReport also returns why the log was read flat; nil when its section tree decoded.
+func readReport(ctx context.Context, path string, maskText func(string) string) (Report, error, error) {
 	activity, err := activitylog.Read(ctx, path)
 	if err != nil {
 		return Report{}, nil, fmt.Errorf("read report: %w", err)
-	}
-
-	var warnings []error
-	if activity.Fallback != nil {
-		warnings = append(warnings, fmt.Errorf("read the log flat, without its nesting: %w", activity.Fallback))
 	}
 
 	report := Report{Build: BuildMeta{
@@ -34,24 +30,40 @@ func readReport(ctx context.Context, path string) (Report, []error, error) {
 		FinishedAt:           activity.Build.FinishedAt,
 		Duration:             activity.Build.Duration,
 		BuildDescriptionHash: activity.Build.DescriptionHash,
+		TaskStatusKnown:      activity.StatusKnown,
 	}}
 	for _, cmd := range activity.Commands {
-		report.Tasks = append(report.Tasks, taskFromCommand(cmd))
+		task := taskFromCommand(cmd)
+		if task.scope == "" && cmd.Parent != activitylog.NoParent {
+			task.scope = report.Tasks[cmd.Parent].scope
+		}
+		report.Tasks = append(report.Tasks, task)
 	}
+	if maskText == nil {
+		maskText = keepText
+	}
+	addDiagnostics(report.Tasks, activity.Commands, maskText)
+	addOutputs(report.Tasks, activity.Commands, maskText)
 
-	return report, warnings, nil
+	return report, activity.Fallback, nil
 }
+
+func keepText(s string) string { return s }
 
 // Private — signature grammar
 
 func taskFromCommand(cmd activitylog.Command) Task {
 	return Task{
-		Key:       cmd.Signature,
-		Target:    extractTarget(cmd.Signature),
-		Tool:      extractTool(cmd.Signature),
-		StartedAt: cmd.StartedAt,
-		Duration:  cmd.Duration,
-		Ran:       true,
+		Key:        cmd.Signature,
+		Target:     extractTarget(cmd.Signature),
+		Tool:       extractTool(cmd.Signature),
+		StartedAt:  cmd.StartedAt,
+		Duration:   cmd.Duration,
+		Ran:        true,
+		Failed:     cmd.Failed,
+		Cancelled:  cmd.Cancelled,
+		llbuildKey: cmd.LLBuildKey,
+		scope:      keyScope(cmd.LLBuildKey, stripInTargetSuffix(cmd.Signature)),
 	}
 }
 

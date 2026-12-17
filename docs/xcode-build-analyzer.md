@@ -43,9 +43,9 @@ has merged.
 - **Execution reason**: when a task re-ran, which changed tasks led to it
   and whether its own value changed; each task's signature and value hash
   let the server tell what changed between two builds.
-- **Failure reason**: the `error:` lines each task emitted. The
-  nesting-aware walk reads them on the task that wrote them; they reach the
-  Report in a follow-up.
+- **Failure reason**: whether each task failed or Xcode stopped it, the
+  errors and warnings its own log section wrote, and a failed task's
+  output.
 - **Input files**: the files the plan read, with llbuild's stat of each
   and the project files' hashes, to compare two builds server-side.
 
@@ -134,17 +134,18 @@ in 43–61 ms (S6b).
 ### Partial reports
 
 A partial report carries `"partial": "<reason>"`, the first stage's that
-degraded, and `"unjoined"`, the build data left out (`manifest`,
-`build.db`, `inputFiles`); a full report has neither.
+degraded, and `"unjoined"`, the build data left out (`diagnostics`,
+`manifest`, `build.db`, `inputFiles`); a full report has neither.
 
 | Stage | Condition | `partial` | `unjoined` |
 |---|---|---|---|
-| log | no log at the path (none found, `""`), or not one `ReadReport` reads | `log-unreadable` | all three |
-| log | out of its share | `log-timeout` | all three |
-| plan | there is no DerivedData, or the plan the log names is not in it; or the log names none and the DerivedData has none, the newest plan's dir was last used more than 1 s before the log's `startedAt`, or the log has no build times | `build-plan-missing` | all three |
-| plan | the log names none, and the newest plan's dir was last used more than 1 s after the log's `finishedAt` | `newer-build-data` | all three |
-| plan | `manifest.json` can't be read; or, for a reason other than not existing, XCBuildData can't be listed or the newest plan's dir can't be stat'ed | `build-plan-unreadable` | all three |
-| plan | out of its share | `build-plan-timeout` | all three |
+| log | no log at the path (none found, `""`), or not one `ReadReport` reads | `log-unreadable` | all four |
+| log | out of its share | `log-timeout` | all four |
+| log | its section tree did not decode, so it was read flat | `log-layout-unsupported` | `diagnostics` |
+| plan | there is no DerivedData, or the plan the log names is not in it; or the log names none and the DerivedData has none, the newest plan's dir was last used more than 1 s before the log's `startedAt`, or the log has no build times | `build-plan-missing` | all but `diagnostics` |
+| plan | the log names none, and the newest plan's dir was last used more than 1 s after the log's `finishedAt` | `newer-build-data` | all but `diagnostics` |
+| plan | `manifest.json` can't be read; or, for a reason other than not existing, XCBuildData can't be listed or the newest plan's dir can't be stat'ed | `build-plan-unreadable` | all but `diagnostics` |
+| plan | out of its share | `build-plan-timeout` | all but `diagnostics` |
 | build.db | the DerivedData has none | `build-db-missing` | `build.db`, `inputFiles` |
 | build.db | `builddb.ErrInFlux` | `build-db-in-flux` | `build.db`, `inputFiles` |
 | build.db | `builddb.ErrUnsupportedSchema` | `build-db-unsupported-schema` | `build.db`, `inputFiles` |
@@ -165,6 +166,9 @@ read still names the project, so `PlanRoots` reads its
 later build's: a `-journal` that stays is also what the log's own build
 leaves when it crashes mid-write. A hashing budget that runs out is no
 partial report: the rows stay, unhashed, with `inputFileHashesIncomplete`.
+The later stages still run on a log read flat; a reason of theirs is then
+hidden behind `log-layout-unsupported`, but their `unjoined` entries and
+warnings stay.
 
 ### Pairing build.db and the plan with the log
 
@@ -349,20 +353,28 @@ A failed one writes `1#0#0#0#`, a cancelled one `1#1#0#0#`. SLF 12
 (Xcode 26.2+) and SLF 13 (Xcode 27) write four status ints, older logs
 three; of the versions seen, only SLF 13 writes the trailing int. Only
 the first two status ints' meaning (failed or stopped, cancelled) is
-verified, from SLF 13 captures; the fourth is 1 on each row a Testing
-log replays. On any other version `Log.StatusKnown` is false and no
-command is `Failed` or `Cancelled`. The decoder is strict: any other int count,
+verified, from SLF 12 and 13 captures; the fourth is 1 on each row a
+Testing log replays. On any other version, or a log read flat,
+`Log.StatusKnown` is false, `build.taskStatusKnown` absent and no task
+`failed` or `cancelled`. The decoder is strict: any other int count,
 sections that disagree on their int counts, an unknown section, message,
 location, attachment or IB member class, or a field of the wrong kind is
 a layout error, and `activitylog.Read` then walks the tokens flat,
 setting only each command's signature, start and duration, with `Parent`
 `NoParent`, and Run adds the warning
-`read the log flat, without its nesting: …` (no `partial`). Each executed
-command is an `IDEActivityLogCommandInvocationSection` carrying:
+`read the log flat, without its nesting: …` and marks the report
+`log-layout-unsupported`. Each executed command is an
+`IDEActivityLogCommandInvocationSection` carrying:
 
 - `signature` — becomes `Task.Key`. It matches the manifest command's
   `description` modulo the `(in target 'X' from project 'Y')` suffix and
   `\X` escapes, so it is the join key.
+- `xcbuildSignature` — `0x00` and the task's llbuild key, hex, on a task
+  llbuild ran: the join's exact key. A per-file `SwiftCompile` under a
+  batch job, and the file-less one under `SwiftEmitModule`, carry `0x02`
+  and no key.
+- text, messages and status ints — the task's `output`, `diagnostics`,
+  `failed` and `cancelled`.
 - `commandDetailDesc` — read only to find the `CreateBuildDescription`
   section, whose own `xcbuildSignature` names `BuildDescriptionHash`.
 - `timeStartedRecording` / `timeStoppedRecording` — wall-clock.
@@ -399,7 +411,8 @@ the body, so a 2xx at the redirect's target passes as an upload:
       "buildDescriptionHash": "d3b07384d113edec49eaa6238ad5ff00",
       "planHash": "d3b07384d113edec49eaa6238ad5ff00",
       "derivedDataPath": "/^home/Library/Developer/Xcode/DerivedData/Foo-bbfuubskjhzklpaacenggcvbtkql",
-      "iteration": 7
+      "iteration": 7,
+      "taskStatusKnown": true
     },
     "tasks": [
       {
@@ -422,6 +435,14 @@ the body, so a 2xx at the redirect's target passes as an upload:
         "changeCauseKeys": ["SwiftDriver\\ Compilation Foo normal arm64 com.apple.xcode.tools.swift.compiler (in target 'Foo' from project 'Foo')"],
         "valueChanged": true,
         "valueHash": "656a6475a7fabfe4"
+      },
+      {
+        "key": "SwiftCompile normal arm64 /^src/Foo/F7.swift (in target 'Foo' from project 'Foo')",
+        "…": "…",
+        "failed": true,
+        "diagnostics": [
+          { "severity": "error", "message": "Cannot convert value of type 'String' to specified type 'Int'", "file": "/^src/Foo/F7.swift", "line": 15, "column": 22 }
+        ]
       }
     ],
     "dependencies": [{ "from": "…", "to": "…" }],
@@ -483,17 +504,27 @@ with S7's fields, is v1: golden bodies in
 `internal/xcelerate/analyzerupload/testdata/` pin it, as a change detector
 until the backend consumes it.
 
-**Redaction.** Before upload, every task's `args`, and `build.title`,
-`build.scheme` and `build.command`, lose: the value of a `KEY=VALUE` pair
+**Redaction.** Before upload, every task's `args`, its diagnostics'
+`message` and its `output`, and `build.title`, `build.scheme` and
+`build.command`, lose: the value of a `KEY=VALUE` pair
 whose key names a secret (`TOKEN`, `SECRET`, `PASS`, `API_KEY`,
 `PRIVATE_KEY`, `AUTH`, `SESSION`, `CREDENTIAL`, …), alone or joined to
 others by `?`, `#`, `&`, `;` or `,`, as in a URL; a URL's userinfo; and
 every value (4+ characters) of the env vars `BITRISE_SECRET_ENV_KEY_LIST`
-names, exactly as declared. Each becomes `[REDACTED]`. The home dir left in
+names, as declared, with its line endings as `\n` (also doubled, see
+Known limitations) and with its paths' roots by the virtual names
+`NormalizePaths` gave them, unless that leaves only a virtual name.
+`message` and `output`, the only fields cut, lose each declared value
+holding whitespace that no other declared value overlaps before their cut
+and `NormalizePaths`, so no cut can split one (`RunOptions.MaskText`, the
+Redactor's `MaskDeclared`); such a value is masked there even when it is,
+or is part of, a root. A cut never
+splits a whitespace-free value, so those are masked with the rest.
+Each becomes `[REDACTED]`. The home dir left in
 them, raw or percent-encoded, as inside a `file://` URL, becomes `/^home`.
 Keys and paths are normalized, never masked, as other fields reference them
-byte for byte. Redaction works on a copy; the analysis's own report is
-unchanged.
+byte for byte. Upload redacts a copy of the analysis's report, which
+already has those values masked in `message` and `output`.
 
 **Switch.** Off by default. `activate xcode --details-upload` turns it on
 in the xcelerate config; `BITRISE_BUILD_CACHE_XCODE_DETAILS_UPLOAD`
@@ -538,6 +569,8 @@ the joined plan's `build` fields.
 | `tasks` | Run (S7) | `[]` when the log was not read. |
 | `partial` | Run (S7) | Why Run left build data out, the first stage's that degraded: `log-unreadable`, `log-timeout`, `build-plan-missing`, `build-plan-unreadable`, `build-plan-timeout`, `newer-build-data`, `build-db-missing`, `build-db-unpaired`, `build-db-in-flux`, `build-db-unsupported-schema`, `build-db-unreadable`, `build-db-timeout` or `input-files-timeout` (see [Partial reports](#partial-reports)). Absent on a full report. |
 | `unjoined` | Run (S7) | The build data Run left out, in stage order: `manifest`, `build.db`, `inputFiles`. Absent on a full report, present on every partial one. |
+| `partial` | Run (S10b) | Also `log-layout-unsupported`: the log was read flat. |
+| `unjoined` | Run (S10b) | Also `diagnostics`, first: the tasks' status, diagnostics and output, left out when the log's section tree was not read. |
 
 ### BuildMeta
 
@@ -555,6 +588,7 @@ the joined plan's `build` fields.
 | `startedAt`, `finishedAt` | Run (S7) | Absent when the log was not read or has no build times. |
 | `command` | NormalizePaths (S7) | Its paths' roots by their virtual names. |
 | `derivedDataPath` | NormalizePaths (S7) | Its root by its virtual name, the DerivedData's own left out, so it never reads `/^dd` and still tells two DerivedDatas apart; one under no other root is kept as is. |
+| `taskStatusKnown` | log read (S10b) | True when the tasks' `failed` and `cancelled` were read: the section tree decoded and its SLF version's status ints are verified (12 and 13). Absent, every task's status is unknown, not "succeeded", as on a report from a CLI before it. |
 
 ### Task
 
@@ -566,12 +600,12 @@ the joined plan's `build` fields.
 | `tool` | log read (S2) | The signature's first word as written (`Ld`, `SwiftCompile`, …), less the backslash of an escaped space (`SwiftDriver` from `SwiftDriver\ Compilation …`): a prose signature gives a prose word (`Create` from `Create build request`). On a planned-only task, the description's. |
 | `startedAt` | log read (S2) | When the section started, UTC. Absent on a planned-only task; tell one by `ran`, not by this field. |
 | `duration` | log read (S2) | How long it ran, in nanoseconds. Absent on a planned-only task, and on a ran task whose section starts and stops on one timestamp, so tell the two apart by `ran`. |
-| `planned` | manifest join (S3) | True: the task joined a manifest command, by description and target, or, as a swift sub-event, its target's driver. |
+| `planned` | manifest join (S3) | True: the task joined a manifest command, by its llbuild key (S10b), else by description and target, or, as a swift sub-event, its target's driver, narrowed by key scope (S10b). |
 | `ran` | log read (S2) | True: the log has a section for the task. |
 | `inputs`, `outputs` | manifest join (S3) | The command's declared file paths and virtual nodes. A swift driver's go on one task only: its own row, else its first sub-event. |
 | `args` | manifest join (S3) | The command's argv; only `shell` commands carry one. |
 | `priority` | manifest join (S3) | The manifest key's `P<N>:`, swift-build's task priority: a higher one is scheduled first among ready tasks. |
-| `manifestKey` | manifest join (S3) | The command's full llbuild key, `P<N>:` prefix included. |
+| `manifestKey` | manifest join (S3) | The command's full llbuild key, `P<N>:` prefix included: the one the row's section names, when the plan has it. |
 | `executionReason` | Classify (S4) | Why the task ran or didn't, from its command's build.db rule: `ran-this-build` (`built_at` is `info.iteration` and the log has a section), `ran-unlogged` (`built_at` is `info.iteration`, no section), `skipped-up-to-date` (an older, non-zero `built_at`, no section), `never-built` (no rule: llbuild never finished the command in this DerivedData) or `unclassified` (the rule contradicts the log or the DB). Absent without a `manifestKey` or a build.db. A swift sub-event carries its driver's. |
 | `iteration` | Classify (S4) | The rule's `built_at`: the llbuild iteration that last ran the command, a counter, not a time. Absent when no rule matched or its `built_at` is NULL. |
 | `signature` | Classify (S4) | The rule's llbuild signature, its 8 big-endian bytes as 16 lowercase hex chars; llbuild reruns a command whose signature changed. Absent when no rule matched or its `signature` is NULL. |
@@ -586,6 +620,28 @@ the joined plan's `build` fields.
 | `inputs`, `outputs` | NormalizePaths (S6b) | Each path's root by its virtual name, a virtual node's paths too. |
 | `args`, `manifestKey` | NormalizePaths (S6b) | Each path's root by its virtual name, so the `manifestKey` may no longer name its build.db rule. |
 | `changeCauseKeys` | NormalizePaths (S6b) | Renamed with the keys they name and sorted again; in the process that classified the report, cut to 10 again from all of them, `changeCauseKeysTruncated` with it. |
+| `failed` | log read (S10b) | True when the task failed: its first status int is set and it was not cancelled. Only with `build.taskStatusKnown`. A failed batch compile and its failing file both have it. |
+| `cancelled` | log read (S10b) | True when Xcode stopped the task before it finished: on a stopped build, and also on the in-flight tasks and a failed batch's other files when another task failed. Only with `build.taskStatusKnown`. |
+| `diagnostics` | log read (S10b) | The errors, then the warnings, the task's own section wrote, each in log order, as `Diagnostic`s; notes and sub-messages left out. At most 20 a task and 1,000 a report, every task's errors in log order before any warning. Absent when there are none or the log was read flat. |
+| `diagnosticsTruncated` | log read (S10b) | True when a cap left one of the task's errors or warnings out, all of them included. |
+| `output` | log read (S10b) | A failed task's own text, `\r\n` and `\r` as `\n`, declared values holding whitespace masked unless another overlaps them; past 4 KiB, first without a trailing `Failed frontend command:` line and the one line after it (a failed Swift compile's frontend command), then its last 4,096 bytes from the first line start in them (else past the first whitespace, else none of them). Only the first 100 failed tasks with text left after the cut, in log order, carry it; one cut to nothing carries only `outputTruncated`. |
+| `outputTruncated` | log read (S10b) | True when `output` was cut, or left out past the 100th failed task. |
+| `diagnostics`, `output` | NormalizePaths (S10b) | A diagnostic's `file` by `Normalize`; its `message`, and `output`, by `NormalizeText`. |
+
+### Diagnostic
+
+| Field | Meaning |
+|---|---|
+| `severity` | `error` or `warning` (Xcode's 2 and 1). |
+| `message` | Its title, `\r` as `\n`, declared values holding whitespace masked unless another overlaps them; past 1 KiB cut back to its last whitespace within 1,024 bytes (else to nothing) and ended with a space and `…` (only `…` when nothing is kept), so a path ending at the cut still normalizes and scrubs. Redacted as free text. |
+| `file` | The path its location's `file://` URL names, percent-decoded, normalized; absent without a location or for another scheme. |
+| `line`, `column` | 1-based; absent without a text position. |
+
+The cuts happen after declared values holding whitespace are masked and
+before the rest of redaction, never inside a token: a text with no line
+start or whitespace in its window keeps none of it, so an undeclared
+whitespace-free secret a cut runs through is left out whole rather than
+leaving a fragment the redactor would not recognize.
 
 ### Dependency
 
@@ -805,6 +861,30 @@ of 101 dependencies:
   ]
 }
 ```
+
+A row whose section names its llbuild key joins that command first; the
+description and target match only the rows left, and only commands no key
+took. A package target built for the simulator and macOS writes each of
+its `ExtractAppIntentsMetadata` and `SwiftDriver Compilation` rows twice,
+with one signature: by description they would pair with the SDKs' commands
+in key order, by key each joins its own. Its swift sub-events name a
+dynamic task, no manifest command, and both SDKs' drivers sit in one
+project, so the project rule finds none. Their keys' scope, what a key
+holds between `P<N>:` and the description (`buildplan.KeyScope`), tells
+the drivers apart:
+
+```
+planning row: P2:target-Shared-PACKAGE-TARGET:Shared-SDKROOT:macosx:SDK_VARIANT:macos:Debug:SwiftDriver Shared normal arm64 com.apple.xcode.tools.swift.compiler
+its driver:   P0:target-Shared-PACKAGE-TARGET:Shared-SDKROOT:macosx:SDK_VARIANT:macos:Debug:SwiftDriver Compilation Shared normal arm64 com.apple.xcode.tools.swift.compiler
+scope (both):    target-Shared-PACKAGE-TARGET:Shared-SDKROOT:macosx:SDK_VARIANT:macos:Debug:
+```
+
+A per-file `SwiftCompile` nested in that batch job, and the file-less one
+in `SwiftEmitModule`, carry no key and take their parent section's scope.
+On that capture (1,787 tasks) the scope joins 20 rows that stayed
+unplanned before: the 12 dynamic rows (4 planning, 4 compile, 4
+emit-module) and their 8 children; no key, dependency or input file
+changes.
 
 ### Example: build.db classification
 
@@ -1045,7 +1125,8 @@ of each, in the envelope S9 uploads:
       "buildDescriptionHash": "958aa5a5aff23179544adb48b3bcdf1b",
       "planHash": "958aa5a5aff23179544adb48b3bcdf1b",
       "derivedDataPath": "/^home/dd/nuke",
-      "iteration": 2
+      "iteration": 2,
+      "taskStatusKnown": true
     },
     "tasks": [
       {
@@ -1115,7 +1196,8 @@ no input files and gives no `build.iteration`:
       "duration": 10437214016,
       "buildDescriptionHash": "4b5cdd7d0e30deeb4e0da43f7f45474d",
       "planHash": "4b5cdd7d0e30deeb4e0da43f7f45474d",
-      "derivedDataPath": "/^home/dd/nuke"
+      "derivedDataPath": "/^home/dd/nuke",
+      "taskStatusKnown": true
     },
     "tasks": [
       {
@@ -1143,7 +1225,8 @@ What each reader returns, and the Report fields it feeds.
 | Reader | Record | Feeds |
 |---|---|---|
 | `activitylog` | `Build` | `build`: `DescriptionHash` → `buildDescriptionHash`, the other fields by name. |
-| `activitylog` | `Command` | One `Task`: `Signature` → `key`, with `target` and `tool` read off it; `StartedAt` → `startedAt`; `Duration` → `duration`; `ran` is true. `Parent`, `LLBuildKey`, `Output`, `Failed`, `Cancelled` and `Messages` feed no Report field yet. |
+| `activitylog` | `Log` | `StatusKnown` → `build.taskStatusKnown`; a `Fallback` → `partial` `log-layout-unsupported` (S10b). |
+| `activitylog` | `Command` | One `Task`: `Signature` → `key`, with `target` and `tool` read off it; `StartedAt` → `startedAt`; `Duration` → `duration`; `ran` is true. `Failed`, `Cancelled` by name; `Messages` → `diagnostics`; `Output` → `output` (S10b). `LLBuildKey`, and the key scope it or its `Parent`'s gives, feed the join, no field. |
 | `buildplan` | `Command`, keyed by its manifest key in `Manifest.Commands` | The joined Task, or a planned-only one: the key → `manifestKey`, with `priority` and, on a planned-only task, `target` read off it (`buildplan.ParseKey`); `Inputs`, `Outputs`, `Args` by name; `Description` is the join key, and a planned-only task's `key` and `tool`. `Tool` (llbuild's label) feeds no field. Each pair of commands where one inputs a path the other outputs → one `Dependency`, however many paths link them; a directory-tree input `p/` links the producers of `p` and of every output under `p/`. |
 | `builddb` | `Snapshot` | `Iteration` (`info.iteration`) is what each matched rule's `Iteration` is compared with for `executionReason`, and `build.iteration` once build.db pairs with the log (S7); `Rules` holds the `RuleResult`s. `Deps` is the graph attribution walks (S5); `ClientVersion` feeds no field. |
 | `builddb` | `RuleResult`, keyed by its raw rule key in `Snapshot.Rules` | The Task whose `builddb.CommandKey(manifestKey)` is that key: `Iteration` → `iteration` and, with `ran`, `executionReason`; `Signature` → `signature`, as hex. A `ComputedAt` of `info.iteration` marks the rule changed for attribution, whatever its kind (S5), and sets `valueChanged` (S6). `Value`'s kind byte → `skipped-failed-input` or `skipped-not-started` (`builddb.IsPropagatedFailure`, `builddb.IsSkippedCommand`), and its SHA-256 → `valueHash` (S6). `BuiltAtStart` feeds no field. A Task with a `manifestKey` but no rule is `never-built`. |
@@ -1589,15 +1672,17 @@ key names one task.
 - **Swift sub-events of one target built for two SDKs on one arch.** A
   `SwiftCompile` / `SwiftEmitModule` / `SwiftDriverJobDiscovery` row, or the
   driver's `SwiftDriver <target>` planning row, names its target, project
-  and arch but not its SDK. Among several drivers that
-  fit, the join takes the one whose intermediates dir
-  (`<Project>.build/<config>/<target dir>/Objects-<variant>/<arch>/`) names
-  the row's project, and none unless exactly one does, e.g. a
-  package library both a macro and an iOS app use, built for macOS and the
-  simulator under one project. A driver no row joins is planned-only
-  (`ran-unlogged` from S4 when it ran). The drivers' own `SwiftDriver
-  Compilation` rows share one signature, so they join the SDKs' commands in
-  manifest-key order and may swap their times.
+  and arch but not its SDK. Among several drivers that fit, the join takes
+  the one of the row's key scope (S10b), else the one whose intermediates
+  dir (`<Project>.build/<config>/<target dir>/Objects-<variant>/<arch>/`)
+  names the row's project, and none unless exactly one does. A
+  `SwiftDriverJobDiscovery` row has no key and no keyed parent, so on a
+  package library built for macOS and the simulator under one project it
+  stays unjoined, as does every sub-event of a log read flat. A driver no
+  row joins is planned-only (`ran-unlogged` from S4 when it ran). Without
+  keys, the drivers' own `SwiftDriver Compilation` rows, which share one
+  signature, join the SDKs' commands in manifest-key order and may swap
+  their times.
 - **Whole-module builds attach compile rows to the wrong driver.** Their one
   compile job emits the module and `SwiftDriver Compilation Requirements`
   declares its `.o`, but the join attaches every compile row to
@@ -1700,14 +1785,51 @@ key names one task.
   log naming none takes the newest regular plan only if a build used it
   within the archive's times, else `build-plan-missing` or
   `newer-build-data`.
+- **`cancelled` is not "the user stopped the build" (S10b).** When a task
+  fails, Xcode stops the tasks still running and the failed batch
+  compile's other files, and marks them cancelled too; a build stopped by
+  the user or a timeout has cancelled tasks and no failed one. The build's
+  own outcome is not on the Report yet.
+- **A failed batch compile and its failing file both have `failed`
+  (S10b).** The error is the file's diagnostic, the batch's text its
+  output; the parent link between them is not on the wire, so count
+  failures by their errors, not by `failed` tasks.
+- **A failed Swift batch's output leaves out its frontend command
+  (S10b).** Xcode writes the error, the source excerpt, then `Failed
+  frontend command:` and the whole frontend command line, several KiB, so
+  past 4 KiB that block is dropped (`outputTruncated`) to keep the error
+  and excerpt. Xcode 26 writes the error on the failing file's own task
+  instead, leaving the batch only the block: its `output` is empty, with
+  `outputTruncated`. The error is the failing file's diagnostic either way.
+- **Status only on verified versions (S10b).** A log of an SLF version
+  other than 12 or 13, or one read flat, has no `taskStatusKnown` and no
+  `failed`, `cancelled` or `output`; a log read flat has no
+  `diagnostics` either.
+- **Build- and target-level messages are not carried (S10b).** An error
+  the build itself wrote, such as a missing provisioning profile, sits on
+  the log's root section, not on a task; notes and sub-messages are left
+  out, and a message, output, task or report past its cap is cut
+  (`diagnosticsTruncated`, `outputTruncated`).
+- **Diagnostics and output are free text (S10b).** They are redacted like
+  `build.command`, with the same heuristic, declared values holding
+  whitespace masked before their cut unless another overlaps them; output
+  is sent only for failed tasks.
+- **How Xcode stores a printed `\r\n` is inferred, not captured (S10b).**
+  It stores `\n` as `\r`, so a multi-line declared value is masked with
+  its line endings as `\n` and as `\n\n`, covering `\r` and `\r\r`.
 - **Redaction is heuristic (S9).** An undeclared secret is masked only as
   a secret-keyed `KEY=VALUE` or a URL's userinfo; any other form, such as a
   flag and its value as two args, an `Authorization:` header or a quoted
   value with spaces in `build.command` or after an arg's first pair, is
-  sent. A declared value shorter than 4 characters, or a re-encoded copy
-  of any declared value (such as percent-encoded), is sent, and nothing in
-  a key or path is masked; a declared value that is a common word masks
-  every occurrence of it in the redacted fields.
+  sent. A declared value shorter than 4 characters, a word of a multi-word
+  one written on its own, or a re-encoded copy of any declared value (such
+  as percent-encoded), is sent, and nothing in a key or path is masked; a
+  declared value that is a common word masks every occurrence of it in the
+  redacted fields; of two declared values that overlap in a text, the
+  longer is masked and the rest of the other is sent, even across a cut.
+  A declared value without whitespace that starts inside a root's path,
+  such as `vault/credential-…` with the project dir `/Users/u/vault`, is
+  sent in every field once that root reads as its virtual name.
 - **A DerivedData under no root is sent as is (S7).** `build.derivedDataPath`
   maps through home and the project only; one elsewhere, such as a CI dir
   under `/tmp`, keeps its absolute path, as input files outside every root
@@ -1726,6 +1848,8 @@ key names one task.
 | S7 | `Run`, one entry point: a share of the deadline per stage with a 10 % reserve, `partial` and `unjoined`, a warning for each, build.db paired with the log by its mtime and a plan standing in for an unnamed one by its dir's, `build.planHash`, `build.derivedDataPath`, `build.iteration`, `build.scheme`, `build.command`. |
 | S9 | The wire contract: `analytics.PutInvocationDetails` (`{schemaVersion, report}` envelope, gzipped, `Version: 1`); `analyzerupload.Redactor`; golden v1 bodies (full, partial, synthetic edges), a field-classification guard and a field-coverage guard. |
 | S10 | `analyzerupload.Producer` and `Job`, gated by construction (a nil Producer runs nothing): `Spawn` never blocks; two jobs at once; host-set analysis and upload budgets (default 60 s and 20 s); `StopBy`, the host's exit deadline; a DerivedData's newest log unless it predates the build. |
+| S10a | The section-tree walk (`slf.Decode`, a flat read as its fallback). |
+| S10b | The join by a row's llbuild key, swift sub-events narrowed by key scope (`buildplan.KeyScope`); `Task.Failed`, `Cancelled`, `Diagnostics`, `Output` and their truncation flags, `build.taskStatusKnown`; `partial` `log-layout-unsupported` and `unjoined` `diagnostics`. |
 | S11 | The details-upload switch and the wrapper host. |
 | S12 | The proxy hosts (enricher, wrapperless emitter) with the shutdown budget. |
 
@@ -1748,7 +1872,8 @@ in `buildanalyzer`, which nothing under it imports.
     `buildplan.Locate` finds the newest plan and `buildplan.ParseKey` reads
     a command key's priority and target (S3); `buildplan.Container` reads
     the plan's `build-request.json` (S6b); `buildplan.ManifestFor` names a
-    plan's manifest (S7).
+    plan's manifest (S7); `buildplan.KeyScope` reads a key's configured
+    target and configuration (S10b).
   - `builddb/` — the `modernc.org/sqlite` reader for build.db:
     `builddb.Locate` finds it, `builddb.Read` returns a `Snapshot` of its
     rules, adjacency included, and `builddb.CommandKey` names a manifest
@@ -1767,7 +1892,10 @@ in `buildanalyzer`, which nothing under it imports.
     shared by `activitylog`, `buildplan` and `filehash` (S7).
   - `task.go` — the `Report`, `Task` and `Dependency` structs.
   - `report.go` — `ReadReport` turns the log's Commands into Tasks, target
-    and tool read off the signature (S2).
+    and tool read off the signature (S2), their status and key scope
+    (S10b).
+  - `diagnostics.go` — a task's diagnostics and output and their caps
+    (S10b).
   - `join.go` — `JoinManifest` annotates Tasks with
     Planned/Inputs/Outputs/Args, appends the planned-only ones and emits
     `Dependency` edges from the manifest's input/output file-path join (S3).
@@ -1829,7 +1957,16 @@ JSON, 17 KB gzipped; ~4 MiB for two at once) and, for a synthetic report
 of 15,000 tasks with 40 args each, 1 dependency edge per task and 20,000
 input files (99 MB of JSON, 3.2 MB gzipped, 2.6 s), ~215 MiB for one job
 and ~425 MiB for two; ~230 and ~470 MiB at 5 edges per task (119 MB of
-JSON).
+JSON). Re-measured on one such report (5 edges per task, 104 MB of JSON)
+with the most diagnostics and output the caps let through (1,000
+diagnostics of 1 KiB, 100 outputs of 4 KiB): ~255 MiB for one job and
+507–512 MiB for two, against 476–519 MiB without them (492–500 MiB
+before S10b); at 2,000 diagnostics two jobs reached 505–524 MiB, hence
+the 1,000 cap. Reading a log holds its whole section tree, every message
+included, until the Tasks are built: a synthetic log of 15,000 commands
+with 20 messages each peaks, for one job, at ~280 MiB with empty
+messages, ~480 MiB with 256 B messages and 1 KiB of text per command,
+and ~1.17 GiB with 1 KiB messages and 4 KiB of text, whatever the caps.
 
 The proxy reads the switch, its env override included, and the secret
 values it masks at its start; a later shell `export` misses them. On

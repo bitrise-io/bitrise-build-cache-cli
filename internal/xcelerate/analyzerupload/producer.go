@@ -198,8 +198,11 @@ func (p *Producer) run(job Job, analysisDeadline time.Time) {
 		return
 	}
 
+	masker := NewRedactor(p.envs, cmp.Or(job.Roots.Home, p.home))
 	start := time.Now()
-	report, warnings, err := p.runFn(ctx, logPath, buildanalyzer.RunOptions{Roots: job.Roots, Scheme: job.Scheme, Command: job.Command})
+	report, warnings, err := p.runFn(ctx, logPath, buildanalyzer.RunOptions{
+		Roots: job.Roots, Scheme: job.Scheme, Command: job.Command, MaskText: masker.MaskDeclared,
+	})
 	for _, w := range warnings {
 		p.logger.Debugf("Invocation details analysis warning id=%s: %s", id, describe(w))
 	}
@@ -229,7 +232,7 @@ func (p *Producer) run(job Job, analysisDeadline time.Time) {
 		p.logger.Debugf("Invocation details analyzed id=%s in %s", id, elapsed)
 	}
 
-	p.upload(id, report, NewRedactor(p.envs, cmp.Or(job.Roots.Home, p.home)))
+	p.upload(id, report, masker)
 }
 
 // recoverPanic keeps the panic value out of the Warn line, as it can hold host paths.

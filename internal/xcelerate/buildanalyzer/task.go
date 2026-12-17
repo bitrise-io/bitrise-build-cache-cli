@@ -2,7 +2,11 @@
 // its executed command sections — see docs/xcode-build-analyzer.md.
 package buildanalyzer
 
-import "time"
+import (
+	"time"
+
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/prefixmap"
+)
 
 // Task is a single IDEActivityLogCommandInvocationSection, extended with
 // manifest-sourced Planned/Ran/Inputs/Outputs when a manifest join succeeds.
@@ -28,9 +32,7 @@ type Task struct {
 	StartedAt time.Time     `json:"startedAt,omitzero"`
 	Duration  time.Duration `json:"duration,omitzero"`
 
-	// Planned is true when JoinManifest matched this Task to a Command: by
-	// description and target, or, for a swift-driver sub-event row, to its
-	// target's driver.
+	// Planned is true when JoinManifest matched this Task to a Command.
 	Planned bool `json:"planned,omitempty"`
 	// Ran is true when the Task appears in the activity log.
 	Ran bool `json:"ran,omitempty"`
@@ -89,6 +91,34 @@ type Task struct {
 	ValueChanged bool `json:"valueChanged,omitempty"`
 	// ValueHash is the first 8 bytes of the rule value's SHA-256, hex, for comparing two builds' reports.
 	ValueHash string `json:"valueHash,omitempty"`
+
+	// Failed and Cancelled (Xcode stopped it, also after another task failed) are false unless Build.TaskStatusKnown.
+	Failed    bool `json:"failed,omitempty"`
+	Cancelled bool `json:"cancelled,omitempty"`
+	// Diagnostics are its section's own errors, then warnings, in log order; DiagnosticsTruncated marks one lost to the caps.
+	Diagnostics          []Diagnostic `json:"diagnostics,omitempty"`
+	DiagnosticsTruncated bool         `json:"diagnosticsTruncated,omitempty"`
+	// Output is a failed task's own text; past the cap, less a trailing frontend command, then its tail. OutputTruncated marks one cut, or left out past 100 tasks with text.
+	Output          string `json:"output,omitempty"`
+	OutputTruncated bool   `json:"outputTruncated,omitempty"`
+
+	// llbuildKey is the llbuild key the Task's log section names; "" when it names none.
+	llbuildKey string
+	// scope is its llbuild key's configured target and configuration, else its parent section's.
+	scope string
+}
+
+// Diagnostic is an error or a warning a task's section wrote.
+type Diagnostic struct {
+	// Severity is DiagnosticError or DiagnosticWarning.
+	Severity string `json:"severity"`
+	// Message is its title; past 1 KiB, cut at a whitespace and ended with ` …` (`…` alone when nothing is kept).
+	Message string `json:"message"`
+	// File is the path its location's file URL names; empty when it has no file location.
+	File string `json:"file,omitempty"`
+	// Line and Column are 1-based; zero when its location has no text position.
+	Line   int `json:"line,omitempty"`
+	Column int `json:"column,omitempty"`
 }
 
 // BuildMeta is the log's longest build section.
@@ -110,6 +140,8 @@ type BuildMeta struct {
 	DerivedDataPath string `json:"derivedDataPath,omitempty"`
 	// Iteration is the paired build.db's info.iteration, a counter per DerivedData that a fresh build.db starts at 1.
 	Iteration int64 `json:"iteration,omitempty"`
+	// TaskStatusKnown is whether the tasks' Failed and Cancelled were read: a decoded tree of a verified SLF version.
+	TaskStatusKnown bool `json:"taskStatusKnown,omitempty"`
 }
 
 // Dependency is a directed edge in the task graph, derived from the
@@ -130,7 +162,7 @@ type Dependency struct {
 type Report struct { //nolint:recvcheck // WriteJSON takes a value so a Report passed as any streams
 	// Partial is why Run left build data out, the first stage's that degraded; empty on a full report.
 	Partial PartialReason `json:"partial,omitempty"`
-	// Unjoined names the build data Run left out: manifest, build.db, inputFiles.
+	// Unjoined names the build data Run left out: diagnostics, manifest, build.db, inputFiles.
 	Unjoined []string `json:"unjoined,omitempty"`
 
 	Build        BuildMeta    `json:"build"`
@@ -150,4 +182,5 @@ type Report struct { //nolint:recvcheck // WriteJSON takes a value so a Report p
 
 	// taskKeys maps a joined Command's manifest key to the Task.Key that represents it.
 	taskKeys map[string]string
+	roots    prefixmap.Roots
 }
