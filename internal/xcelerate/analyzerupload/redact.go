@@ -140,7 +140,7 @@ func (r Redactor) MaskDeclared(s string) string {
 		return s
 	}
 
-	// A longer whitespace-free value still blocks a shorter overlapping one, but is left whole for Redact.
+	// A longer whitespace-free value still blocks a shorter overlap, but is left whole for Redact.
 	spans, _ := declaredSpans(s, r.maskValues, redactedValue)
 	spans = slices.DeleteFunc(spans, func(sp span) bool { return !buildanalyzer.CutCanSplit(s[sp.start:sp.end]) })
 	slices.SortFunc(spans, func(a, b span) int { return cmp.Compare(a.start, b.start) })

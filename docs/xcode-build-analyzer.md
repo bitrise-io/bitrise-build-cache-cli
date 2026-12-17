@@ -515,11 +515,10 @@ names, as declared, with its line endings as `\n` (also doubled, see
 Known limitations) and with its paths' roots by the virtual names
 `NormalizePaths` gave them, unless that leaves only a virtual name.
 `message` and `output`, the only fields cut, lose each declared value
-holding whitespace first, line endings as `\n` or doubled, before their
-cut and `NormalizePaths`, so no cut can split one (`RunOptions.MaskText`,
-the Redactor's `MaskDeclared`); such a value is masked there even when
-it is, or is part of, a root. A cut never splits a whitespace-free
-value, so those are masked with the rest.
+holding whitespace before their cut and `NormalizePaths`, so no cut can
+split one (`RunOptions.MaskText`, the Redactor's `MaskDeclared`); such a
+value is masked there even when it is, or is part of, a root. A cut never
+splits a whitespace-free value, so those are masked with the rest.
 Each becomes `[REDACTED]`. The home dir left in
 them, raw or percent-encoded, as inside a `file://` URL, becomes `/^home`.
 Keys and paths are normalized, never masked, as other fields reference them
@@ -638,10 +637,10 @@ the joined plan's `build` fields.
 | `line`, `column` | 1-based; absent without a text position. |
 
 The cuts happen after declared values holding whitespace are masked and
-before the rest of redaction, never inside a token: a text with no line start or whitespace
-in its window keeps none of it, so an undeclared whitespace-free secret
-a cut runs through is left out whole rather than leaving a fragment the
-redactor would not recognize.
+before the rest of redaction, never inside a token: a text with no line
+start or whitespace in its window keeps none of it, so an undeclared
+whitespace-free secret a cut runs through is left out whole rather than
+leaving a fragment the redactor would not recognize.
 
 ### Dependency
 
