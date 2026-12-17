@@ -418,6 +418,7 @@ func piecesOf(secret string) []string {
 func TestRedactor_NoPieceOfAMultiWordSecretACutRunsThroughSurvives(t *testing.T) {
 	const (
 		passphrase = "vault-alpha-0001 vault-bravo-0002 vault-charlie-0003 vault-delta-0004"
+		account    = "{\n  \"private_key_id\": \"0123456789abcdef0123\",\n  \"client_email\": \"ci@proj.iam.gserviceaccount.com\"\n}"
 		base       = 812533954.0
 		outputCap  = 4096
 		messageCap = 1024
@@ -440,13 +441,14 @@ func TestRedactor_NoPieceOfAMultiWordSecretACutRunsThroughSurvives(t *testing.T)
 			Messages:  []slftest.Message{{Title: message, Severity: 2}},
 		}
 	}
-	echoed := []string{pemKey("\n"), key, passphrase}
+	echoed := []string{pemKey("\n"), key, passphrase, strings.ReplaceAll(account, "\n", "\r\n")}
 	path := slftest.WriteLog(t, "build.xcactivitylog", slftest.BuildLog(t, "Build App", base, base+10, []slftest.Section{
 		section(1, straddleOutput(echoed[0], "\n"), straddleMessage(echoed[0])),
 		section(2, straddleOutput(echoed[1], "\r\n"), straddleMessage(echoed[1])),
 		section(3, straddleOutput(echoed[2], " "), straddleMessage(echoed[2])),
+		section(4, straddleOutput(echoed[3], "\r\n"), straddleMessage(echoed[3])),
 	}))
-	r := NewRedactor(map[string]string{EnvSecretKeyList: "KEY,PASSPHRASE", "KEY": key, "PASSPHRASE": passphrase}, "")
+	r := NewRedactor(map[string]string{EnvSecretKeyList: "KEY,PASSPHRASE,ACCOUNT", "KEY": key, "PASSPHRASE": passphrase, "ACCOUNT": account}, "")
 	raw, err := buildanalyzer.ReadReport(path, nil)
 	require.NoError(t, err)
 	masked, err := buildanalyzer.ReadReport(path, r.MaskDeclared)
