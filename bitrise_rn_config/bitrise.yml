@@ -50,7 +50,7 @@ workflows:
         - variables: |-
             Seek_START=$Seek_START
             Seek_END=$Seek_END
-    - deploy-to-bitrise-io@2:
+    - deploy-to-bitrise-io@3.0.0:
         inputs:
         - deploy_path: ccache-helper-service.log
   rn-cli-seek-android-kv:
@@ -73,7 +73,7 @@ workflows:
         - variables: |-
             Seek_KV_START=$Seek_KV_START
             Seek_KV_END=$Seek_KV_END
-    - deploy-to-bitrise-io@2:
+    - deploy-to-bitrise-io@3.0.0:
         inputs:
         - deploy_path: ccache-helper-service.log
   rn-cli-seek-android-bc:
@@ -96,7 +96,7 @@ workflows:
         - variables: |-
             Seek_BC_START=$Seek_BC_START
             Seek_BC_END=$Seek_BC_END
-    - deploy-to-bitrise-io@2:
+    - deploy-to-bitrise-io@3.0.0:
         inputs:
         - deploy_path: ccache-helper-service.log
   rn-cli-seek-ios-preheat:
@@ -134,7 +134,7 @@ workflows:
         - variables: |-
             Seek_START=$Seek_START
             Seek_END=$Seek_END
-    - deploy-to-bitrise-io@2:
+    - deploy-to-bitrise-io@3.0.0:
         inputs:
         - deploy_path: ccache-helper-service.log
   rn-cli-seek-ios-bc:
@@ -164,7 +164,7 @@ workflows:
         - variables: |-
             Seek_BC_START=$Seek_BC_START
             Seek_BC_END=$Seek_BC_END
-    - deploy-to-bitrise-io@2:
+    - deploy-to-bitrise-io@3.0.0:
         inputs:
         - deploy_path: ccache-helper-service.log
   rn-cli-seek-ios-kv:
@@ -187,7 +187,7 @@ workflows:
         - variables: |-
             Seek_KV_START=$Seek_KV_START
             Seek_KV_END=$Seek_KV_END
-    - deploy-to-bitrise-io@2:
+    - deploy-to-bitrise-io@3.0.0:
         inputs:
         - deploy_path: ccache-helper-service.log
   rn-cli-seek-ios-bc-ccache:
@@ -210,7 +210,7 @@ workflows:
         - variables: |-
             Seek_BC_CCACHE_START=$Seek_BC_CCACHE_START
             Seek_BC_CCACHE_END=$Seek_BC_CCACHE_END
-    - deploy-to-bitrise-io@2:
+    - deploy-to-bitrise-io@3.0.0:
         inputs:
         - deploy_path: ccache-helper-service.log
   # -------------------------------------------------------------------------------
@@ -251,7 +251,7 @@ workflows:
         - variables: |-
             NotesNook_START=$NotesNook_START
             NotesNook_END=$NotesNook_END
-    - deploy-to-bitrise-io@2:
+    - deploy-to-bitrise-io@3.0.0:
         inputs:
         - deploy_path: ccache-helper-service.log
   rn-cli-notesnook-android-kv:
@@ -274,7 +274,7 @@ workflows:
         - variables: |-
             NotesNook_KV_START=$NotesNook_KV_START
             NotesNook_KV_END=$NotesNook_KV_END
-    - deploy-to-bitrise-io@2:
+    - deploy-to-bitrise-io@3.0.0:
         inputs:
         - deploy_path: ccache-helper-service.log
   rn-cli-notesnook-android-bc:
@@ -297,7 +297,7 @@ workflows:
         - variables: |-
             NotesNook_BC_START=$NotesNook_BC_START
             NotesNook_BC_END=$NotesNook_BC_END
-    - deploy-to-bitrise-io@2:
+    - deploy-to-bitrise-io@3.0.0:
         inputs:
         - deploy_path: ccache-helper-service.log
   rn-cli-notesnook-ios-preheat:
@@ -335,7 +335,7 @@ workflows:
         - variables: |-
             NotesNook_START=$NotesNook_START
             NotesNook_END=$NotesNook_END
-    - deploy-to-bitrise-io@2:
+    - deploy-to-bitrise-io@3.0.0:
         inputs:
         - deploy_path: ccache-helper-service.log
   rn-cli-notesnook-ios-kv:
@@ -358,7 +358,7 @@ workflows:
         - variables: |-
             NotesNook_KV_START=$NotesNook_KV_START
             NotesNook_KV_END=$NotesNook_KV_END
-    - deploy-to-bitrise-io@2:
+    - deploy-to-bitrise-io@3.0.0:
         inputs:
         - deploy_path: ccache-helper-service.log
   rn-cli-notesnook-ios-bc:
@@ -381,7 +381,7 @@ workflows:
         - variables: |-
             NotesNook_BC_START=$NotesNook_BC_START
             NotesNook_BC_END=$NotesNook_BC_END
-    - deploy-to-bitrise-io@2:
+    - deploy-to-bitrise-io@3.0.0:
         inputs:
         - deploy_path: ccache-helper-service.log
   # -------------------------------------------------------------------------------
