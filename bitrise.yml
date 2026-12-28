@@ -114,11 +114,11 @@ workflows:
             #!/usr/bin/env bash
             set -e
             ./scripts/gar_mirror_installer.sh
-    - deploy-to-bitrise-io@2:
+    - deploy-to-bitrise-io@3.0.0:
         is_always_run: true
         inputs:
           - deploy_path: "$GRADLE_VERIFICATION_REF_TARGET_PATH"
-    - deploy-to-bitrise-io@2:
+    - deploy-to-bitrise-io@3.0.0:
         is_always_run: true
         inputs:
           - deploy_path: "$GRADLE_VERIFICATION_REF_MIRROR_TARGET_PATH"
@@ -397,10 +397,10 @@ workflows:
             make test-integration
     - bundle::generate_gradle_verification_reference: { }
     - bundle::check_gradle_verification_reference: { }
-    - deploy-to-bitrise-io@2:
+    - deploy-to-bitrise-io@3.0.0:
         inputs:
           - deploy_path: "$GRADLE_VERIFICATION_REF_TARGET_PATH"
-    - deploy-to-bitrise-io@2:
+    - deploy-to-bitrise-io@3.0.0:
         inputs:
           - deploy_path: "$GRADLE_VERIFICATION_REF_MIRROR_TARGET_PATH"
     meta:
