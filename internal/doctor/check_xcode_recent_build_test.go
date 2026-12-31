@@ -94,7 +94,7 @@ func TestXcodeRecentBuildCheck_unparsedBuildReportsOK(t *testing.T) {
 
 	res := diagnoseXcodeRecentBuild([]string{dd}, now)
 	assert.Equal(t, StateOK, res.State)
-	assert.Contains(t, res.Detail, "regex drift")
+	assert.Contains(t, res.Detail, "no cacheable-task counts")
 }
 
 func TestXcodeRecentBuildCheck_picksNewestAcrossDefaultAndCacheRoots(t *testing.T) {
