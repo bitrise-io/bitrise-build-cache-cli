@@ -47,12 +47,7 @@ archives:
       - bitrise-build-cache
     name_template: 'bitrise-build-cache_{{ .Version }}_{{ .Os }}_{{ .Arch }}'
 
-# Homebrew formula generation is intentionally NOT handled by goreleaser.
-# It is published by a separate, idempotent shell step in bitrise.yml
-# (`Publish Homebrew formula (non-fatal)`) that reads dist/checksums.txt
-# and pushes Formula/bitrise-build-cache.rb to the tap repo. This avoids
-# a second goreleaser invocation that would rebuild + re-upload binaries
-# to the existing GH release just to push the formula.
+# No brews: scripts/publish_homebrew_formula.sh pushes the formula, so republishing it never reruns goreleaser.
 
 changelog:
   sort: asc
