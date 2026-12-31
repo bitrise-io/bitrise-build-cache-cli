@@ -449,7 +449,7 @@ func (e *Emitter) appendLocalLog(bucket Bucket, inv analytics.Invocation, hitRat
 
 	rec := invocations.Record{
 		InvocationID: inv.InvocationID,
-		Command:      shortCommand(bucket),
+		Command:      inv.Command,
 		Tool:         invocations.ToolXcode,
 		ToolVersion:  e.XcodeVersion,
 		CLIVersion:   inv.CLIVersion,

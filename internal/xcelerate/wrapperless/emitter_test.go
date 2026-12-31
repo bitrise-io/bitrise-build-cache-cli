@@ -21,6 +21,7 @@ import (
 
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/analytics/multiplatform"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/blobstats"
+	configcommon "github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/config/common"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/invocations"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/analytics"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/enrichment"
@@ -330,6 +331,23 @@ func TestEmitter_EmitEnriched_AppendsLocalLog(t *testing.T) {
 	assert.Equal(t, "16.0", rec.ToolVersion)
 	assert.InDelta(t, float32(0.75), rec.HitRate, 0.0001)
 	assert.Equal(t, 0, rec.ExitCode, "SuccessKnown=true + Success=true → exit 0")
+}
+
+func TestEmitter_EmitEnriched_LocalLogGetsRedactedCommand(t *testing.T) {
+	putter := &recordingPutter{}
+	appender := &recordingAppender{}
+	e := &wrapperless.Emitter{
+		Client:           putter,
+		LocalLogAppender: appender,
+		Metadata:         configcommon.CacheConfigMetadata{Envs: map[string]string{"BITRISE_SECRET_ENV_KEY_LIST": "S", "S": "Seek"}},
+	}
+
+	e.EmitEnriched(newBucket(), wrapperless.HitStats{Rate: 0.5})
+
+	recs := appender.snapshot()
+	require.Len(t, recs, 1)
+	assert.NotContains(t, recs[0].Command, "Seek")
+	assert.Equal(t, putter.snapshot()[0].Command, recs[0].Command)
 }
 
 func TestEmitter_EmitEnriched_LocalLogOmittedOnFailure(t *testing.T) {

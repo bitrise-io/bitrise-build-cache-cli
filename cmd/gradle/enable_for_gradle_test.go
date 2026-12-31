@@ -27,7 +27,7 @@ func Test_enableForGradleCmdFn(t *testing.T) {
 		require.EqualError(t, err, fmt.Errorf(gradle.FmtErrorEnableForGradle, fmt.Errorf(gradleconfig.ErrFmtReadAuthConfig, auth.ErrTokenNotProvided)).Error())
 	})
 
-	t.Run("RedactedEnvs specified", func(t *testing.T) {
+	t.Run("Envs specified", func(t *testing.T) {
 		envVars := map[string]string{
 			"BITRISE_BUILD_CACHE_AUTH_TOKEN":   "AuthTokenValue",
 			"BITRISE_BUILD_CACHE_WORKSPACE_ID": "WorkspaceIDValue",

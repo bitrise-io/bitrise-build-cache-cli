@@ -375,11 +375,11 @@ func TestNewCacheConfigMetadata(t *testing.T) {
 				utils.DefaultOsProxy{},
 				log.NewLogger())
 
-			if tt.want.RedactedEnvs != nil {
-				assert.Equal(t, tt.want.RedactedEnvs, got.RedactedEnvs)
+			if tt.want.Envs != nil {
+				assert.Equal(t, tt.want.Envs, got.Envs)
 			}
-			got.RedactedEnvs = nil
-			tt.want.RedactedEnvs = nil
+			got.Envs = nil
+			tt.want.Envs = nil
 
 			// Reset fields that we're not interested in comparing
 			if tt.want.HostMetadata.MemSize == 0 {
@@ -424,8 +424,8 @@ func TestCacheConfigMetadata_String(t *testing.T) {
 	t.Parallel()
 
 	metadata := CacheConfigMetadata{
-		CIProvider:   CIProviderBitrise,
-		RedactedEnvs: map[string]string{"BITRISE_BUILD_CACHE_AUTH_TOKEN": "bitpat_secret"},
+		CIProvider: CIProviderBitrise,
+		Envs:       map[string]string{"BITRISE_BUILD_CACHE_AUTH_TOKEN": "bitpat_secret"},
 	}
 
 	for _, out := range []string{
@@ -437,7 +437,7 @@ func TestCacheConfigMetadata_String(t *testing.T) {
 		assert.NotContains(t, out, "bitpat_secret")
 		assert.Contains(t, out, CIProviderBitrise)
 	}
-	assert.Equal(t, "bitpat_secret", metadata.RedactedEnvs["BITRISE_BUILD_CACHE_AUTH_TOKEN"])
+	assert.Equal(t, "bitpat_secret", metadata.Envs["BITRISE_BUILD_CACHE_AUTH_TOKEN"])
 }
 
 func TestDetectCIProvider(t *testing.T) {
