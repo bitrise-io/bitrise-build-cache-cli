@@ -14,75 +14,64 @@ import (
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/buildrequest"
 )
 
-func TestLoad_BuildSubtreeParametersShape(t *testing.T) {
-	dd := t.TempDir()
-	hex := "a1b2c3d4e5f6071829304152637485a0"
-	dir := filepath.Join(dd, "Build", "Intermediates.noindex", "XCBuildData", hex+".xcbuilddata")
-	require.NoError(t, os.MkdirAll(dir, 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "build-request.json"), []byte(
-		`{"parameters":{"action":"build","qos":"default","command":"xcodebuild"}}`,
-	), 0o644))
-
-	info, err := buildrequest.Load(dd, hex)
-	require.NoError(t, err)
-	assert.Equal(t, "build", info.Action)
-	assert.Equal(t, "default", info.QoS)
-	assert.Equal(t, "xcodebuild", info.Command)
+func TestLoad_RealXcodeShapes(t *testing.T) {
+	for _, tc := range []struct {
+		fixture string
+		want    buildrequest.Info
+	}{
+		{"build", buildrequest.Info{Action: "build", SchemeCommand: "launch"}},
+		{"ide-dark-build", buildrequest.Info{Action: "build", QoS: "default", SchemeCommand: "launch"}},
+		{"indexbuild", buildrequest.Info{Action: "indexbuild", QoS: "utility", SchemeCommand: "launch"}},
+		{"archive", buildrequest.Info{Action: "install", SchemeCommand: "archive"}},
+		{"archive-pkg", buildrequest.Info{Action: "install", SchemeCommand: "archive"}},
+		{"analyze", buildrequest.Info{Action: "build", SchemeCommand: "launch", RunStaticAnalyzer: "YES"}},
+		{"test", buildrequest.Info{Action: "build", SchemeCommand: "test"}},
+	} {
+		t.Run(tc.fixture, func(t *testing.T) {
+			info, err := buildrequest.Load(filepath.Join("testdata", tc.fixture))
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, info)
+		})
+	}
 }
 
-func TestLoad_IndexBuildSubtreeFallback(t *testing.T) {
-	dd := t.TempDir()
-	hex := "a1b2c3d4e5f6071829304152637485a0"
-	dir := filepath.Join(dd, "Index.noindex", "Build", "Intermediates.noindex", "XCBuildData", hex+".xcbuilddata")
-	require.NoError(t, os.MkdirAll(dir, 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "build-request.json"), []byte(
-		`{"action":"indexbuild","qos":"prepareForIndexing"}`,
-	), 0o644))
+func TestLoad_LegacyShapes(t *testing.T) {
+	for _, tc := range []struct {
+		name, body string
+		want       buildrequest.Info
+	}{
+		{"parameters", `{"parameters":{"action":"build","qos":"default"}}`, buildrequest.Info{Action: "build", QoS: "default"}},
+		{"flat", `{"action":"indexbuild","qos":"prepareForIndexing"}`, buildrequest.Info{Action: "indexbuild", QoS: "prepareForIndexing"}},
+		{"buildRequest", `{"buildRequest":{"action":"archive"}}`, buildrequest.Info{Action: "archive"}},
+		{"analyzer only from synthesized", `{"parameters":{"action":"build","overrides":{"commandLine":{"table":{"RUN_CLANG_STATIC_ANALYZER":"YES"}}}}}`, buildrequest.Info{Action: "build"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "build-request.json"), []byte(tc.body), 0o644))
 
-	info, err := buildrequest.Load(dd, hex)
-	require.NoError(t, err)
-	assert.Equal(t, "indexbuild", info.Action)
-	assert.Equal(t, "prepareForIndexing", info.QoS)
-}
-
-func TestLoad_FlatShape(t *testing.T) {
-	dd := t.TempDir()
-	hex := "a1b2c3d4e5f6071829304152637485a0"
-	dir := filepath.Join(dd, "Build", "Intermediates.noindex", "XCBuildData", hex+".xcbuilddata")
-	require.NoError(t, os.MkdirAll(dir, 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "build-request.json"), []byte(
-		`{"buildRequest":{"action":"archive"}}`,
-	), 0o644))
-
-	info, err := buildrequest.Load(dd, hex)
-	require.NoError(t, err)
-	assert.Equal(t, "archive", info.Action)
+			info, err := buildrequest.Load(dir)
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, info)
+		})
+	}
 }
 
 func TestLoad_MissingReturnsErrNotFound(t *testing.T) {
-	dd := t.TempDir()
-
-	_, err := buildrequest.Load(dd, "a1b2c3d4e5f6071829304152637485a0")
+	_, err := buildrequest.Load(t.TempDir())
 	require.ErrorIs(t, err, buildrequest.ErrNotFound)
 }
 
-func TestLoad_EmptyInputs(t *testing.T) {
-	_, err := buildrequest.Load("", "hex")
+func TestLoad_EmptyDir(t *testing.T) {
+	_, err := buildrequest.Load("")
 	require.Error(t, err)
 	assert.False(t, errors.Is(err, buildrequest.ErrNotFound))
-
-	_, err = buildrequest.Load("/tmp", "")
-	require.Error(t, err)
 }
 
 func TestLoad_MalformedJSONReturnsDecodeError(t *testing.T) {
-	dd := t.TempDir()
-	hex := "a1b2c3d4e5f6071829304152637485a0"
-	dir := filepath.Join(dd, "Build", "Intermediates.noindex", "XCBuildData", hex+".xcbuilddata")
-	require.NoError(t, os.MkdirAll(dir, 0o755))
+	dir := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "build-request.json"), []byte(`not json`), 0o644))
 
-	_, err := buildrequest.Load(dd, hex)
+	_, err := buildrequest.Load(dir)
 	require.Error(t, err)
 	assert.False(t, errors.Is(err, buildrequest.ErrNotFound))
 }

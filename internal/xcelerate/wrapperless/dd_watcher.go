@@ -13,6 +13,7 @@ import (
 	"github.com/bitrise-io/go-utils/v2/log"
 	"howett.net/plist"
 
+	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/paths"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/buildrequest"
 	"github.com/bitrise-io/bitrise-build-cache-cli/v3/internal/xcelerate/manifestsig"
 )
@@ -259,12 +260,18 @@ func (w *DDWatcher) seedWalk(ddRoot string) (int, int) {
 		}
 
 		if strings.HasSuffix(d.Name(), xcbuilddataSuffix) {
-			if w.isStaleCompletedBuild(path) {
+			root, _, ok := rootForXCBuildDataPath(path)
+			if !ok {
+				w.debugf("DDWatcher: skip seed %s reason=unknown-layout", path)
+
+				return filepath.SkipDir
+			}
+			if w.isStaleCompletedBuild(root) {
 				w.debugf("DDWatcher: skip seed %s reason=stale-sibling-manifest", path)
 
 				return filepath.SkipDir
 			}
-			if w.isHandledByManifest(path) {
+			if w.isHandledByManifest(root) {
 				w.debugf("DDWatcher: skip seed %s reason=handled-sibling-manifest", path)
 
 				return filepath.SkipDir
@@ -397,9 +404,14 @@ func (w *DDWatcher) emitStartOnce(xcbuildDataDir string) {
 		return
 	}
 
-	root := rootForXCBuildDataPath(xcbuildDataDir)
+	root, scheme, ok := rootForXCBuildDataPath(xcbuildDataDir)
+	if !ok {
+		w.debugf("DDWatcher: skip %s reason=unknown-layout", xcbuildDataDir)
 
-	info, err := buildrequest.Load(root, hex)
+		return
+	}
+
+	info, err := buildrequest.Load(xcbuildDataDir)
 	if err != nil {
 		if !errors.Is(err, buildrequest.ErrNotFound) {
 			w.warn("DDWatcher load build-request %s: %s", xcbuildDataDir, err)
@@ -410,7 +422,7 @@ func (w *DDWatcher) emitStartOnce(xcbuildDataDir string) {
 
 	action, ok := classifyPrimary(info)
 	if !ok {
-		w.debugf("DDWatcher: reject hex=%s action=%s qos=%s (not primary)", hex, info.Action, info.QoS)
+		w.debugf("DDWatcher: reject hex=%s action=%s schemeCommand=%s qos=%s (not primary)", hex, info.Action, info.SchemeCommand, info.QoS)
 
 		return
 	}
@@ -423,13 +435,14 @@ func (w *DDWatcher) emitStartOnce(xcbuildDataDir string) {
 		return
 	}
 
-	w.infof("DDWatcher: emit Start hex=%s action=%s qos=%s", hex, info.Action, info.QoS)
+	w.infof("DDWatcher: emit Start hex=%s action=%s scheme=%s qos=%s", hex, action, scheme, info.QoS)
 
 	w.OnStart(Start{
 		At:              w.now(),
 		DerivedDataPath: root,
 		BuildRequestHex: hex,
 		Action:          action,
+		Scheme:          scheme,
 	})
 }
 
@@ -454,12 +467,11 @@ func (w *DDWatcher) isStaleManifest(info os.FileInfo) bool {
 	return info.ModTime().Before(w.startedAt.Add(-seedStaleGrace))
 }
 
-func (w *DDWatcher) isStaleCompletedBuild(xcbuildDataDir string) bool {
+func (w *DDWatcher) isStaleCompletedBuild(root string) bool {
 	if w.startedAt.IsZero() {
 		return false
 	}
 
-	root := rootForXCBuildDataPath(xcbuildDataDir)
 	manifest := filepath.Join(root, "Logs", buildDirName, "LogStoreManifest.plist")
 
 	info, err := os.Stat(manifest)
@@ -470,12 +482,11 @@ func (w *DDWatcher) isStaleCompletedBuild(xcbuildDataDir string) bool {
 	return info.ModTime().Before(w.startedAt.Add(-seedStaleGrace))
 }
 
-func (w *DDWatcher) isHandledByManifest(xcbuildDataDir string) bool {
+func (w *DDWatcher) isHandledByManifest(root string) bool {
 	if len(w.handled) == 0 {
 		return false
 	}
 
-	root := rootForXCBuildDataPath(xcbuildDataDir)
 	manifest := filepath.Join(root, "Logs", buildDirName, "LogStoreManifest.plist")
 
 	entries, err := loadManifestEntries(manifest)
@@ -570,35 +581,67 @@ func (w *DDWatcher) debugf(format string, args ...any) {
 }
 
 // classifyPrimary returns the PrimaryAction when the build-request represents
-// a user-facing build (qos absent), archive, test, or analyze.
+// a user-facing build (qos absent), archive, test, or analyze. `xcodebuild
+// archive` issues action=install under schemeCommand=archive; `xcodebuild
+// analyze` issues a plain build carrying the synthesized analyzer override.
 func classifyPrimary(info buildrequest.Info) (PrimaryAction, bool) {
-	switch info.Action {
-	case "build":
-		if info.QoS == "" {
-			return PrimaryActionBuild, true
-		}
-	case "archive":
+	mainBuild := info.Action == "build" && info.QoS == ""
+
+	switch {
+	case info.Action == "install" && info.SchemeCommand == "archive" && info.QoS == "":
 		return PrimaryActionArchive, true
-	case "test":
+	case mainBuild && info.RunStaticAnalyzer == "YES":
+		return PrimaryActionAnalyze, true
+	case mainBuild:
+		return PrimaryActionBuild, true
+	case info.Action == "archive":
+		return PrimaryActionArchive, true
+	case info.Action == "test":
 		return PrimaryActionTest, true
-	case "analyze":
+	case info.Action == "analyze":
 		return PrimaryActionAnalyze, true
 	}
 
 	return "", false
 }
 
-func rootForXCBuildDataPath(xcbuildDataDir string) string {
-	dir := filepath.Dir(xcbuildDataDir)
-	dir = filepath.Dir(dir)
-	dir = filepath.Dir(dir)
-	buildOrIndex := filepath.Base(dir)
-	parent := filepath.Dir(dir)
-	if buildOrIndex == buildDirName && filepath.Base(parent) == "Index.noindex" {
-		return filepath.Dir(parent)
+// rootForXCBuildDataPath returns the DerivedData root owning an xcbuilddata
+// dir, plus the scheme for the archive layout, whose
+// ArchiveIntermediates/<Scheme> segment is the only place the scheme appears.
+// ok is false for any layout other than Build, Index.noindex/Build and archive.
+func rootForXCBuildDataPath(xcbuildDataDir string) (string, string, bool) {
+	xcbuildData := filepath.Dir(xcbuildDataDir)
+	if !strings.HasSuffix(filepath.Base(xcbuildDataDir), xcbuilddataSuffix) || filepath.Base(xcbuildData) != paths.XcodeXCBuildDataDirName {
+		return "", "", false
 	}
 
-	return parent
+	intermediates := filepath.Dir(xcbuildData)
+	scheme := ""
+	archive := filepath.Base(intermediates) == paths.XcodeArchiveIntermediateBuildFilesDirName
+	if archive {
+		schemeDir := filepath.Dir(intermediates)
+		archiveDir := filepath.Dir(schemeDir)
+		if filepath.Base(archiveDir) != paths.XcodeArchiveIntermediatesDirName {
+			return "", "", false
+		}
+		scheme = filepath.Base(schemeDir)
+		intermediates = filepath.Dir(archiveDir)
+	}
+
+	build := filepath.Dir(intermediates)
+	if filepath.Base(intermediates) != paths.XcodeIntermediatesDirName || filepath.Base(build) != paths.XcodeBuildDirName {
+		return "", "", false
+	}
+
+	root := filepath.Dir(build)
+	if filepath.Base(root) == paths.XcodeIndexDirName {
+		if archive {
+			return "", "", false
+		}
+		root = filepath.Dir(root)
+	}
+
+	return root, scheme, true
 }
 
 func recursivePath(dir string) string {
